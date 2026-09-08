@@ -51,7 +51,7 @@
   },
   "compileType": "game",
   "libVersion": "3.7.12",
-  "appid": "REDACTED",
+  "appid": "touristappid",
   "projectname": "galton-light-game",
   "condition": {},
   "isGameTourist": false,
