@@ -4,7 +4,7 @@
 > 回答三个问题：系统现在长什么样、一次改动会碰到哪几层、该去哪篇文档查细节。
 >
 > 配套文档：环境说明书（非专业视角）[ENVIRONMENTS.md](ENVIRONMENTS.md) · 部署操作 [DEPLOY.md](DEPLOY.md) ·
-> 流程与红线 [DEVELOPMENT_FLOW.md](DEVELOPMENT_FLOW.md) · 发布分发 [PUBLISHING.md](PUBLISHING.md) · 游戏空间 [GAMES.md](GAMES.md) ·
+> 流程与红线 [DEVELOPMENT_FLOW.md](DEVELOPMENT_FLOW.md) · 发布分发 [PUBLISHING.md](PUBLISHING.md) ·
 > 隐私与信息分离 [DEVELOPMENT.md](DEVELOPMENT.md)。
 >
 > **隐私铁律**：本文面向 GitHub 公开，一律使用占位符 —— {DOMAIN} 生产域名、{BETA_HOST} 内测域名、
@@ -36,7 +36,6 @@
         │ {HK_IP} 同机运行                                                      │
         │   静态直出：{PROD_ROOT}/app · {BETA_ROOT}/app（file_server + SPA 兜底）│
         │   /api /uploads /avatars /dl → Node :3000（生产）/ :3100（内测）       │
-        │   /games/werewolf/{api,werewolf-ws} → Node :3011（房间服务，内存态）   │
         └──────────────┬───────────────────────────────────┬──────────────────┘
                   qbao-api :3000                    qbao-api-beta :3100
                         │                                    │
@@ -74,16 +73,15 @@
 | DNS / CDN | Cloudflare | 域名解析；{DOMAIN} 走代理（缓存加速、边缘 TLS）；{BETA_HOST} 仅 DNS | 控制台操作需 VPN（见 local/ENV.md） |
 | 入口 / TLS / 静态 / 反代 | {HK_IP} · Caddy | TLS 终结、Let's Encrypt 自动证书、gzip、静态直出、SPA 兜底、API 反代 | 两个 site 块；配置 `/etc/caddy/Caddyfile`（见 2.4） |
 | 业务 API | Node · :3000 / :3100 | REST API（Express） | systemd：`qbao-api` / `qbao-api-beta` |
-| 房间服务 | Node · :3011 | 狼人杀实时（Koa + socket.io，房间在内存） | systemd：`qbao-werewolf`；重启即清零、不落库 |
 | 数据库 | PostgreSQL（localhost） | 两本独立账本 qbao / qbao_beta | 见 §3.3 |
-| 静态与分发 | 各环境 app/ 根 + downloads/ 储藏室 | SPA / 游戏门户 / 安装包与清单 | 缓存策略差异见 2.5 |
+| 静态与分发 | 各环境 app/ 根 + downloads/ 储藏室 | SPA / 安装包与清单 | 缓存策略差异见 2.5 |
 
 ### 2.3 证书与加密模型
 
 - 用户 ↔ Caddy：Caddy 自动签发的 Let's Encrypt 证书（`{DOMAIN}` 与 `{BETA_HOST}` 各一张，ACME HTTP-01）。
   {DOMAIN} 经 Cloudflare 代理时，用户侧先经 CF 边缘证书，CF ↔ 香港回源使用 Caddy 的正式证书。
-- 应用面收敛：**Node API（:3000/:3100）、房间服务（:3011）与 PostgreSQL（:5432）只监听 127.0.0.1**；
-  ufw 显式 deny 外部访问 3000/3100/3011（仅放行 22/80/443 tcp + 443 udp），Caddy 同机反代不受影响。
+- 应用面收敛：**Node API（:3000/:3100）与 PostgreSQL（:5432）只监听 127.0.0.1**；
+  ufw 显式 deny 外部访问 3000/3100（仅放行 22/80/443 tcp + 443 udp），Caddy 同机反代不受影响。
 - 已无 HTTP 明文回源段（旧的「网关 → 源站 HTTP 回源」随源站退役消失）。
 
 ### 2.4 请求路由与环境识别（Caddy 实际机制）
@@ -97,21 +95,12 @@
 
         route /download { redir * /api/v1/desktop/download 302 }       # 桌面端安装包短链
 
-        route /games/werewolf/api/* {                                   # 狼人杀 API：剥前缀
-                uri strip_prefix /games/werewolf/api
-                reverse_proxy 127.0.0.1:3011 { header_up Host {host} }
-        }
-
-        @static { not path /api /api/* /uploads/* /avatars/* /dl /dl/* /download \
-                          /games/werewolf/werewolf-ws /games/werewolf/api/* }
+        @static { not path /api /api/* /uploads/* /avatars/* /dl /dl/* /download }
         route @static {                                                 # 静态直出 + SPA 兜底
                 root * {PROD_ROOT}/app
                 try_files {path} {path}/ /index.html
                 file_server
         }
-
-        @ws path /games/werewolf/werewolf-ws                            # 狼人杀 WebSocket：不剥前缀
-        route @ws { reverse_proxy 127.0.0.1:3011 { header_up Host {host} } }
 
         @dyn path /api/* /api /uploads/* /avatars/* /dl/* /dl          # 其余动态 → 本机 API
         route @dyn { reverse_proxy 127.0.0.1:3000 { header_up Host {host} } }
@@ -206,11 +195,10 @@
 | Caddy | 80（ACME + 跳转）、443 tcp/udp | caddy | — | 配置：/etc/caddy/Caddyfile；TLS 终结 + 静态直出 + 反代 |
 | qbao-api（生产） | 127.0.0.1:3000 | qbao-api.service | {PROD_ROOT}/server | 读本目录 .env → 库 qbao |
 | qbao-api-beta（内测） | 127.0.0.1:3100 | qbao-api-beta.service | {BETA_ROOT}/server | .env 含 AUTO_ADMIN=1、AI Key 留空 → 库 qbao_beta |
-| qbao-werewolf | 127.0.0.1:3011 | qbao-werewolf.service | {PROD_ROOT}/party/werewolf | 房间内存态；两环境共用同一房间服务 |
 | PostgreSQL 14 | 127.0.0.1:5432 | postgresql | — | 不对外 |
 
 运行时：Node **v26.x**（服务器自装路径，systemd 单元内以绝对路径 `ExecStart` 指定）、swap 1G（小内存主机）。
-ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显式 deny 3000/3100/3011。
+ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显式 deny 3000/3100。
 
 ### 3.2 目录布局
 
@@ -218,11 +206,10 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 
 ```
 {PROD_ROOT}/            # 生产（真实路径见 local/ENV.md）
-  app/                  # Caddy 静态根：index.html + 资源 + games/（7 天缓存）
+  app/                  # Caddy 静态根：index.html + 资源（7 天缓存）
   server/               # API 代码 + .env + sql 迁移（systemd 工作目录）
   downloads/            # 分发储藏室：manifest.json(+.bak) stable/ beta/
   uploads/              # 上传统一目录：pool/ chat/ issues/ avatars/
-  party/werewolf/       # 狼人杀房间服务（systemd 工作目录）
   scripts/  docs/ …     # 工具与文档（同步）
 {BETA_ROOT}/            # 内测：同样布局（app 不缓存、server 端口/库/密钥独立）
 ```
@@ -239,7 +226,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 
 ### 3.4 资源预算与降载预案
 
-- 服务器为小内存单机：Caddy + 2 个 API 实例 + 房间服务 + PostgreSQL 常驻。内测实例不开 AI 任务（AI Key 留空即不消费额度；服务端预留 `SKIP_AI_WORKER=1` 开关）。
+- 服务器为小内存单机：Caddy + 2 个 API 实例 + PostgreSQL 常驻。内测实例不开 AI 任务（AI Key 留空即不消费额度；服务端预留 `SKIP_AI_WORKER=1` 开关）。
 - 最坏回退：内测仅保留静态目录（页面/UI 可测），API 暂共享生产实例——放弃「先于生产测新代码」能力，恢复即移除（docs/DEPLOY.md §4B.5）。
 - 单机风险提示：应用与数据库同机，主机故障即整站不可用；缓解手段是每日双库 dump + 迁港时点快照（本机 `local/backups/`，不进 Git）。
 
@@ -256,9 +243,9 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 | 静态目录 | {BETA_ROOT}/app（不缓存） | {PROD_ROOT}/app（静态 7 天） |
 | 下载/上传 | 各自 downloads/ 与 uploads/（Caddy 按 site 块分流） | 同上（生产） |
 | 账号体系 | 开放注册；**AUTO_ADMIN=1 注册即管理员** | 管理员仅后台授予（bootstrap_admin / ADMIN_USERNAMES） |
-| 测试动作 | 注册/对局/兑换/领奖/清库全部允许 | 仅金丝雀账号只读巡检 |
+| 测试动作 | 注册/业务流程/领奖/清库全部允许 | 仅金丝雀账号只读巡检 |
 | 部署目标 | scripts/stage.ps1 -Env beta | scripts/stage.ps1 -Env prod |
-| 共享 | 同一台主机、同一个房间服务（:3011） | 同左 |
+| 共享 | 同一台主机、同一个 PostgreSQL 集群 | 同左 |
 
 ### 4.2 账号、角色与防互害模型（v2 权限体系）
 
@@ -278,8 +265,6 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 - **跨环境数据互导不携带账号属性**：两环境间互导只能走「本地备份 JSON」（设置 → 数据），其内容为学习业务数据，
   恢复仅写入业务状态（PUT /data state_json，服务端剥离 AI 相关键），**从不触碰 users 表**——封禁状态与管理员角色
   属于账号属性，任何备份都无法携带 → 内测备份不可能用于解除生产封禁或获得生产管理员。
-- **QA 钩子宿主门禁**：游戏自动化钩子（`?qa=1&token=`）仅 localhost 与 {BETA_HOST} 放行；
-  门禁纯函数 `app/src/games/qa-gate.js`（qaAllowedByHost），移植游戏时同一逻辑内联进其适配层，两端必须同步修改（见 docs/GAMES.md §六）。
 
 ### 4.3 数据与凭据安全
 
@@ -303,7 +288,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 - 同一份产物三种用法：Caddy 托管（网页）；Electron 桌面以 file:// 内嵌（免部署，preload 注入 `window.__QBAO_RUNTIME__` 提供 apiBase/updateChannel）；
   手机壳工程 mobile/（Capacitor）加载线上 URL（正式包 com.qbao.app / 内测包 com.qbao.beta，可共存安装）。
 - API 基址运行时解析（`core/env.js`）：网页形态同源 `/api/v1`；桌面形态用注入的 apiBase；壳应用打包时固定服务器 URL。
-- 附属静态站：`app/public/games/` 游戏门户、下载落地页 `/dl`（服务端动态渲染）；随构建拷入 dist 与各环境 app/。
+- 下载落地页 `/dl`（服务端动态渲染）；前端静态产物随构建拷入各环境 app/。
 
 ### 5.2 前端分层
 
@@ -313,7 +298,6 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 | stores/ | Pinia store（数据/答题/会话/同步/UI/积分/用户等） |
 | services/ | 纯逻辑：subjectStats 统计引擎（单一权威源）、sync 同步引擎、chatVirtual、importExport、persistence、secureStore、API 封装族、desktopRelease |
 | core/ | 启动引导 boot.js（跨标签守卫）、运行时环境 env.js |
-| games/ | QA 门禁 qa-gate.js、游戏清单 gamesManifest.js |
 
 数据底座：`persistence.js`（localStorage 骨架 + IndexedDB 大字段分流 + 配额自愈）、`stateDb.js`（IDB 行键按账号分区）、
 `sync.js`（rev 乐观锁：空推跳过、409 实体级并集合并重推、keepalive 补推）。账号隔离：登录门禁 + 属主钉扎 + 跨标签守卫（E2E 验证零串账）。
@@ -321,25 +305,24 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 ### 5.3 后端分层（server/）
 
 - Express 4 + pg 连接池；路由全部 asyncHandler + zod 校验；限流中间件。
-- 路由模块（17 个，v2 后缀为现行版）：auth、users.v2、data、backup.v2、points、ai、aiTasks、quiz、chat.v2、files.v2、issues.v2、
-  notices.v2、share.v2、apps（手机分发）、desktop（桌面分发/落地页）、games（成绩）、marble（弹猪乐对局与钱包）。
-- 领域服务：pointsService（积分台账）、marbleService（对局/兑换）、aiTaskWorker（任务队列 SKIP LOCKED）、desktopManifest/apps（清单校验）等。
+- 路由模块（16 个，v2 后缀为现行版）：auth、users.v2、data、backup.v2、points、ai、aiTasks、quiz、chat.v2、files.v2、issues.v2、
+  notices.v2、share.v2、apps（手机分发）、desktop（桌面分发/落地页）、clientErrors（客户端错误上报）。
+- 领域服务：pointsService（积分台账）、aiTaskWorker（任务队列 SKIP LOCKED）、desktopManifest/apps（清单校验）等。
 - AI 代理层：providers/ 统一工厂（openaiCompatible 覆盖 ecnu/deepseek/openai + gemini 适配器），能力目录 catalog.js；成功才计费。
 - 数据：核心业务状态整包存 user_data.state_json JSONB（rev 乐观锁）；会话/聊天/反馈/文件/分享/工单各有表。
 
 ### 5.4 数据模型要点
 
 `users`（账号/角色）、`user_data`（业务状态 JSONB）、`backups`、`shared_banks`、`ai_request_log`、`answer_sessions`、
-`user_files`、`issues/issue_messages`、`points_ledger`（积分台账）、`user_games_stats`（游戏成绩）、
-`user_marble_profiles`（弹珠钱包）、`user_marble_rounds`（单开一局防重放）、`desktop_download_stats` 等；
+`user_files`、`issues/issue_messages`、`points_ledger`（积分台账）、`desktop_download_stats` 等；
 建表基线 `server/init.sql` + 版本化迁移 `server/sql/NNN_*.sql`（schema_migrations 追踪，见 §3.3 与 docs/DEVELOPMENT.md §7）。
 
-### 5.5 经济模型（2026-09 定版，防赌博红线）
+### 5.5 积分系统
 
-- **积分 → 弹珠 1:10，不设上限**（单向）；弹珠/钻石获取不设上限（对局命中即发）；
-- **钻石 → 积分 1 钻 = 2 分，每日最多 50 分**（按当日台账 SUM 截断）——唯一“变现”窗口有日封顶；
-- 随机输赢只作用于纯虚拟道具，积分永不参与押注/输赢；兑换全程台账留痕、可审计、随学期清零。
-- 详细规则与实现文件见 docs/GAMES.md §五；路由/服务/常量：marble.routes.js / marbleService.js / config/points.js。
+- 积分由服务端台账 `points_ledger` 记账，规则数值集中在 `config/points.js`；赚取包括注册、每日登录、答对、分享被下载、成就等，消耗包括 AI 出题/文件解析超出免费额度后的扣分、文件池续期。
+- AI 相关扣分在成功后才生效；每日存在免费次数；台账写入使用数据库事务与幂等保护。
+- 积分按学期清零（默认 2 月 1 日与 8 月 1 日，可配置）。
+- 游戏相关积分规则与兑换入口已随游戏空间下线移除；历史台账中的 `marble_in` / `marble_diamond_out` 仅保留用于审计展示。
 
 ## 6. 分发与更新架构（自托管，manifest-first）
 
@@ -376,7 +359,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 | 工具 | 作用 |
 |---|---|
 | scripts/stage.ps1（-Env beta|prod，-Mode all|server|app|migrate|restart） | 双环境同步部署：本地打包 → scp → 远端换目录解包（滚动备份）→ 迁移 → 重启 |
-| scripts/qa/smoke-stage.ps1（-Env beta|prod，-Marble，-DryRun） | L1 可写 E2E 冒烟（断言只写 qbao_beta）；L2 只读金丝雀巡检 |
+| scripts/qa/smoke-stage.ps1（-Env beta|prod，-DryRun） | 只读冒烟巡检（health / 登录 / 用户信息 / 积分规则）；L1 与 L2 均不发起写操作 |
 | node scripts/run_migration.js | 按目录 .env 应用未执行迁移（幂等，每库独立记账） |
 | node scripts/bootstrap_admin.js | 生产管理员后台授予（唯一途径之一） |
 | 发布工具（§6） | manifest-first 入库与渠道纪律 |
@@ -386,8 +369,8 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 
 - Caddy：`/etc/caddy/Caddyfile`（{DOMAIN} 与 {BETA_HOST} 两个 site 块，兼静态直出与反代）；
   改后 `caddy validate --config /etc/caddy/Caddyfile` → `systemctl reload caddy`；改动前备份（`Caddyfile.bak_<日期>`）。
-- systemd：qbao-api / qbao-api-beta / qbao-werewolf（模板 server/deploy/qbao-api.service）。
-- ufw：默认拒绝入站，放行 22/80/443 tcp + 443 udp，显式 deny 3000/3100/3011（规则脚本存档见 local/hk-full/ufw-rules.sh）。
+- systemd：qbao-api / qbao-api-beta（模板 server/deploy/qbao-api.service）。
+- ufw：默认拒绝入站，放行 22/80/443 tcp + 443 udp，显式 deny 3000/3100（规则脚本存档见 local/hk-full/ufw-rules.sh）。
 - 备份：cron `/etc/cron.d/qbao-backup` 每日 04:00 双库 dump → {BACKUP_DIR}（30 天）。
 - 任何真实值变化（IP/域名/路径/服务名）必须同步更新 local/ENV.md；改 Caddy site 块时注意
   `@static` 的 `not path` 列表必须与 `@dyn` 列表严格互补，漏项会导致该路径被静态兜底吞掉（返回 index.html 而非 API 响应）。
@@ -396,17 +379,16 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 
 | 改动类型 | 触碰的层 | 必读 | 必做（要点） |
 |---|---|---|---|
-| 前端页面/游戏静态 | app/ → 各环境静态根 | GAMES §六 | `npm run build`；stage -Mode app 双环境；js/css 引用带 `?v=`；冒烟 |
+| 前端页面/静态资源 | app/ → 各环境静态根 | DEVELOPMENT.md | `npm run build`；stage -Mode app 双环境；js/css 引用带 `?v=`；冒烟 |
 | 后端 API / 服务 | server/ → 两实例 | DEVELOPMENT_FLOW §⑥ | 单测；stage -Mode server+restart 双环境；smoke-stage |
 | 数据库 | server/sql + 两库 | DEVELOPMENT.md §7 | 新增编号幂等迁移；**先 L1 后 L2**（各自记账） |
-| 新游戏接入 | public/games + 后端 + 门禁 | GAMES §六 | QA 门禁双端同步；先 L1 E2E；迁移先行 |
 | 分发新包/改渠道 | downloads + 两 manifest 校验 | PUBLISHING | channel 纪律；双端校验同步；公网逐字节验证 |
 | 网络/证书/域名 | CF 控制台 + Caddy（+ ufw） | DEPLOY §1/4、ENVIRONMENTS | Caddy 配置先备份再 validate/reload；@static 与 @dyn 互补性检查；CF 操作需 VPN；更新 local/ENV.md |
 | 权限/安全规则 | users 路由 + 客户端 + 用例 | DEVELOPMENT_FLOW §5 | 服务端与客户端双端改（界面收敛）；补守卫用例 |
 | 新增真实值 | 文档/脚本 | DEVELOPMENT.md §1 | 只进 local/*（占位符纪律，push 前敏感扫描） |
 
 硬性红线（与 DEVELOPMENT_FLOW §7 一致）：push/tag/Release 只在用户验收后；生产库禁测试写入；迁移 L1 先 L2 后；
-QA 钩子仅内测域名与 localhost；真实地址/凭据永不进跟踪文件。
+真实地址/凭据永不进跟踪文件。
 
 ## 9. 技术债与整改登记（延续 REVIEW-2026-08 T 体系；删除线 = 已整改）
 
@@ -440,7 +422,7 @@ QA 钩子仅内测域名与 localhost；真实地址/凭据永不进跟踪文件
     与 schema 漂移守卫单测；把 init.sql 收敛为「新装最小集」仍未做（见本 §9 R3）；
 21. **清单校验双份实现**（installer-lib.js / desktopManifest.js）→ 已互为镜像，改动须双端同步；长期收敛为共享模块；
 22. **CF 边缘缓存治理**：生产静态经 CF 缓存 7 天，紧急改版需控制台 Purge（手动）；长期：接入 CF API 或缩短边缘缓存 TTL；
-23. **单行 JSONB 同步放大**（全量 PUT，见 P0-3 遗留）与 **user_games_stats 单行增长**（警戒 64KB，见 GAMES.md）。
+23. **单行 JSONB 同步放大**（全量 PUT，见 P0-3 遗留）。
 
 ### 收口记录（v3.37 复核整改，2026-09 · 全库复查 R 系列）
 
@@ -504,3 +486,5 @@ T10 beforeunload keepalive、T11 AI 任务自动续跑、T12 持久化配额治�
   AI 出题「HTTP 200 + 非 JSON」越过纠正性重试并 0 题判完成（v3.37.3，登记为 R13）、
   「AI 自动判定」被模型空转导致自检失效（v3.37.4，登记为 R14）。DoD 基线刷新为
   server 277 例 / 45 文件、app 264 例 / 27 文件。
+- 2026-12-18：**游戏空间整体下线**——移除前端游戏门户与入口、games/marble API、弹猪乐钱包与对局、狼人杀联机服务（`party/werewolf`）、
+  积分兑换规则与 QA 门禁、相关测试与部署入口；许可证改回 MIT；smoke-stage 改为纯只读巡检。

@@ -83,6 +83,48 @@ function validateDownloadArgs(args) {
   return { ok: true, version: m[1], fileName: a.fileName, sha256: a.sha256 };
 }
 
+// electron-updater 的原始错误串长这样（HTTP 层失败时整段 JSON 头和响应体都塞进 message）：
+//   521 "method: GET url: https://…/desktop/update/stable/latest.yml?noCache=… Data: error code: 521 Headers: {…}"
+// 用户在「设置 → 软件更新」里看到的就是这一坨，既读不懂也判断不出「是我网络的问题还是服务器挂了」。
+// 这里把「用户该知道的」与「日志该留的」分开：返回一句人话（保留 HTTP 状态码便于报障），
+// 原始错误仍由调用方写 console / 主进程日志。
+//   2026-10-26 生产实证：Caddy 被 OOM killer 杀掉后，Cloudflare 对整站回 521，
+//   桌面端更新界面就抛了上面那串原文 —— 真正的原因在任何一台上网设备上都能 20 秒内查明。
+const CF_ORIGIN_CODES = {
+  520: 'CDN 回源失败',
+  521: 'CDN 连不上源站',
+  522: 'CDN 回源超时',
+  523: 'CDN 找不到源站',
+  524: 'CDN 回源响应超时',
+  525: 'CDN 与源站 TLS 握手失败',
+  526: 'CDN 源站证书无效',
+};
+
+function httpStatusOf(message) {
+  const s = String(message || '');
+  const m = s.match(/error code:\s*(\d{3})/i) || s.match(/status code:?\s*(\d{3})/i) || s.match(/HttpError:\s*(\d{3})/i) || s.match(/^\s*(\d{3})\b/);
+  return m ? Number(m[1]) : 0;
+}
+
+// 原始错误 → 用户可读的一句话（不抛异常，纯函数）
+function friendlyFeedError(message) {
+  const raw = String(message || '').trim();
+  if (!raw) return '检查更新失败，请稍后重试';
+  const code = httpStatusOf(raw);
+  if (code && CF_ORIGIN_CODES[code]) {
+    return '更新服务器暂时不可达（HTTP ' + code + '，' + CF_ORIGIN_CODES[code] + '），请稍后重试';
+  }
+  if (code === 502 || code === 503 || code === 504) return '更新服务器暂时不可用（HTTP ' + code + '），请稍后重试';
+  if (code === 404) return '更新源没有版本清单（HTTP 404），该渠道可能尚未发布版本';
+  if (code === 410) return '该版本已下架（HTTP 410），可到下载页选择其他版本';
+  if (code === 429) return '请求过于频繁（HTTP 429），请稍后再试';
+  if (code) return '检查更新失败（HTTP ' + code + '），请稍后重试';
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(raw)) return '无法解析更新服务器地址，请检查网络或服务器地址设置';
+  if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|aborted/i.test(raw)) return '连接更新服务器超时，请检查网络后重试';
+  if (/sha512|checksum|integrity/i.test(raw)) return '更新包校验失败（下载内容与清单不一致），已放弃本次更新';
+  return raw.length > 160 ? raw.slice(0, 160) + '…' : raw;
+}
+
 module.exports = {
   FILE_RE,
   buildFeedUrl,
@@ -90,4 +132,6 @@ module.exports = {
   shouldForceUpdate,
   isInstalledVersionRetracted,
   validateDownloadArgs,
+  httpStatusOf,
+  friendlyFeedError,
 };

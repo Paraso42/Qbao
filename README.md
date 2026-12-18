@@ -3,7 +3,7 @@
 > AI 智能出题 · 考试模拟 · 章节强弱复练 · 数据复盘 —— 面向个人学习与小组协作的一体化学习平台。
 > 网页端在线使用，Windows 桌面端（Electron）双形态。
 
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Frontend](https://img.shields.io/badge/Frontend-Vue%203%20%2F%20Vite-42b883)
 ![Backend](https://img.shields.io/badge/Backend-Node.js%2FExpress-339933)
 ![DB](https://img.shields.io/badge/DB-PostgreSQL-4169E1)
@@ -14,7 +14,7 @@
 
 Qbao 解决学习中最常见的问题：**资料很多、题源很少、练完没有反馈**。
 
-- 将任意学习资料（PDF / 文本 / 图片）交给 AI，自动生成选择、判断、名词解释、简答题；
+- 将学习资料（PDF / 文本）交给 AI，自动生成选择、判断、名词解释、简答题；
 - 以「科目 → 章节 → 轮次」组织刷题，按章节强弱策略复练，配合答题历史复盘，让复习有节奏；
 - 科目总览看板以统一口径呈现准确率、进度、连续学习与趋势——每个数字都可验算；
 - 好友 / 群聊协作学习，题目与题库一键分享，聊天内直接答题。
@@ -33,7 +33,7 @@ Qbao 解决学习中最常见的问题：**资料很多、题源很少、练完�
 ### 🤖 AI 能力
 
 - 多 Provider：DeepSeek / OpenAI 兼容 / Gemini / ECNU
-- 上传 PDF / 文本 / 图片自动出题（选择 / 判断 / 名词解释 / 简答），LaTeX / KaTeX 公式渲染
+- 上传 PDF / 文本自动出题（选择 / 判断 / 名词解释 / 简答），LaTeX / KaTeX 公式渲染
 - 服务端任务队列后台生成：断点续做、失败自动标记、并发生成锁
 - 流式输出 + 严格 JSON 校验；AI Key 用户自管、服务端不落库，成功才计费
 
@@ -49,13 +49,6 @@ Qbao 解决学习中最常见的问题：**资料很多、题源很少、练完�
 - 题目与题库分享，聊天内直接答题
 - 成就系统、积分经济（台账审计、防滥用、学期清零）
 - 反馈工单闭环：悬浮入口 → 处理 → 用户确认
-
-### 🎮 游戏空间
-
-- 附属休闲门户（独立静态站，零后端负载）：2048、Flexbox Froggy、Grid Garden、俄罗斯方块
-- 与主站共享登录态，成绩按账号隔离保存；等待 AI 出题时游戏入口自动高亮引导放松
-- 开源原版托管（MIT），无广告无统计；游戏事件积分对接口已预留（见 docs/GAMES.md）
-- 附网页版多人联机「狼人杀」（自托管房间服务，扫码/房号开桌，见 docs/GAMES.md 第四节）
 
 ### 💻 形态与分发
 
@@ -101,7 +94,7 @@ cd desktop && npm ci && npm run dev                # Electron 窗口
 
 ## 质量与发布
 
-- **测试**：server 312 + app 317 + scripts 6 + desktop 5 = **640 例**（2026-09-17 全量实跑复核），CI 全绿
+- **测试**：server 275 + app 306 + scripts 6 + desktop 7 = **594 例**（2026-12-18 本地全量实跑复核，全部通过；CI 待推送后复核）
 - **CI（6 个 job）**：gitleaks 全历史密钥扫描 · 公开脱敏护栏（服务器 IP / 私钥名 / 部署根 / AppID 硬拦截）· 后端语法检查 + npm audit + Vitest + ESLint · 前端构建门禁 + 产物冒烟（singlefile + CSP）· 发布工具 node:test · 桌面端更新工具 node:test
 - **发布纪律**：本地提交 → 部署 → 用户验收「测试通过」→ push + tag（版本与三端断言）→ Release 构建 → 公网逐字节核验（见 [docs/DEVELOPMENT_FLOW.md](docs/DEVELOPMENT_FLOW.md)）
 - 完整版本历史见 [CHANGELOG.md](CHANGELOG.md) 与 [Releases](https://github.com/Paraso42/Qbao/releases)
@@ -118,7 +111,7 @@ cd desktop && npm ci && npm run dev                # Electron 窗口
 | [docs/MOBILE_UX.md](docs/MOBILE_UX.md) | 移动端交互规范与真机验收清单 |
 | [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md) | 环境与网络地图：L0/L1/L2 隔离、内测入口与 FAQ |
 | [docs/REVIEW-2026-09.md](docs/REVIEW-2026-09.md) | 项目全貌与专业点评（2026-09） |
-| [docs/LICENSING.md](docs/LICENSING.md) | 许可与边界说明：自研代码 / 第三方 MIT 组件 / 弹猪乐个人授权 |
+| [docs/LICENSING.md](docs/LICENSING.md) | 许可与第三方声明：自研代码 MIT / 第三方组件各自许可 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) / [SECURITY.md](SECURITY.md) | 贡献指南（含贡献许可条款）/ 安全政策 |
 
 ## 目录结构
@@ -135,7 +128,6 @@ Qbao/
 │   └── init.sql  # 建库脚本
 ├── docs/         # 架构 / 部署 / 发布 / 开发文档
 ├── mobile/       # Capacitor 手机壳工程（Android / iOS，加载线上站点）
-├── party/        # 联机游戏后端源码（werewolf 狼人杀，systemd qbao-werewolf）
 ├── scripts/      # 发布与部署工具（stage 双环境部署 / publish-installer manifest 入库）
 ├── tools/        # 一次性维护脚本（默认不上传）
 └── local/        # 【本地专用】密钥 / 日志 / 备份快照，永不上传（.gitignore）
@@ -143,7 +135,7 @@ Qbao/
 
 ## 技术架构
 
-Vue 3 + Vite + Pinia 前端（singlefile 产物，网页 / Electron 双形态共用，手机壳 App 同源加载）+ Node.js / Express 后端（17 个路由模块）+ PostgreSQL（业务状态 JSONB + rev 乐观锁同步；会话 / 聊天 / 工单 / 积分 / 游戏等独立关系表）。
+Vue 3 + Vite + Pinia 前端（singlefile 产物，网页 / Electron 双形态共用，手机壳 App 同源加载）+ Node.js / Express 后端（16 个路由模块）+ PostgreSQL（业务状态 JSONB + rev 乐观锁同步；会话 / 聊天 / 工单 / 积分等独立关系表）。
 
 关键设计：
 
@@ -165,7 +157,6 @@ Vue 3 + Vite + Pinia 前端（singlefile 产物，网页 / Electron 双形态共
   │                                          内测 {HOST_ROOT}/qbao-beta/app（不缓存）
   ├─ /api /uploads /avatars /dl → 生产 Node :3000 → PostgreSQL 库 qbao
   │                                内测 Node :3100 → 库 qbao_beta
-  └─ /games/werewolf/{api,werewolf-ws} → Node :3011（房间内存态，两环境共享）
 ```
 
 - **为什么有两层在线环境**：所有测试/内测先在 L1（独立库 / 端口 / 静态目录、可随时清库），验收通过后才部署 L2 生产；生产库禁止测试写入。生产与内测**同机不同目录/进程/数据库**，由 Caddy 的两个 site 块分流。
@@ -178,7 +169,7 @@ Vue 3 + Vite + Pinia 前端（singlefile 产物，网页 / Electron 双形态共
 - 公开仓库不含任何真实服务器地址与密钥（占位符纪律）；2026-07 已重写历史清除敏感信息
 - 2026-09-12 再次重写历史（移除提交中的 AI 工具署名尾注）：**旧克隆须删除后重新克隆，不可 `git pull`**；文件内容与重写前逐字节一致，仅提交 SHA 变化
 - 密码 bcrypt 哈希、JWT（强密钥启动校验）、登录与全局限流
-- 上传通道扩展名白名单 + 魔数嗅探 + 附件响应头；CSP 收紧；API 与数据库只在回环可达（主机防火墙 ufw 仅放行 22/80/443，3000/3100/3011 显式拒绝，云安全组同口径）
+- 上传通道扩展名白名单 + 魔数嗅探 + 附件响应头；CSP 收紧；API 与数据库只在回环可达（主机防火墙 ufw 仅放行 22/80/443，3000/3100 显式拒绝，云安全组同口径）
 - AI API Key 用户自管、服务端不落库；桌面端凭据以 DPAPI（safeStorage）加密
 
 ## 平台支持与致谢
@@ -193,19 +184,8 @@ Vue 3 + Vite + Pinia 前端（singlefile 产物，网页 / Electron 双形态共
 
 ## 许可证
 
-本项目采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**（SPDX：`PolyForm-Noncommercial-1.0.0`）——**源码公开，但禁止商业使用**。
+本项目采用 **[MIT License](LICENSE)**（SPDX：`MIT`）——可自由使用、修改、再分发与商用，无需另行申请；分发时保留版权与许可声明即可。
 
-**✅ 允许（免费、无需申请）**
+第三方组件（如 `app/public/vendor/katex/` 的 KaTeX、npm 依赖）保留各自许可证，详见 [docs/LICENSING.md](docs/LICENSING.md)。
 
-- 个人学习、研究、实验、私人娱乐与业余项目
-- 慈善机构、教育机构、公共研究机构、公共安全与卫生机构、环保组织、政府机构使用（不论资金来源）
-
-**❌ 禁止（须事先取得书面授权）**
-
-- 任何商业目的：付费产品/服务、SaaS 转售、企业内部经营性使用、以本项目为基础的收费培训或外包交付
-- 再许可（sublicense）或转让许可；去除版权与许可声明后分发
-
-**📩 商业授权**：如需商业使用，请通过 [GitHub Issues](https://github.com/Paraso42/Qbao/issues) 联系作者洽谈授权。
-
-> **第三方组件例外**：仓库内游戏空间（`app/public/games/`）的移植作品与 `party/werewolf/` 保持其**上游原始许可证**（多为 MIT），不受本项目非商业条款约束；
-> `app/public/games/marble/` 为作者个人授权引入。各组件许可与适用范围详见 [docs/LICENSING.md](docs/LICENSING.md)。
+> 历史说明：2026-09-11 至 2026-12-17 的版本曾采用 PolyForm Noncommercial 1.0.0；2026-12-18 起改回 MIT。

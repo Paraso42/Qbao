@@ -151,7 +151,9 @@ async function checkAndPrompt() {
         try {
           await autoUpdater.checkForUpdates();
         } catch (e) {
-          return { hasUpdate: false, forced: true, error: '检查更新失败，请稍后重试' };
+          // 原始错误串（含 HTTP 头/响应体）只进日志，界面给人话
+          console.warn('[updater] 强制更新检查失败（原始错误）:', e && e.message);
+          return { hasUpdate: false, forced: true, error: util.friendlyFeedError(e && e.message) };
         }
         const dl = await downloadUpdateWithProgress();
         if (dl.ok) {
@@ -168,7 +170,7 @@ async function checkAndPrompt() {
           autoUpdater.quitAndInstall(false, true);
           return { hasUpdate: true, version: target, forced: true };
         }
-        return { hasUpdate: false, forced: true, error: dl.error || '强制更新下载失败，请稍后重试' };
+        return { hasUpdate: false, forced: true, error: dl.error ? util.friendlyFeedError(dl.error) : '强制更新下载失败，请稍后重试' };
       }
     }
   }
@@ -179,8 +181,10 @@ async function checkAndPrompt() {
   try {
     r = await autoUpdater.checkForUpdates();
   } catch (e) {
-    send({ state: 'error', message: e && e.message ? e.message : '检查更新失败' });
-    return { hasUpdate: false, error: e && e.message ? e.message : '检查更新失败' };
+    const msg = util.friendlyFeedError(e && e.message);
+    console.warn('[updater] 检查更新失败（原始错误）:', e && e.message);
+    send({ state: 'error', message: msg });
+    return { hasUpdate: false, error: msg };
   }
   const hasUpdate = !!(r && r.updateInfo && r.updateInfo.version && r.updateInfo.version !== current);
   if (!hasUpdate) {
@@ -201,7 +205,7 @@ async function checkAndPrompt() {
   if (res.response === 0) {
     notify('正在下载更新', 'Qbao ' + r.updateInfo.version + ' 正在后台下载，完成后会提示安装');
     const dl = await downloadUpdateWithProgress();
-    if (!dl.ok) send({ state: 'error', message: dl.error });
+    if (!dl.ok) send({ state: 'error', message: dl.error ? util.friendlyFeedError(dl.error) : '下载更新失败，请稍后重试' });
   }
   return { hasUpdate: true, version: r.updateInfo.version };
 }
@@ -338,7 +342,10 @@ function setupUpdater(getWindow, runtimeCfg) {
     });
     if (res.response === 0) autoUpdater.quitAndInstall(false, true);
   });
-  autoUpdater.on('error', (e) => { console.error('[updater]', e.message); send({ state: 'error', message: e.message }); });
+  autoUpdater.on('error', (e) => {
+    console.warn('[updater] 更新错误（原始错误）:', e && e.message);
+    send({ state: 'error', message: util.friendlyFeedError(e && e.message) });
+  });
 }
 
 module.exports = { setupUpdater };

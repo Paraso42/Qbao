@@ -52,6 +52,31 @@ curl -s http://127.0.0.1:3000/health    # 健康检查（或 /api/v1/health）
 | `uploads/pool` | 文件池（AI 出题资料） |
 | `uploads/avatars` | 用户头像 |
 
+## 单点自愈（Caddy / PostgreSQL）—— 必装
+
+`caddy`（Caddy 官方 apt 包）与 `postgresql@14-main`（发行版包）的单元**都没有 `Restart=`**（systemd 默认 `no`），
+`OOMPolicy` 也是默认 `stop`：一次 OOM kill 就是一次永久停机。2026-10-26 实测代价是
+**PostgreSQL 停摆 22 小时**（health 报 503 `db:disconnected`）、**Caddy 停摆 4 小时 45 分**（整站 521，桌面端更新报 521）。
+
+```bash
+# 单元自愈：被杀后 2 秒内自动拉起，且 OOM 时优先牺牲业务进程（它们本身 Restart=always）
+sudo mkdir -p /etc/systemd/system/caddy.service.d /etc/systemd/system/postgresql@14-main.service.d
+sudo cp server/deploy/caddy-resilience.conf      /etc/systemd/system/caddy.service.d/10-resilience.conf
+sudo cp server/deploy/postgresql-resilience.conf /etc/systemd/system/postgresql@14-main.service.d/10-resilience.conf
+sudo systemctl daemon-reload
+
+# 端口探活兜底（cron 每分钟）：443 未监听 / pg_isready 失败 → 拉起
+sudo cp server/deploy/qbao-watchdog.sh   /usr/local/bin/    && sudo chmod 755 /usr/local/bin/qbao-watchdog.sh
+sudo cp server/deploy/qbao-watchdog.cron /etc/cron.d/qbao-watchdog
+```
+
+- 看门狗日志：`/var/log/qbao-watchdog.log`；维护窗口暂停：`touch /etc/qbao-watchdog.disabled`（恢复时删除）。
+- 装完自测三条（都在 3 秒内自愈，可对生产做）：
+  `kill -9 $(systemctl show -p MainPID --value caddy)` → `ss -lnt | grep 443`；
+  `systemctl stop caddy && /usr/local/bin/qbao-watchdog.sh`；
+  `pg_ctlcluster 14 main stop && /usr/local/bin/qbao-watchdog.sh`。
+- 排障对照表（521 / 502 / 503 的区分）见 docs/DEPLOY.md §6.1。
+
 ## 注意事项
 
 - `WorkingDirectory` 与 `server/.env` 路径固定在 `{PROD_ROOT}/server`（部署前替换占位符）；服务不读取 `EnvironmentFile`，由 `server.js` 内 dotenv 加载 `.env`。

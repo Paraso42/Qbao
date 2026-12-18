@@ -14,8 +14,7 @@
 | [MOBILE_UX.md](MOBILE_UX.md) | 移动端交互规范与真机验收清单 |
 | [REVIEW-2026-09.md](REVIEW-2026-09.md) | 项目全貌与专业点评（2026-09，含短板与路线图） |
 | [ENVIRONMENTS.md](ENVIRONMENTS.md) | 环境与网络地图：L0/L1/L2 隔离、内测入口与 FAQ |
-| [GAMES.md](GAMES.md) | 游戏空间：门户形态、等待引导、数据契约、联机/积分预留 |
-| [LICENSING.md](LICENSING.md) | 许可与边界：自研代码非商业许可 / 第三方 MIT 组件 / 弹猪乐个人授权 |
+| [LICENSING.md](LICENSING.md) | 许可与第三方声明：自研代码 MIT / 第三方组件各自许可 |
 
 ## 归档
 

@@ -1,8 +1,8 @@
 # 开发上线流程规范
 
-> 版本 v1.3 · 生效 2026-09-08 · 本文档为开发流程的**唯一事实源**（CHANGELOG 只记产品变更）。
+> 版本 v1.4 · 生效 2026-12-18 · 本文档为开发流程的**唯一事实源**（CHANGELOG 只记产品变更）。
 > 配套文档：环境与网络地图（L0/L1/L2 概念与内测入口）见 `docs/ENVIRONMENTS.md`；架构事实源（HTTPS 链路 / 环境路由 / 安全边界）见 `docs/ARCHITECTURE.md`；环境与隐私铁律见 `docs/DEVELOPMENT.md`；
-> 部署细节见 `docs/DEPLOY.md`（含 §4B 内测环境）；桌面端发布/事故处置见 `docs/PUBLISHING.md`；游戏测试与内测规范见 `docs/GAMES.md` 第六节。
+> 部署细节见 `docs/DEPLOY.md`（含 §4B 内测环境）；桌面端发布/事故处置见 `docs/PUBLISHING.md`。
 
 ## 1. 总则（核心节奏）
 
@@ -52,14 +52,14 @@ v1.1 及以前：本地测完直接部署生产，测试动作（测试账号、
 
 | | L0 本机 | L1 内测（默认验收点） | L2 生产（真实用户） |
 |---|---|---|---|
-| 入口 | 本地端口（游戏静态 127.0.0.1:8124 等） | 内测域名（见 local/ENV.md） | 生产域名（IP 直连已随源站退役取消） |
+| 入口 | 本地开发端口（app :5173 / server :3000） | 内测域名（见 local/ENV.md） | 生产域名（IP 直连已随源站退役取消） |
 | 数据库 | 无（单测假库） | qbao_beta（可随时重建） | qbao（禁测试写入） |
 | API | — | 香港主机 :3100（qbao-api-beta） | 香港主机 :3000（qbao-api） |
 | 静态 | 仓库源码 | qbao-beta 目录（不缓存） | 生产目录（静态 7 天缓存） |
-| 允许动作 | 写码/单测/本地页面 | 注册/对局/兑换/领奖/清库/压测 | 只读巡检（金丝雀账号） |
+| 允许动作 | 写码/单测/本地页面 | 注册/业务流程/领奖/清库/压测 | 只读巡检（金丝雀账号） |
 | 部署工具 | — | scripts/stage.ps1 -Env beta | scripts/stage.ps1 -Env prod |
 
-**必须走 L1 再上 L2 的改动类型**：数据库迁移、经济/积分规则、新游戏接入、游戏云存档逻辑、账号/鉴权、
+**必须走 L1 再上 L2 的改动类型**：数据库迁移、经济/积分规则、账号/鉴权、同步/持久化、AI 代理与任务队列、
 任何产生写操作的端到端验证。**例外**：纯展示/文案类小改动可在 L1 冒烟后直接上生产验收；
 紧急修复可压缩 ②③⑥ 的节奏（先 L1 快验再上 L2），但 ⑦→⑧ 与 ⑨ 的闸门不变。
 
@@ -92,10 +92,10 @@ v1.1 及以前：本地测完直接部署生产，测试动作（测试账号、
 - 严禁把服务器地址/凭据/密钥写入任何跟踪文件（见 docs/DEVELOPMENT.md §1 隐私铁律；真实环境值只放 `local/ENV.md`）。
 
 ### ⑥ 部署 L1（内测）
-- 同步：`scripts/stage.ps1 -Env beta -Mode all`（server 代码 + app 构建产物/静态游戏 → 内测目录；真实主机/密钥从 gitignored 的 `local/stage.env.ps1` 读取）。
+- 同步：`scripts/stage.ps1 -Env beta -Mode all`（server 代码 + app 构建产物 → 内测目录；真实主机/密钥从 gitignored 的 `local/stage.env.ps1` 读取）。
 - 迁移：在内测目录执行 `node scripts/run_migration.js`（读内测 .env → qbao_beta）。
 - 重启：`systemctl restart qbao-api-beta`；`/health` OK。
-- L1 自动冒烟：`scripts/qa/smoke-stage.ps1 -Env beta`（可写 E2E：注册→登录→游戏成绩→弹珠兑换/对局；断言写入 qbao_beta 且生产库零变化）。失败 → 回 ③ 或 ⑥，不得进入 ⑦。
+- L1 自动冒烟：`scripts/qa/smoke-stage.ps1 -Env beta`（只读巡检：health → 登录 → /users/me → /points/rules，不发起任何写操作）。失败 → 回 ③ 或 ⑥，不得进入 ⑦。
 - 需要同学内测时：把内测网址发给受邀者（开放注册；内测页带「内测环境」角标）。
 
 ### ⑦ 用户验收
@@ -106,7 +106,7 @@ v1.1 及以前：本地测完直接部署生产，测试动作（测试账号、
 ### ⑧ 部署 L2（生产，仅验收后）+ 只读巡检
 - 备份：服务器保留 `.bak_时间戳` 快照（沿用历史惯例）。
 - 同步/迁移/重启同 ⑥（目标为生产目录与 qbao 库）；`/health` OK。
-- 只读巡检（金丝雀账号，零写操作）：health / 登录 / GET（游戏成绩、弹珠 profile 等）；`index.html` 字节数/sha256 与本地一致；Caddy 如有新 route/location 需同步修改并备份。
+- 只读巡检（金丝雀账号，零写操作）：health / 登录 / GET（/users/me、/points/rules 等）；`index.html` 字节数/sha256 与本地一致；Caddy 如有新 route/location 需同步修改并备份。
 - 桌面分发类改动额外验证：`/api/v1/desktop/manifest`、`/download?file=`（含 404/410）、`/update/<channel>/latest.yml`、`/dl`、Range 206 与统计计数。
 - 需要界面回归时按需 CDP（Edge remote-debugging）：登录 + 改动点 + 2~3 条主流程，Runtime 异常计数 = 0。
 - 缓存提醒：生产静态 7 天缓存 —— 改 js/css 时同步更新页面引用版本参数 ?v=，并提醒用户强刷。
@@ -124,16 +124,15 @@ v1.1 及以前：本地测完直接部署生产，测试动作（测试账号、
 
 ## 5. DoD（部署前必须全绿）
 
-- `server`: `npx vitest run` 全绿（基线 **312 例 / 49 文件**，2026-09-17 复核；含鉴权媒体票据、迁移完整性 + 路由唯一性、优雅停机、客户端错误上报守卫、**AI 出题任务全链路 e2e 与自检空转兜底**、**受保护媒体缓存头与两端点防回退**、**列表缩略图 ?w= 与票据时间桶稳定性**、**聊天媒体四道闸门（配额/水位/归属/回收）与下载侧次数+字节双预算**）
+- `server`: `npx vitest run` 全绿（基线 **275 例 / 47 文件**，2026-12-18 复核；含鉴权媒体票据、迁移完整性 + 路由唯一性、优雅停机、客户端错误上报守卫、**AI 出题任务全链路 e2e 与自检空转兜底**、**受保护媒体缓存头与两端点防回退**、**列表缩略图 ?w= 与票据时间桶稳定性**、**聊天媒体四道闸门（配额/水位/归属/回收）与下载侧次数+字节双预算**）
 - `server`: 数据库变更后跑 `node scripts/run_migration.js --verify`（打印未落库的迁移编号 / 仓库缺失的已记账版本）
-- `app`: `npx vitest run` 全绿（基线 **317 用例 / 31 文件**，2026-09-17 复核）；**登录门禁：未登录整页登录门禁、匿名零写盘、匿名改动锁重建**；**图片上传前压缩的安全网（非图片/GIF/小图不压、压大即弃、异常回退原件）**；**图片本地缓存键稳定性（票据变化不改键、缩略图与整图分键、无 IndexedDB 环境静默降级）**
+- `app`: `npx vitest run` 全绿（基线 **306 用例 / 28 文件**，2026-12-18 复核）；**登录门禁：未登录整页登录门禁、匿名零写盘、匿名改动锁重建**；**图片上传前压缩的安全网（非图片/GIF/小图不压、压大即弃、异常回退原件）**；**图片本地缓存键稳定性（票据变化不改键、缩略图与整图分键、无 IndexedDB 环境静默降级）**
 - **手机竖屏检查**（≤768px：360/390 两档）无横向滚动、输入控件 ≥16px、主操作按钮 ≤1 屏内可达、无「查看报告」章节入口、活动会话大键不落 localStorage
 - **科目总览数字自洽检查**（涉及看板/统计改动时）：总览与题库 tab 同数；环形图分母 = 图例合计；跳过不计正确率；科目级 = Σ章节（单测锁定）
 - `scripts`: `node --test scripts/installer-lib.test.js` 全绿（6 例）
-- `desktop`: `node --check main.js preload.js updater.js updater-util.js` + `node --test desktop/test` 全绿（5 例）
+- `desktop`: `node --check main.js preload.js updater.js updater-util.js` + `node --test desktop/test/updater.test.js` 全绿（7 例）
 - `npx eslint .`（app/server）0 error（2026-09-17 复核：server `src` 71 warning、app 153 warning，均为既有风格项；`server/test` 另有 6 个既有 `no-undef 'test'` 属历史用例，不在 `src` 门禁口径内）
 - `app`: `npx vite build` 成功；`dist/index.html` 大小**以字节核对**；涉及 Vue 模板时 compiler-sfc 扫描无悬空绑定
-- **游戏 QA（新游戏/游戏逻辑改动时）**：宿主门禁单测（`app/src/games/qa-gate`）全绿；游戏 QA 清单见 docs/GAMES.md 第六节
 
 ## 6. 回滚
 
@@ -151,12 +150,11 @@ v1.1 及以前：本地测完直接部署生产，测试动作（测试账号、
 ## 7. 硬性红线
 
 1. **push/tag/Release 只允许在用户明确验收之后**——无例外，包括紧急修复。
-2. **生产库禁止任何测试写入**：对局/兑换/领奖/删改只允许发生在 L1 内测库（金丝雀账号仅只读）。
+2. **生产库禁止任何测试写入**：上传/领奖/删改等所有写操作只允许发生在 L1 内测库（金丝雀账号仅只读）。
 3. **迁移/发布顺序固定：L1 先、L2 后**（数据库迁移两库分别记账）。
-4. **游戏 QA 钩子仅限内测域名与 localhost 生效**（生产域名代码层忽略，见 GAMES.md §六）。
-5. 生产地址、凭据、密钥、用户数据永不进 git 跟踪文件（真实环境值只放 `local/ENV.md`，部署脚本读 gitignored 配置）。
-6. DoD 未全绿不允许部署；每次 L2 部署前服务器保留备份；部署顺序固定：本地提交 → L1 → 验收 → L2 → 推送。
-7. 测试版永不进入 stable 渠道；required 仅限 stable 且必须显式 promote 设置。
+4. 生产地址、凭据、密钥、用户数据永不进 git 跟踪文件（真实环境值只放 `local/ENV.md`，部署脚本读 gitignored 配置）。
+5. DoD 未全绿不允许部署；每次 L2 部署前服务器保留备份；部署顺序固定：本地提交 → L1 → 验收 → L2 → 推送。
+6. 测试版永不进入 stable 渠道；required 仅限 stable 且必须显式 promote 设置。
 
 ## 8. 例外与备注
 
@@ -165,3 +163,4 @@ v1.1 及以前：本地测完直接部署生产，测试动作（测试账号、
 - **视觉校验（v3.34 增补）**：需要图片类视觉判断（界面截图审阅、视觉回归、图像内容校验）时，统一交给视觉模型分析（工作方式约定，不属于产品功能）。
 - 本规范修订：更新版本号 + `local/log.md` 记录变更；修订后以此文件为准。
 - 修订记录：v1.3（2026-09-08）—— DoD 基线刷新（server 233 / app 250 / scripts 6 / desktop 5）；配套新增 docs/ARCHITECTURE.md 为架构事实源；公开文档统一占位符 {PROD_ROOT}/{BETA_ROOT}。
+  v1.4（2026-12-18）—— 游戏空间整体下线：移除游戏测试/QA 条目，smoke 改为只读巡检，测试基线随本次测试刷新。

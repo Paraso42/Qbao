@@ -279,6 +279,12 @@ describe('pointsService 清零与规则', () => {
     expect(rules.spend.length).toBeGreaterThan(0);
     expect(rules.nextExpiry.date).toBeTruthy();
     expect(rules.expiry.dates.length).toBe(2);
+    // 游戏空间下线后，规则列表不再暴露弹珠兑换/对局相关项；历史台账标签仍保留用于审计展示。
+    const reasons = [...rules.earn, ...rules.spend].map((rule) => rule.reason);
+    expect(reasons).not.toContain('marble_in');
+    expect(reasons).not.toContain('marble_diamond_out');
+    expect(rules.reasonLabels.marble_in).toBeTruthy();
+    expect(rules.reasonLabels.marble_diamond_out).toBeTruthy();
   });
 
   it('runExpiryCheck 非清零日不执行', async () => {

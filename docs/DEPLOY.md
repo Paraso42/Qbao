@@ -16,7 +16,6 @@
         │    {DOMAIN}    → root {PROD_ROOT}/app    静态 7 天
         │    {BETA_HOST} → root {BETA_ROOT}/app    不缓存
         ├─ /api /uploads /avatars /dl → 127.0.0.1:3000（生产）/ :3100（内测）
-        ├─ /games/werewolf/api/*（剥前缀）、/games/werewolf/werewolf-ws（不剥）→ 127.0.0.1:3011
         ├─ /download → 302 → /api/v1/desktop/download
         └─ PostgreSQL 14（127.0.0.1:5432）：库 qbao / qbao_beta（同一集群两本账）
 ```
@@ -46,7 +45,7 @@
 
 ## 3. 后端部署
 
-> 本项目线上实例**不使用 PM2**：以 systemd 单元运行（qbao-api / qbao-api-beta / qbao-werewolf，
+> 本项目线上实例**不使用 PM2**：以 systemd 单元运行（qbao-api / qbao-api-beta，
 > 模板 server/deploy/qbao-api.service，见 §4B 与 docs/ARCHITECTURE.md §3.1）。以下为自托管最小部署写法。
 
 ```bash
@@ -155,14 +154,13 @@ curl -s http://127.0.0.1:3100/api/v1/health
 
 > 环境由**访问哪个域名**唯一决定：`{DOMAIN}` 块指向生产静态根与 :3000，`{BETA_HOST}` 块指向内测静态根与 :3100。
 > 两块的 route 结构完全相同，仅 `root`、`reverse_proxy` 端口与 `Cache-Control` 三处不同。
-> 完整示例（含狼人杀剥前缀、WebSocket、`/download` 短链）见 docs/ARCHITECTURE.md §2.4。
+> 完整示例（含 `/download` 短链）见 docs/ARCHITECTURE.md §2.4。
 
 ```caddyfile
 {BETA_HOST} {
         encode gzip
 
-        @static { not path /api /api/* /uploads/* /avatars/* /dl /dl/* /download \
-                          /games/werewolf/werewolf-ws /games/werewolf/api/* }
+        @static { not path /api /api/* /uploads/* /avatars/* /dl /dl/* /download }
         route @static {
                 root * {BETA_ROOT}/app
                 try_files {path} {path}/ /index.html
@@ -188,7 +186,7 @@ curl -s http://127.0.0.1:3100/api/v1/health
 scripts/stage.ps1 -Env beta -Mode all          # 或手工 tgz+scp（同 §8 流程，目标改 beta 目录）
 systemctl restart qbao-api-beta
 
-# 冒烟：可写 E2E 走内测库（scripts/qa/smoke-stage.ps1 -Env beta）+ 只读健康检查
+# 冒烟：只读巡检（scripts/qa/smoke-stage.ps1 -Env beta）+ 健康检查
 curl -s https://{BETA_HOST}/api/v1/health
 
 # 内测库清理重建（允许随时执行，不影响生产；重建后需重开 AUTO_ADMIN 测试账号）
@@ -219,7 +217,6 @@ sudo -u postgres createdb -O <db_user> qbao_beta
 
 - 迁移与发布顺序固定：**L1 先、L2 后**；两库 schema_migrations 各自记账，任意一边失败可单独重试（迁移幂等）。
 - 测试账号只建在 qbao_beta；生产保持金丝雀账号只读巡检。
-- 游戏页 `?qa=1` 钩子仅 {BETA_HOST}/localhost 生效（代码门禁，见 docs/GAMES.md §六）。
 
 ## 5. 上传目录
 
@@ -263,6 +260,102 @@ sudo bash server/deploy/prepare_dirs.sh {PROD_ROOT}
 sudo certbot --nginx -d your.domain.com
 ```
 
+### 6.1 单点自愈与「整站 521 / 库不可用」排查（2026-10-26 事故后必读）
+
+这台单机内存只有 890MB，**OOM killer 是常客**（2026-10-25/26 两天内杀掉过 PostgreSQL、Caddy、狼人杀、marbles、eduwork-relay；其中游戏相关服务已于 2026-12-18 下线，此处保留历史记录）。
+要命的是 `caddy.service`（Caddy 官方 apt 包）与 `postgresql@14-main.service`（发行版包）**单元里都没有 `Restart=`**
+（systemd 默认 `no`），`OOMPolicy` 也是默认 `stop` —— 被杀一次就永久停摆，没有任何自愈：
+
+| 时间（CST） | 被杀对象 | 用户看到的现象 | 实际停摆 |
+|---|---|---|---|
+| 2026-10-25 19:55 | PostgreSQL 14 | `/api/v1/health` → **503** `{"db":"disconnected"}`，登录/聊天/出题全废 | **22 小时** |
+| 2026-10-26 13:19 | Caddy | 整站（含桌面端更新源）Cloudflare **521**；桌面端「检查更新」直接抛 521 | **4 小时 45 分** |
+| 2026-10-26 10:01 / 10:09 | 狼人杀、node | 单功能短暂中断 | < 3 秒（业务单元本来就是 `Restart=always`） |
+
+**两道防线（安装源就在仓库里）**：
+
+```bash
+# 1) 单元自愈：Restart=always + OOMPolicy=continue（被杀后 2 秒内自己起来）
+sudo mkdir -p /etc/systemd/system/caddy.service.d /etc/systemd/system/postgresql@14-main.service.d
+sudo cp server/deploy/caddy-resilience.conf      /etc/systemd/system/caddy.service.d/10-resilience.conf
+sudo cp server/deploy/postgresql-resilience.conf /etc/systemd/system/postgresql@14-main.service.d/10-resilience.conf
+sudo systemctl daemon-reload
+
+# 2) 端口探活兜底：每分钟查 443 与 pg_isready，不在就拉起
+#    （兜住「单元 active 却没监听」以及 PG 的 `-` 前缀把启动失败吞掉这两种形态）
+sudo cp server/deploy/qbao-watchdog.sh   /usr/local/bin/ && sudo chmod 755 /usr/local/bin/qbao-watchdog.sh
+sudo cp server/deploy/qbao-watchdog.cron /etc/cron.d/qbao-watchdog
+```
+
+维护窗口要暂停看门狗：`touch /etc/qbao-watchdog.disabled`（恢复时删除该文件）。日志 `/var/log/qbao-watchdog.log`。
+
+**症状 → 病灶对照**（三者响应头都带 `server: cloudflare`，但完全不是一回事）：
+
+| 现象 | 含义 | 一条命令确认 |
+|---|---|---|
+| **521**（响应头 `cfOrigin; dur=0`） | CF 连不上源站 —— **Caddy 没在 443 上监听** | `systemctl status caddy; ss -lnt \| grep 443` |
+| **502** | Caddy 活着，但它反代的 :3000 Node 不应答 | `systemctl status qbao-api; curl -s localhost:3000/api/v1/health` |
+| **503** + `{"db":"disconnected"}` | API 活着，**PostgreSQL 挂了** | `pg_isready -h 127.0.0.1; pg_lsclusters` |
+| `latest.yml` 上的 **404 / 410** | 服务器正常，是发布没入库（与 521 无关） | 见 docs/PUBLISHING.md 故障表 |
+
+> 客户端把 `521` 原样抛给用户是「边缘层故障」的语言；排障时**先看状态码再看响应体**，
+> 别把 521（边缘→源站不通）、502（源站内部代理不通）、503（应用自报不健康）混成一句「服务器崩了」。
+
+### 6.2 OOM / 硬杀之后的库校验（脏崩溃必跑一次）
+
+判据：只要 PG **不是**走受控重启（`systemctl restart` / `pg_ctlcluster ... restart`，会做 shutdown checkpoint），
+而是被 OOM killer、`kill -9`、断电、宿主机重置打断的，恢复后就属于**崩溃恢复（crash recovery）**启动。
+WAL redo 只保证逻辑上能回到一致点，**不校验堆页/索引内部一致性，也不清点停摆期间的写入**。
+2026-10-25 19:55 那次 OOM 正是这一类：停摆 22 小时，10-26 傍晚 `pg_ctlcluster 14 main start` 冷启动，redo done。
+
+**先对齐三条口径**（复盘、汇报、交接时最容易写错的地方）：
+
+| 常见写法 | 事实 |
+|---|---|
+| 「qbao-api 也被 OOM 杀了」 | **没有**。PG 挂掉的那 22 小时里 API 一直活着，全程回 **503** `{"db":"disconnected"}`（API 若也死了会是 502 或连接拒绝，见上表）。同窗口的 OOM 受害者是 PostgreSQL / Caddy / 狼人杀 / marbles / eduwork-relay |
+| 「虽然有 systemd 拉起」 | 对 PG **不成立**，而且这正是根因：`postgresql@14-main` 的 `Restart=` 是默认 `no`、`OOMPolicy=stop`，被杀一次就永久停摆。`Restart=on-failure` + 看门狗是**事后**才装的（见 §6.1 两道防线）。具备秒级自愈的只有业务单元（`qbao-api` 等 `Restart=always`） |
+| 「现在 active，所以没事」 | `active` 只说明进程在跑，不说明库是好的；反过来也一样 —— 权威是 `pg_lsclusters` 的 status + `pg_isready`，不是 `systemctl is-active` |
+
+**校验清单**（只读 + 临时表回滚，不改数据；{BACKUP_DIR} 见 §7）：
+
+```bash
+# 1) 现状 + 自愈是否真的落地（Restart 应显示 on-failure，而非 no）
+systemctl is-active postgresql@14-main; systemctl show postgresql@14-main -p Restart,NRestarts; pg_lsclusters
+
+# 2) 崩溃恢复痕迹 + 校验和是否可用
+sudo -u postgres psql -Atc "select pg_is_in_recovery(), current_setting('data_checksums')"
+sudo journalctl -u postgresql@14-main --since "2026-10-25 19:00" | grep -iE "redo|recovery|panic|corrupt"
+
+# 3) 物理层：堆与索引一致性（需 postgresql-contrib 的 amcheck）
+sudo -u postgres pg_amcheck --all --heapallindexed --parent-check --progress
+
+# 4) 逻辑层：以真实写路径跑一遍再回滚
+sudo -u postgres psql -d qbao -c "begin; create temp table _t(x int primary key); insert into _t values (1); update _t set x=2; select * from _t; rollback;"
+
+# 5) 业务层：关键表量级 + 时间断面（对齐事故前最后一次写入的期望）
+sudo -u postgres psql -d qbao -c "select 'users',count(*),max(created_at) from users union all select 'chat_messages',count(*),max(created_at) from chat_messages"
+
+# 6) 备份链：停摆窗口那段 dump（0 字节也过 gzip -t，所以看字节数而非只看能不能解压）
+ls -l {BACKUP_DIR}/qbao_2026-10-2*.sql.gz
+```
+
+**通过标准**：
+
+| 步骤 | 通过的样子 | 不通过怎么办 |
+|---|---|---|
+| 1 | `active` + `online`，`Restart=on-failure` | `Restart=no` ⇒ 防线没装，回到 §6.1 装 |
+| 2 | 有 `redo done`，无 `PANIC` / `invalid page` / `corrupt` | 出现 corrupt ⇒ 先停写、按 §7 取最近可用 dump 评估重放 |
+| 3 | 无输出、退出码 0 | 报索引条目缺失 ⇒ `REINDEX` 该索引后复查 |
+| 4 | 打印 `2` | 写路径失败 ⇒ 查磁盘满 / 权限（`chat_messages` 属主仍是 `postgres`，见 §3 排查口径） |
+| 5 | `max(created_at)` 不早于事故前最后写入，22 小时空洞有业务解释 | 断面倒退或断层无解释 ⇒ 对 10-25 的 dump 做差异比对 |
+| 6 | 每日 dump 字节数正常、无空洞 | 有空洞 ⇒ 记录在案，恢复时以更早的 dump 为基线 |
+
+**三个坑**：
+
+- `data_checksums` 为 `off` 时 `pg_checksums --check` 用不了（只能在停机时全库跑，且要求 initdb 时开了 `-k`）；此时物理层只能靠 `pg_amcheck` + 业务对账。
+- `pg_dump ... | gzip >` 在 pg_dump 失败时留下的是**合法但空的 gzip**（`gzip -t` 照样通过、cron 不报错）：这就是停摆 22 小时留下的备份静默空洞。要么看字节数，要么改用 `set -o pipefail` / `pg_dump -f` 后再压缩。
+- `pg_amcheck --all` 会扫全库堆与索引（迁港时双库约 128MB，分钟级），但吃 I/O —— 别和每日 04:00 备份、构建/发布窗口叠加。
+
 ## 7. 备份
 
 服务器以 cron 每日 04:00 自动备份双库（保留 30 天）：
@@ -296,7 +389,8 @@ rsync -a {PROD_ROOT}/uploads/ {BACKUP_DIR}/uploads/
 3. **恢复数据库**：取最近一份 `{BACKUP_DIR}/qbao_*.sql.gz`（或本机 `local/backups/pre-hk-migration/`）导入；内测库同理。
 4. 还原上传文件与 `downloads/` 分发储藏室（manifest.json 是发布事实源，务必一并恢复）。
 5. 重建 Caddyfile（两个 site 块，见 §4/§4B.3）并 `systemctl enable --now caddy`。
-6. 拉起 systemd：`systemctl enable --now qbao-api qbao-api-beta qbao-werewolf`；ufw 规则重放（放行 22/80/443，deny 3000/3100/3011）。
+6. 拉起 systemd：`systemctl enable --now qbao-api qbao-api-beta`；ufw 规则重放（放行 22/80/443，deny 3000/3100）。
+   **同时必装 §6.1 的两道自愈**（Caddy / PostgreSQL 的 `Restart=` 补丁 + 看门狗）——漏装的话，一次 OOM 就是一次长时间停机。
 7. 验证：`https://{DOMAIN}/api/v1/health` 与 `https://{BETA_HOST}/api/v1/health` 均返回 ok，且 DB 连接正常。
 
 ### 桌面版分发（v3.35 · 自托管更新源 + 统一下载站）
@@ -344,7 +438,6 @@ route /download { redir * /api/v1/desktop/download 302 }
 | 443 | UDP | Caddy：HTTP/3（QUIC） | 公网 |
 | 3000 | TCP | Node 后端（生产） | **永不对外**（ufw 显式 deny，仅 127.0.0.1） |
 | 3100 | TCP | Node 后端（内测） | **永不对外**（ufw 显式 deny，仅 127.0.0.1） |
-| 3011 | TCP | 狼人杀房间服务 | **永不对外**（ufw 显式 deny，仅 127.0.0.1） |
 | 5432 | TCP | PostgreSQL | **永不对外**（仅 localhost） |
 
 > 自托管若走「内网 VPN 模式」，可只对 VPN 网段开放 80/443，后端与数据库端口规则不变。
@@ -352,7 +445,7 @@ route /download { redir * /api/v1/desktop/download 302 }
 ## 9. 安全清单
 
 - 修改数据库默认口令；`.env` 权限 600，JWT_SECRET 使用强随机值。
-- 防火墙仅开放 22/80/443（含 443/udp），并显式 deny 3000/3100/3011；数据库仅 localhost。
+- 防火墙仅开放 22/80/443（含 443/udp），并显式 deny 3000/3100；数据库仅 localhost。
 - SSH：禁用密码登录，仅密钥；如需更严可把 `PermitRootLogin` 从 `yes` 改为 `prohibit-password`。
 - AI API Key 由用户在前端自行配置，服务端不留存（`x-ai-api-key` 请求头透传）。
 - 管理员引导：首个注册用户且用户名在 `ADMIN_USERNAMES` 环境变量中时自动成为 admin（server/.env.example 有说明）。

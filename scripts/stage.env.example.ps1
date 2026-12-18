@@ -5,7 +5,7 @@
 # 字段说明：
 #   SshHost / SshKey     SSH 目标与私钥路径（Key 永不提交）
 #   CodeDir              远端 server 代码目录（内含 .env 与 node_modules，解包不覆盖）
-#   StaticDir            远端静态根（app/dist 内容 + public/games 拷贝）
+#   StaticDir            远端静态根（app/dist 内容）
 #   ApiSvc               systemd 单元名
 #   Health / ApiBase     健康检查与 API 基址（URL 从 local/ENV.md 取真实值）
 #   StaticProbe          静态入口探测 URL
@@ -20,7 +20,7 @@ $StageEnv = @{
     ApiSvc     = 'qbao-api'
     Health     = 'https://{DOMAIN}/api/v1/health'
     ApiBase    = 'https://{DOMAIN}/api/v1'
-    StaticProbe= 'https://{DOMAIN}/games/'
+    StaticProbe= 'https://{DOMAIN}/'
     User       = 'canary-account'
     Pass       = 'change-me'
   }
@@ -32,7 +32,7 @@ $StageEnv = @{
     ApiSvc     = 'qbao-api-beta'
     Health     = 'https://{BETA_HOST}/api/v1/health'
     ApiBase    = 'https://{BETA_HOST}/api/v1'
-    StaticProbe= 'https://{BETA_HOST}/games/'
+    StaticProbe= 'https://{BETA_HOST}/'
     User       = 'beta-account'
     Pass       = 'change-me'
   }

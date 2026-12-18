@@ -68,3 +68,36 @@ test('compareVersions 基础排序（updater 内部使用）', () => {
   assert.ok(util.compareVersions('3.35.0', '3.35.0') === 0);
   assert.ok(util.compareVersions('3.35.0-beta.1', '3.35.0') < 0);
 });
+
+// —— friendlyFeedError：把 electron-updater 的原始错误串翻成人话 ——
+// 用例 1 是 2026-10-26 生产实录（Caddy 被 OOM killer 杀掉 → Cloudflare 整站 521 → 桌面端更新界面
+// 直接把这段带 HTTP 头/响应体的原文抛给用户）。它的存在意义：以后再看到「521」不再是黑话。
+const REAL_521 = '521 "method: GET url: https://questionbox.cn/api/v1/desktop/update/stable/latest.yml?noCache=1k5rqgk1p\n\n Data:\n error code: 521\n\n " Headers: { "alt-svc": "h3=\\":443\\"; ma=86400", "server": "cloudflare" }';
+
+test('friendlyFeedError：521 实录 → 保留状态码 + 说明 CDN 回源失败', () => {
+  assert.strictEqual(util.httpStatusOf(REAL_521), 521);
+  const msg = util.friendlyFeedError(REAL_521);
+  assert.match(msg, /HTTP 521/);
+  assert.match(msg, /CDN 连不上源站/);
+  assert.match(msg, /请稍后重试/);
+  // 原始 HTTP 头不该出现在用户可见文案里
+  assert.strictEqual(/alt-svc|Headers|method: GET/.test(msg), false);
+});
+
+test('friendlyFeedError：各状态码 / 网络错误 / 空值的分流', () => {
+  assert.strictEqual(util.httpStatusOf('HttpError: 503'), 503);
+  assert.strictEqual(util.httpStatusOf(''), 0);
+  assert.match(util.friendlyFeedError('404 Not Found'), /HTTP 404/);
+  assert.match(util.friendlyFeedError('HttpError: 503'), /暂时不可用（HTTP 503）/);
+  assert.match(util.friendlyFeedError('410 Gone'), /已下架/);
+  assert.match(util.friendlyFeedError('429 Too Many Requests'), /请求过于频繁/);
+  assert.match(util.friendlyFeedError('getaddrinfo ENOTFOUND questionbox.cn'), /无法解析更新服务器地址/);
+  assert.match(util.friendlyFeedError('connect ETIMEDOUT update.qbao.example.com:443'), /连接更新服务器超时/);
+  assert.match(util.friendlyFeedError('sha512 checksum mismatch'), /校验失败/);
+  assert.strictEqual(util.friendlyFeedError(''), '检查更新失败，请稍后重试');
+  assert.strictEqual(util.friendlyFeedError(null), '检查更新失败，请稍后重试');
+  // 认不出来的错误也不能整段糊在脸上
+  const long = 'x'.repeat(400);
+  assert.strictEqual(util.friendlyFeedError(long).length, 161);
+  assert.ok(util.friendlyFeedError(long).endsWith('…'));
+});

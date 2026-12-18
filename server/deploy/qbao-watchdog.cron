@@ -1,0 +1,9 @@
+# Qbao 单点服务看门狗 —— 安装到 /etc/cron.d/qbao-watchdog
+# 每分钟检查 Caddy(443) 与 PostgreSQL(5432)，不在就拉起（脚本见 qbao-watchdog.sh）
+#
+# 来历：caddy.service / postgresql@*.service 都是发行版包自带单元，Restart=no；
+# 2026-10-26 一次 OOM 杀掉 Caddy 后整站 521 持续 4h45m 无人知晓。
+# 维护窗口要暂停它：touch /etc/qbao-watchdog.disabled
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+* * * * * root /usr/local/bin/qbao-watchdog.sh >/dev/null 2>&1
