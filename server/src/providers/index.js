@@ -14,11 +14,19 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
     defaultModel: 'ecnu-plus',
     envKey: 'ECNU_API_KEY',
     supportsJsonSchema(model) {
-      return model === 'ecnu-plus' || model === 'ecnu-max' || model === 'ecnu-turbo';
+      return !!(getModelCatalogEntry('ecnu', model) || {}).jsonSchema;
     },
     supportsStreamWithJsonSchema(model) {
-      return model === 'ecnu-plus' || model === 'ecnu-max' || model === 'ecnu-turbo';
+      return !!(getModelCatalogEntry('ecnu', model) || {}).jsonSchema;
     },
+    // ChatECNU 的并发限制按「用户令牌 + 模型」分别计算：
+    // ecnu-max 3 路，ecnu-plus（含 ecnu-turbo 别名）5 路。适配器会按此建队列，
+    // 超限时排队并在上游返回 429 时退避重试。
+    concurrencyForModel(model) {
+      return Number((getModelCatalogEntry('ecnu', model) || {}).concurrency) || 0;
+    },
+    retryOn429: true,
+    queue: { maxQueue: 20, maxWaitMs: 120000 },
   }),
   deepseek: createOpenAICompatibleProvider({
     name: 'deepseek',

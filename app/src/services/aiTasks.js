@@ -11,6 +11,16 @@ import { sleep, fetchWithRetry } from './utils'
 import { idbGetMaterial } from './materialsDb'
 import { aiUploadFiles, aiStreamGenerate } from './aiApi'
 import { computeStrategyTargets } from './strategy'
+import { compressImage } from './imageCompress'
+import {
+  AI_MAX_IMAGES,
+  AI_IMAGE_MAX_DATA_URL_CHARS,
+  AI_IMAGE_TOTAL_DATA_URL_CHARS,
+  AI_IMAGE_MAX_EDGE,
+  AI_IMAGE_QUALITY,
+  blobToDataUrl,
+  isAiImageName,
+} from './aiImages'
 
 export const AI_MAX_ATTEMPTS = 3
 
@@ -72,7 +82,8 @@ export async function nonStreamGenerate(task, opts, retryPromptBase, deps = {}) 
         prompt: opts.finalPrompt + (attempt > 1 ? retryPrompt.slice(retryPromptBase.length) : ''),
         selfCheck: deps.aiSelfCheck === true,
         chapterHistory: opts.chapterHistory,
-        chapterId: opts.chapterId
+        chapterId: opts.chapterId,
+        reasoning: opts.reasoning || { enabled: false }
       })
     }, 3, 5000)
     // P1-2：此前不检查 genRes.ok，401/403/422 的 { error } 会被当作「没有题目」，
@@ -114,14 +125,74 @@ export async function nonStreamGenerate(task, opts, retryPromptBase, deps = {}) 
 }
 
 
+// 将 IndexedDB 中的图片 data URL 还原成 File：优先沿用 data URL 的 MIME，
+// 缺失/非标准时按扩展名兜底；只允许 ChatECNU 图像理解支持的格式。
+function aiImageFileFromDataUrl(dataUrl, name) {
+  const raw = String(dataUrl || '')
+  const comma = raw.indexOf(',')
+  if (comma < 0 || !raw.toLowerCase().startsWith('data:image/')) {
+    throw new Error('图片「' + name + '」数据无效，请重新添加')
+  }
+  const meta = raw.slice(0, comma)
+  const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64$/i.exec(meta)
+  if (!m) throw new Error('图片「' + name + '」数据无效，请重新添加')
+  let mime = m[1].toLowerCase()
+  if (mime === 'image/jpg') mime = 'image/jpeg'
+  if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') {
+    throw new Error('图片「' + name + '」格式不支持，请使用 png/jpg/webp')
+  }
+  const bin = atob(raw.slice(comma + 1))
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new File([bytes], name, { type: mime })
+}
+
+// 压缩到适合随 JSON 请求发送的体积。先按 AI_IMAGE_MAX_EDGE/QUALITY，仍超限则
+// 逐级降尺寸与质量；全部失败时抛错，不把一个必然被服务端 422 的大图发出去。
+async function prepareImageDataUrl(dataUrl, name) {
+  let file = aiImageFileFromDataUrl(dataUrl, name)
+  const attempts = [
+    { maxEdge: AI_IMAGE_MAX_EDGE, quality: AI_IMAGE_QUALITY },
+    { maxEdge: 1600, quality: 0.72, skipBelowBytes: 0 },
+    { maxEdge: 1280, quality: 0.65, skipBelowBytes: 0 },
+  ]
+  for (const opts of attempts) {
+    const compressed = await compressImage(file, opts)
+    if (!compressed || !compressed.file) continue
+    const out = await blobToDataUrl(compressed.file)
+    if (out.length <= AI_IMAGE_MAX_DATA_URL_CHARS) return out
+    // 下一轮压缩的是上一轮产物，避免每次都从原始大图开始。
+    if (compressed.file !== file) file = compressed.file
+  }
+  throw new Error('图片「' + name + '」压缩后仍过大，请更换较小的图片')
+}
+
 // —— 本地资料上传解析（P2.1 拆分；materials 由调用方传入） ——
 export async function prepareUploadData(materials, task) {
   const localMaterials = (materials || []).filter((m) => !m._poolFile)
   const files = []
+  const images = []
+  let totalImageChars = 0
   for (const m of localMaterials) {
+    const isImage = isAiImageName(m.name)
     const dataUrl = await idbGetMaterial(m.id)
     if (!dataUrl) {
+      if (isImage) {
+        throw new Error('图片「' + m.name + '」本地无缓存，无法随本次出题使用；请在当前设备重新添加该图片')
+      }
       if (task.log) task.log.push('资料 ' + m.name + ' 本地无缓存，将在服务端读取')
+      continue
+    }
+    if (isImage) {
+      if (images.length >= AI_MAX_IMAGES) {
+        throw new Error('每章最多使用 ' + AI_MAX_IMAGES + ' 张图片，请先移除多余图片')
+      }
+      const prepared = await prepareImageDataUrl(dataUrl, m.name)
+      if (totalImageChars + prepared.length > AI_IMAGE_TOTAL_DATA_URL_CHARS) {
+        throw new Error('图片资料总体积过大，请减少图片数量或压缩后再试')
+      }
+      images.push(prepared)
+      totalImageChars += prepared.length
       continue
     }
     const dec = atob(dataUrl.split(',')[1])
@@ -130,10 +201,11 @@ export async function prepareUploadData(materials, task) {
     files.push(new Blob([bin], { type: m.type || 'application/octet-stream' }))
     files[files.length - 1]._name = m.name
   }
-  let uploadData = { text: '', images: [] }
+  let uploadData = { text: '', images }
   if (files.length > 0) {
     const named = files.map((blob, i) => new File([blob], blob._name || ('file' + i), { type: blob.type }))
-    uploadData = await aiUploadFiles(named)
+    const uploaded = await aiUploadFiles(named)
+    uploadData = { text: uploaded.text || '', images }
   }
   await sleep(1000)
   return uploadData
@@ -159,11 +231,13 @@ export async function streamGenerate(task, opts, deps = {}) {
     {
       apiKey: opts.apiKey, provider: opts.provider, model: opts.model,
       textContent: opts.uploadData.text,
+      imageUrls: opts.uploadData.images,
       typeCounts: opts.typeCounts,
       prompt: opts.finalPrompt,
       chapterHistory: opts.chapterHistory,
       chapterId: opts.chapterId,
-      selfCheck: deps.aiSelfCheck === true
+      selfCheck: deps.aiSelfCheck === true,
+      reasoning: opts.reasoning
     },
     {
       signal: deps.abortSignal ? deps.abortSignal : undefined,

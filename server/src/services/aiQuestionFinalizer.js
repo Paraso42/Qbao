@@ -13,6 +13,7 @@ const { normalizeQuestions, applyTypeQuota } = require('./aiQuestionParser');
 const { validateQuestionSet } = require('./aiQuestionValidator');
 const { runAiSelfCheck } = require('./aiSelfCheck');
 const { aiQuestionSchema } = require('../lib/aiQuestionSchema');
+const { buildAiMessages } = require('../lib/aiImages');
 
 const TOPUP_MAX_ATTEMPTS = 2;
 
@@ -38,7 +39,7 @@ function shortfallLabels(s) {
 }
 
 // 缺什么补什么：只要求缺失题型数量，并附已生成题目清单避免重复。
-async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText, questions, typeCounts, shortfall, signal }) {
+async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText, questions, typeCounts, shortfall, signal, reasoning, images }) {
   const missing = shortfallLabels(shortfall);
   if (missing.length === 0) return { questions, shortfall, attempts: 0 };
 
@@ -51,6 +52,7 @@ async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText
       Number(modelConfig && modelConfig.maxOutput) || 4096,
       Math.max(1024, totalMissing * 300 + 2048)
     ),
+    ...(reasoning || {}),
   };
   if (signal) opts.signal = signal;
   if (provider.supportsJsonSchema && provider.supportsJsonSchema(model)) {
@@ -69,17 +71,14 @@ async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText
     const userText = [
       '请根据以下资料出题：',
       '',
-      sourceText || '（无资料，请生成通用练习题）',
+      sourceText || (Array.isArray(images) && images.length > 0 ? '（资料见所附图片）' : '（无资料，请生成通用练习题）'),
       '',
       '本次只需要生成以下题型：' + need,
       '新题目不得与以下已生成题目重复：' + existing.slice(0, 40).join(' / ').slice(0, 1500),
       '只输出纯JSON数组，不要包含代码块标记或解释。',
     ].join('\n');
 
-    const messages = [
-      { role: 'system', content: TOPUP_SYSTEM_PROMPT },
-      { role: 'user', content: userText },
-    ];
+    const messages = buildAiMessages(TOPUP_SYSTEM_PROMPT, userText, images);
 
     try {
       const completion = await provider.chatCompletions(apiKey, model, messages, opts);
@@ -129,6 +128,8 @@ async function finalizeAiQuestions({
   rawQuestions,
   typeCounts,
   signal, // 可选：外部 AbortSignal（取消任务/断连中止时用于中止补题请求）
+  reasoning, // 可选：ChatECNU 思考模式参数（thinking/reasoning_effort）
+  images, // 可选：图像输入（data URL / http(s) 链接数组）
 }) {
   const baseValidation = validateQuestionSet(normalizeQuestions(rawQuestions));
   const baseWarnings = baseValidation.warnings.slice();
@@ -149,6 +150,8 @@ async function finalizeAiQuestions({
       typeCounts,
       shortfall: quota.shortfall,
       signal,
+      reasoning,
+      images,
     });
     topUpInfo.performed = true;
     topUpInfo.attempts = topUp.attempts;
@@ -169,6 +172,8 @@ async function finalizeAiQuestions({
         modelConfig,
         sourceText,
         questions,
+        reasoning,
+        images,
       });
 
       if (result.questions.length > 0) {
@@ -217,6 +222,8 @@ async function finalizeAiQuestions({
       typeCounts,
       shortfall: finalQuota.shortfall,
       signal,
+      reasoning,
+      images,
     });
     topUpInfo.performed = true;
     topUpInfo.attempts += topUp2.attempts;

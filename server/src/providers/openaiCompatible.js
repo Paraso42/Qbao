@@ -4,9 +4,80 @@
 // ECNU / DeepSeek / OpenAI 共用同一套鉴权、请求体构造、超时与 SSE 解析逻辑；
 // 差异仅通过 config 注入：baseUrl、defaultModel、环境变量 Key、response_format 映射。
 
+const crypto = require('crypto');
 const { forEachSseData } = require('./sse');
+const { createConcurrencyGate } = require('../lib/aiConcurrencyGate');
 
 const DEFAULT_TIMEOUT_MS = 300000;
+// 上游 429 除了「并发被本进程队列挡住」外，还可能来自同一令牌在别处并发使用。
+// 在释放本地槽位后按 1s/2s/4s 退避重试（若上游返回 Retry-After 则优先使用）。
+const RATE_LIMIT_MAX_RETRIES = 3;
+const RATE_LIMIT_BASE_DELAY_MS = 1000;
+const RATE_LIMIT_MAX_DELAY_MS = 30000;
+// 队列 Map 的活跃闸门不会很多；达到阈值时顺手清理空闲项，防止长进程累积
+// 大量使用过的 Key 哈希。
+const GATE_PRUNE_THRESHOLD = 256;
+
+function parseRetryAfterMs(res, nowMs) {
+  const headers = res && res.headers;
+  if (!headers || typeof headers.get !== 'function') return null;
+  const raw = headers.get('retry-after');
+  if (!raw) return null;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
+  const date = Date.parse(raw);
+  if (!Number.isNaN(date)) return Math.max(0, date - (nowMs || Date.now()));
+  return null;
+}
+
+function upstreamHttpError(res, text) {
+  const err = new Error(
+    res.status + ' ' + (res.statusText || '') + ': ' + String(text || '').substring(0, 200)
+  );
+  err.status = res.status;
+  err.upstream = true;
+  err.retryAfterMs = parseRetryAfterMs(res);
+  return err;
+}
+
+function isUpstream429(err) {
+  if (!err || err.retryable === false) return false;
+  return err.status === 429 || /^429(?:\s|$)/.test(String(err.message || ''));
+}
+
+function abortError() {
+  const err = new Error('AI 请求已取消');
+  err.name = 'AbortError';
+  return err;
+}
+
+function waitWithSignal(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(abortError());
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function contentLength(messages) {
+  if (!Array.isArray(messages) || !messages[1]) return 0;
+  const content = messages[1].content;
+  if (typeof content === 'string') return content.length;
+  if (!Array.isArray(content)) return 0;
+  return content.reduce((total, part) => {
+    if (!part || typeof part !== 'object') return total;
+    if (typeof part.text === 'string') return total + part.text.length;
+    if (part.type === 'image_url') return total + 8;
+    return total;
+  }, 0);
+}
 
 function createOpenAICompatibleProvider(config) {
   const name = config.name;
@@ -16,16 +87,83 @@ function createOpenAICompatibleProvider(config) {
   const mapResponseFormat = config.mapResponseFormat || ((format) => format);
   const supportsJsonSchema = config.supportsJsonSchema || (() => false);
   const supportsStreamWithJsonSchema = config.supportsStreamWithJsonSchema || supportsJsonSchema;
+  const concurrencyForModel = config.concurrencyForModel || (() => 0);
+  const retryOn429 = config.retryOn429 === true;
+  const rateLimitMaxRetries = Number.isFinite(Number(config.rateLimitMaxRetries))
+    ? Math.max(0, Math.floor(Number(config.rateLimitMaxRetries)))
+    : RATE_LIMIT_MAX_RETRIES;
+  const rateLimitBaseDelayMs = Number.isFinite(Number(config.rateLimitBaseDelayMs))
+    ? Math.max(0, Number(config.rateLimitBaseDelayMs))
+    : RATE_LIMIT_BASE_DELAY_MS;
+  const rateLimitMaxDelayMs = Number.isFinite(Number(config.rateLimitMaxDelayMs))
+    ? Math.max(0, Number(config.rateLimitMaxDelayMs))
+    : RATE_LIMIT_MAX_DELAY_MS;
+  const gateOptions = config.queue || {};
+  const gates = new Map();
 
   function resolveApiKey(apiKey) {
     return apiKey || process.env[envKey] || '';
+  }
+
+  function getGate(key, model) {
+    const maxConcurrent = Number(concurrencyForModel(model)) || 0;
+    if (maxConcurrent < 1) return null;
+    if (gates.size >= GATE_PRUNE_THRESHOLD) {
+      for (const [gateKey, gate] of gates) {
+        if (gate.isIdle()) gates.delete(gateKey);
+      }
+    }
+    const keyHash = crypto.createHash('sha256').update(String(key || '')).digest('hex').slice(0, 32);
+    const gateKey = name + ':' + model + ':' + keyHash;
+    let gate = gates.get(gateKey);
+    if (!gate) {
+      gate = createConcurrencyGate({
+        maxConcurrent,
+        maxQueue: gateOptions.maxQueue,
+        maxWaitMs: gateOptions.maxWaitMs,
+      });
+      gates.set(gateKey, gate);
+    }
+    return gate;
+  }
+
+  function retryDelayMs(err, attempt) {
+    if (err && Number.isFinite(err.retryAfterMs)) {
+      return Math.min(rateLimitMaxDelayMs, Math.max(0, err.retryAfterMs));
+    }
+    return Math.min(rateLimitMaxDelayMs, rateLimitBaseDelayMs * Math.pow(2, attempt));
+  }
+
+  // 排队获取本地模型并发槽位；上游仍返回 429 时释放槽位、退避后重试。
+  async function runWithRateLimit(key, model, signal, execute) {
+    const gate = getGate(key, model);
+    let attempt = 0;
+
+    while (true) {
+      // 队列拒绝（满/超时/取消）在 try 外抛出，不参与上游 429 重试。
+      const release = gate ? await gate.acquire(signal) : null;
+      try {
+        return await execute();
+      } catch (err) {
+        if (!gate || !retryOn429 || !isUpstream429(err) || attempt >= rateLimitMaxRetries) {
+          throw err;
+        }
+        const delay = retryDelayMs(err, attempt);
+        attempt += 1;
+        // 重试等待期间不占并发槽位，让队列中的其他请求先获得机会。
+        if (release) release();
+        await waitWithSignal(delay, signal);
+      } finally {
+        if (release) release();
+      }
+    }
   }
 
   function resolveBaseUrl(options) {
     return (options && options.baseUrl) || baseUrl;
   }
 
-  function buildBody(apiKey, model, messages, options, stream) {
+  function buildBody(model, messages, options, stream) {
     const body = {
       model: model || defaultModel,
       messages,
@@ -40,6 +178,13 @@ function createOpenAICompatibleProvider(config) {
       body.response_format = mapResponseFormat(options.response_format);
     }
 
+    // ChatECNU 思考模式：thinking.enabled 才开启，强度档位由调用方按
+    // providers/catalog.js 校验后传入；关闭时不发送任何思考字段。
+    if (options && options.thinking === true) {
+      body.thinking = { type: 'enabled' };
+      if (options.reasoning_effort) body.reasoning_effort = options.reasoning_effort;
+    }
+
     return body;
   }
 
@@ -51,13 +196,16 @@ function createOpenAICompatibleProvider(config) {
 
   async function chatCompletions(apiKey, model, messages, options) {
     const key = resolveApiKey(apiKey);
-    const endpoint = resolveBaseUrl(options) + '/chat/completions';
-    const body = buildBody(apiKey, model, messages, options, false);
+    return runWithRateLimit(key, model, options && options.signal, () =>
+      chatCompletionsOnce(key, model, messages, options)
+    );
+  }
 
-    const contentLength = messages && messages[1] && typeof messages[1].content === 'string'
-      ? messages[1].content.length
-      : 0;
-    logRequest(false, model, body, contentLength);
+  async function chatCompletionsOnce(key, model, messages, options) {
+    const endpoint = resolveBaseUrl(options) + '/chat/completions';
+    const body = buildBody(model, messages, options, false);
+
+    logRequest(false, model, body, contentLength(messages));
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
@@ -88,7 +236,7 @@ function createOpenAICompatibleProvider(config) {
 
       if (!res.ok) {
         console.log(`[${name}] error body=${text.substring(0, 500)}`);
-        throw new Error(res.status + ' ' + res.statusText + ': ' + text.substring(0, 200));
+        throw upstreamHttpError(res, text);
       }
 
       try {
@@ -127,13 +275,16 @@ function createOpenAICompatibleProvider(config) {
 
   async function streamChatCompletions(apiKey, model, messages, options, onEvent, signal) {
     const key = resolveApiKey(apiKey);
-    const endpoint = resolveBaseUrl(options) + '/chat/completions';
-    const body = buildBody(apiKey, model, messages, options, true);
+    return runWithRateLimit(key, model, signal, () =>
+      streamChatCompletionsOnce(key, model, messages, options, onEvent, signal)
+    );
+  }
 
-    const contentLength = messages && messages[1] && typeof messages[1].content === 'string'
-      ? messages[1].content.length
-      : 0;
-    logRequest(true, model, body, contentLength);
+  async function streamChatCompletionsOnce(key, model, messages, options, onEvent, signal) {
+    const endpoint = resolveBaseUrl(options) + '/chat/completions';
+    const body = buildBody(model, messages, options, true);
+
+    logRequest(true, model, body, contentLength(messages));
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
@@ -166,10 +317,11 @@ function createOpenAICompatibleProvider(config) {
 
       if (!res.ok) {
         const errText = await res.text();
-        throw new Error(res.status + ' ' + errText.substring(0, 200));
+        throw upstreamHttpError(res, errText);
       }
 
       let fullContent = '';
+      let fullReasoning = '';
       let deltaCount = 0;
 
       await forEachSseData(res, (data) => {
@@ -180,9 +332,14 @@ function createOpenAICompatibleProvider(config) {
           return; // 跳过无法解析的行，等待后续补全。
         }
 
-        const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta
-          ? parsed.choices[0].delta.content
-          : undefined;
+        const deltaObj = parsed.choices && parsed.choices[0] && parsed.choices[0].delta
+          ? parsed.choices[0].delta
+          : null;
+        const delta = deltaObj ? deltaObj.content : undefined;
+
+        if (deltaObj && (deltaObj.reasoning_content || deltaObj.reasoning)) {
+          fullReasoning += deltaObj.reasoning_content || deltaObj.reasoning;
+        }
 
         if (delta) {
           fullContent += delta;
@@ -194,8 +351,10 @@ function createOpenAICompatibleProvider(config) {
       });
 
       const elapsed = Date.now() - start;
-      console.log(`[${name}] stream done, totalMs=${elapsed}, contentLen=${fullContent.length}`);
-      return { content: fullContent, elapsed };
+      console.log(
+        `[${name}] stream done, totalMs=${elapsed}, contentLen=${fullContent.length}, reasoningLen=${fullReasoning.length}`
+      );
+      return { content: fullContent, reasoningContent: fullReasoning, elapsed };
     } catch (e) {
       const ms = Date.now() - start;
       if (e.name === 'AbortError') {
@@ -217,6 +376,7 @@ function createOpenAICompatibleProvider(config) {
     streamChatCompletions,
     supportsJsonSchema,
     supportsStreamWithJsonSchema,
+    handlesRateLimit: retryOn429,
   };
 }
 

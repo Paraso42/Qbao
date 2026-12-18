@@ -6,6 +6,7 @@
 import { generateMaterialId } from './utils'
 import { idbStoreMaterial, idbDeleteMaterial } from './materialsDb'
 import { fetchWithAuth, readApiErrorSafe } from './api'
+import { AI_IMAGE_EXTS, AI_MAX_IMAGES, AI_IMAGE_MAX_BYTES, isAiImageName } from './aiImages'
 
 function getExtIcon(name) {
   const ext = (name || '').split('.').pop().toLowerCase()
@@ -13,6 +14,7 @@ function getExtIcon(name) {
   if (ext === 'doc' || ext === 'docx') return 'edit'
   if (ext === 'ppt' || ext === 'pptx') return 'chart'
   if (ext === 'txt' || ext === 'md') return 'file'
+  if (AI_IMAGE_EXTS.indexOf(ext) !== -1) return 'file'
   return 'paperclip'
 }
 
@@ -41,16 +43,26 @@ export function createMaterialManager({ data, ui }) {
     const ch = data.state.chapters[chapterId]
     if (!ch) { ui.toast('请先选择章节', 'err'); return }
     const materials = getChapterMaterials(chapterId)
-    const allowedExts = ['pdf', 'doc', 'docx', 'pptx', 'txt', 'md']
+    const allowedExts = ['pdf', 'doc', 'docx', 'pptx', 'txt', 'md'].concat(AI_IMAGE_EXTS)
+    let imageCount = materials.filter((m) => isAiImageName(m.name)).length
     let added = 0
     for (const f of fileList) {
       const ext = f.name.split('.').pop().toLowerCase()
       if (allowedExts.indexOf(ext) === -1) { ui.toast(f.name + ' 类型不支持，已跳过', 'info'); continue }
-      if (f.size > 20 * 1024 * 1024) { ui.toast(f.name + ' 超过20MB，已跳过', 'info'); continue }
+      const isImage = isAiImageName(f.name)
+      const maxBytes = isImage ? AI_IMAGE_MAX_BYTES : 20 * 1024 * 1024
+      if (f.size > maxBytes) {
+        ui.toast(f.name + ' 超过' + Math.round(maxBytes / 1024 / 1024) + 'MB，已跳过', 'info')
+        continue
+      }
+      if (isImage && imageCount >= AI_MAX_IMAGES) {
+        ui.toast('每章最多使用 ' + AI_MAX_IMAGES + ' 张图片，已跳过 ' + f.name, 'info')
+        continue
+      }
       if (materials.find((m) => m.name === f.name && m.size === f.size)) { ui.toast(f.name + ' 已存在，已跳过', 'info'); continue }
       const dataUrl = await readFileAsDataUrl(f)
       const mid = generateMaterialId()
-      materials.push({ name: f.name, size: f.size, addedAt: Date.now(), id: mid })
+      materials.push({ name: f.name, size: f.size, addedAt: Date.now(), id: mid, type: f.type || '' })
       saveChapterMaterials(chapterId, materials)
       try { await idbStoreMaterial(mid, dataUrl) } catch (e) {
         ui.toast('保存资料失败：' + f.name, 'err')
@@ -60,7 +72,12 @@ export function createMaterialManager({ data, ui }) {
         continue
       }
       added++
-      // 同步上传到服务端文件池（失败不阻塞）
+      if (isImage) {
+        imageCount++
+        // 图片目前只保存在本机 IndexedDB（文件池仅收文档）。出题时压缩并随请求发送。
+        continue
+      }
+      // 文档同步上传到服务端文件池（失败不阻塞）
       try {
         const upFd = new FormData()
         const dec = atob(dataUrl.split(',')[1])

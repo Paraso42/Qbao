@@ -8,6 +8,35 @@
 
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
+// OpenAI 兼容的 content（字符串或 text/image_url 数组）→ Gemini parts。
+// 图片只接受内联 data URL（png/jpeg/webp）；远程图片会由路由层提前拒绝。
+function convertContent(content) {
+  if (typeof content === 'string') return [{ text: content }];
+  if (!Array.isArray(content)) return [{ text: String(content == null ? '' : content) }];
+
+  var parts = [];
+  for (var j = 0; j < content.length; j++) {
+    var part = content[j];
+    if (!part || typeof part !== 'object') continue;
+    if (part.type === 'text') {
+      parts.push({ text: String(part.text || '') });
+    } else if (part.type === 'image_url') {
+      var url = part.image_url && typeof part.image_url === 'object'
+        ? part.image_url.url
+        : part.image_url;
+      if (typeof url !== 'string') continue;
+      if (/^https?:\/\//i.test(url)) {
+        throw new Error('Gemini 暂不支持远程图片链接，请使用本地上传的图片');
+      }
+      var m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/i.exec(url);
+      if (!m) throw new Error('Gemini 图片格式不支持：仅支持 png/jpeg/webp 的 base64 图片');
+      parts.push({ inlineData: { mimeType: m[1].toLowerCase(), data: m[2] } });
+    }
+  }
+  if (parts.length === 0) parts.push({ text: '' });
+  return parts;
+}
+
 function convertMessages(messages) {
   var systemInstruction = null;
   var contents = [];
@@ -20,7 +49,7 @@ function convertMessages(messages) {
       var role = msg.role === 'assistant' ? 'model' : 'user';
       contents.push({
         role: role,
-        parts: [{ text: msg.content }]
+        parts: convertContent(msg.content)
       });
     }
   }

@@ -6,6 +6,7 @@
 
 const { repairJson, normalizeQuestions } = require('./aiQuestionParser');
 const { validateQuestionSet } = require('./aiQuestionValidator');
+const { buildAiUserContent } = require('../lib/aiImages');
 
 const MAX_SOURCE_CHARS = 40000;
 const MAX_QUESTIONS_CHARS = 60000;
@@ -23,8 +24,16 @@ const KEEP_ALL_RULE = '没有问题的题目必须原样保留，不得因为「
 
 function buildSelfCheckMessages(sourceText, questions, opts) {
   const strict = !!(opts && opts.strictKeepAll);
+  const images = (opts && Array.isArray(opts.images)) ? opts.images : [];
   const source = String(sourceText || '').slice(0, MAX_SOURCE_CHARS);
   const payload = JSON.stringify(questions || []).slice(0, MAX_QUESTIONS_CHARS);
+  const userText = [
+    '【资料原文】',
+    source || (images.length > 0 ? '(资料见所附图片)' : '(未提供资料原文)'),
+    '',
+    '【待审核题目】',
+    payload,
+  ].join('\n');
 
   return [
     {
@@ -43,18 +52,12 @@ function buildSelfCheckMessages(sourceText, questions, opts) {
     },
     {
       role: 'user',
-      content: [
-        '【资料原文】',
-        source || '(未提供资料原文)',
-        '',
-        '【待审核题目】',
-        payload,
-      ].join('\n'),
+      content: buildAiUserContent(userText, images),
     },
   ];
 }
 
-async function runAiSelfCheck({ provider, apiKey, model, modelConfig, sourceText, questions }) {
+async function runAiSelfCheck({ provider, apiKey, model, modelConfig, sourceText, questions, reasoning, images }) {
   const payloadLength = JSON.stringify(questions || []).length;
   const modelMaxOutput = Number(modelConfig && modelConfig.maxOutput) || 4096;
   const maxTokens = Math.max(1024, Math.min(modelMaxOutput, Math.ceil(payloadLength / 2) + 2048));
@@ -62,10 +65,11 @@ async function runAiSelfCheck({ provider, apiKey, model, modelConfig, sourceText
   let lastEmptySignal = null;
 
   for (let attempt = 0; attempt < SELF_CHECK_MAX_ATTEMPTS; attempt++) {
-    const messages = buildSelfCheckMessages(sourceText, questions, { strictKeepAll: attempt > 0 });
+    const messages = buildSelfCheckMessages(sourceText, questions, { strictKeepAll: attempt > 0, images });
     const completion = await provider.chatCompletions(apiKey, model, messages, {
       temperature: 0,
       max_tokens: maxTokens,
+      ...(reasoning || {}),
     });
 
     const content = completion && completion.choices && completion.choices[0]

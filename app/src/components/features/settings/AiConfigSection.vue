@@ -23,16 +23,41 @@
             <span v-if="currentProvider.capabilities && currentProvider.capabilities.streaming" class="cap-chip">流式</span>
             <span v-if="currentProvider.capabilities && currentProvider.capabilities.jsonSchema" class="cap-chip">JSON Schema</span>
             <span v-if="currentProvider.capabilities" class="cap-chip">{{ formatContext(currentProvider.capabilities.maxContext) }} 上下文</span>
-            <span v-if="currentProvider.capabilities && currentProvider.capabilities.vision" class="cap-chip">视觉</span>
+            <span v-if="currentProvider.capabilities && currentProvider.capabilities.vision" class="cap-chip">图像理解</span>
             <span v-if="currentProvider.supportsCustomBaseUrl" class="cap-chip">自定义地址（暂未开放）</span>
           </div>
         </div>
 
         <div class="settings-row">
           <label>模型</label>
-          <select v-model="modelId" class="select">
+          <select v-model="modelId" class="select" @change="onModelChange">
             <option v-for="m in currentModels" :key="m.id" :value="m.id">{{ m.name }}</option>
           </select>
+        </div>
+
+        <div v-if="currentModel" class="ai-model-meta">
+          <p v-if="currentModel.description" class="ai-model-desc">{{ currentModel.description }}</p>
+          <div class="cap-chips">
+            <span v-if="currentModel.context" class="cap-chip">{{ formatContext(currentModel.context) }} 上下文</span>
+            <span v-if="currentModel.maxOutput" class="cap-chip">最多 {{ formatContext(currentModel.maxOutput) }} 输出</span>
+            <span v-if="currentModel.vision" class="cap-chip">图像理解</span>
+            <span v-if="currentModel.thinking" class="cap-chip">深度思考</span>
+            <span v-if="currentModel.aliasOf" class="cap-chip">兼容别名 → {{ currentModel.aliasOf }}</span>
+            <span v-if="currentModel.concurrency" class="cap-chip">并发上限 {{ currentModel.concurrency }}</span>
+          </div>
+        </div>
+
+        <div v-if="currentModel && currentModel.thinking" class="settings-row">
+          <label>深度思考</label>
+          <span class="row-desc">开启后模型先推理再作答，复杂资料更稳，但耗时与额度消耗会增加</span>
+          <Toggle v-model="thinkingEnabled" />
+        </div>
+        <div v-if="currentModel && currentModel.thinking && thinkingEnabled" class="settings-row">
+          <label>思考强度</label>
+          <select v-model="reasoningEffort" class="select reasoning-select">
+            <option v-for="eff in reasoningEfforts" :key="eff" :value="eff">{{ reasoningLabel(eff) }}</option>
+          </select>
+          <span class="row-desc">强度越高推理越充分，耗时与 token 消耗也越多</span>
         </div>
 
         <div class="settings-row">
@@ -109,13 +134,45 @@ const systemPrompt = ref('')
 const statusMsg = ref('')
 const statusType = ref('')
 const testing = ref(false)
+const thinkingEnabled = ref(false)
+const reasoningEffort = ref('')
 
 const currentProvider = computed(() => ai.getProvider(providerId.value))
 const currentModels = computed(() => (currentProvider.value && currentProvider.value.models) || [])
+const currentModel = computed(() => currentModels.value.find((m) => m.id === modelId.value) || null)
+const reasoningEfforts = computed(() => {
+  const m = currentModel.value
+  return m && m.thinking && Array.isArray(m.reasoningEfforts) ? m.reasoningEfforts : []
+})
 const keyPlaceholder = computed(() => {
   const saved = getAiApiKey(providerId.value)
   return saved ? '已保存 (长度 ' + saved.length + ' 字符)' : '粘贴 ' + (currentProvider.value ? currentProvider.value.name : '') + ' API Key'
 })
+
+const REASONING_LABELS = { low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高' }
+function reasoningLabel(effort) {
+  return (REASONING_LABELS[effort] || effort) + '（' + effort + '）'
+}
+
+function ensureReasoningDefaults() {
+  const m = currentModel.value
+  if (!m || !m.thinking) {
+    thinkingEnabled.value = false
+    return
+  }
+  if (!reasoningEfforts.value.includes(reasoningEffort.value)) {
+    reasoningEffort.value = m.defaultReasoningEffort || reasoningEfforts.value[0] || ''
+  }
+}
+
+function reasoningPayload() {
+  const supported = !!(currentModel.value && currentModel.value.thinking)
+  const thinking = supported && thinkingEnabled.value === true
+  return {
+    thinking,
+    reasoningEffort: thinking ? (reasoningEffort.value || currentModel.value.defaultReasoningEffort || '') : ''
+  }
+}
 
 // 打开设置/切换 tab 时由父组件调用（先保证 provider 目录就绪再回填表单）
 function loadForm() {
@@ -124,18 +181,34 @@ function loadForm() {
     providerId.value = ac.provider || 'ecnu'
     const remembered = (data.state.aiConfig.modelByProvider || {})[providerId.value]
     modelId.value = remembered || ac.model || ai.defaultModelFor(providerId.value)
+    if (currentModels.value.length > 0 && !currentModels.value.some((m) => m.id === modelId.value)) {
+      modelId.value = ai.defaultModelFor(providerId.value)
+    }
     apiKeyInput.value = ''
     keyVisible.value = false
     selfCheck.value = ac.selfCheck === true
     useServerQueue.value = ac.useServerQueue === true
     systemPrompt.value = ac.systemPrompt || ''
     statusMsg.value = ''
+    thinkingEnabled.value = ac.thinking === true && !!(currentModel.value && currentModel.value.thinking)
+    reasoningEffort.value = currentModel.value && currentModel.value.thinking
+      ? (ac.reasoningEffort || '')
+      : ''
+    ensureReasoningDefaults()
   })
 }
 
 function onProviderChange() {
   modelId.value = ai.defaultModelFor(providerId.value)
   apiKeyInput.value = ''
+  thinkingEnabled.value = false
+  reasoningEffort.value = ''
+  ensureReasoningDefaults()
+}
+
+function onModelChange() {
+  thinkingEnabled.value = !!(currentModel.value && currentModel.value.thinking) && thinkingEnabled.value
+  ensureReasoningDefaults()
 }
 
 // v3.33.1 修复：Modal 关闭即销毁内容（v-if），重开/切 tab 时父组件 watch 在
@@ -150,7 +223,8 @@ async function saveConfig() {
     apiKey: apiKeyInput.value,
     systemPrompt: systemPrompt.value,
     selfCheck: selfCheck.value,
-    useServerQueue: useServerQueue.value
+    useServerQueue: useServerQueue.value,
+    ...reasoningPayload()
   })
   apiKeyInput.value = ''
   statusMsg.value = '配置已保存'
@@ -168,7 +242,8 @@ async function testConfig() {
       apiKey: apiKeyInput.value,
       systemPrompt: systemPrompt.value,
       selfCheck: selfCheck.value,
-      useServerQueue: useServerQueue.value
+      useServerQueue: useServerQueue.value,
+      ...reasoningPayload()
     })
     apiKeyInput.value = ''
     const r = await ai.testConnection()
@@ -207,6 +282,9 @@ defineExpose({ loadForm })
 .row-desc em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
 .ai-desc { color: var(--text-secondary); font-size: var(--fs-sm); margin-bottom: var(--space-sm); }
 .ai-provider-meta { margin: var(--space-sm) 0; }
+.ai-model-meta { margin: 0 0 var(--space-sm); padding: var(--space-sm) var(--space-md); border: 1px solid var(--border-light); border-radius: var(--radius-md); background: var(--surface-hover); }
+.ai-model-desc { margin: 0 0 6px; font-size: var(--fs-xs); color: var(--text-secondary); }
+.reasoning-select { flex: 0 0 180px; max-width: 180px; }
 .ai-meta-row { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm); }
 .ai-meta-label { font-size: var(--fs-xs); color: var(--text-muted); min-width: 56px; }
 .ai-meta-url { font-size: var(--fs-xs); color: var(--text-secondary); background: var(--surface-hover); padding: 2px 8px; border-radius: var(--radius-sm); word-break: break-all; }

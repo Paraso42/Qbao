@@ -24,7 +24,9 @@ function createApp() {
       cb(null, false);
     }
   }));
-  app.use(express.json({ limit: '10mb' }));
+  // AI 出题请求可携带压缩后的图片 data URL（单次合计上限见 lib/aiImages.js）。
+  // 16mb 覆盖「2M 字符资料 + 图片」的 JSON 体积；具体图片规则在 zod 中严格限制。
+  app.use(express.json({ limit: '16mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // 头像静态服务（公开访问，加 nosniff）。

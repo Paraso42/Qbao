@@ -5,7 +5,35 @@ import { apiFetch, fetchWithAuth, readApiErrorSafe } from './api'
 
 // 本地 fallback 目录（离线兜底；服务端目录为唯一事实源）
 export const AI_PROVIDER_FALLBACK = [
-  { id: 'ecnu', name: 'ECNU (华师大)', models: [{ id: 'ecnu-plus', name: 'ecnu-plus' }, { id: 'ecnu-turbo', name: 'ecnu-turbo' }, { id: 'ecnu-max', name: 'ecnu-max' }] },
+  {
+    id: 'ecnu',
+    name: 'ECNU (华师大)',
+    baseUrl: 'https://chat.ecnu.edu.cn/open/api/v1',
+    supportsCustomBaseUrl: false,
+    capabilities: {
+      streaming: true, jsonSchema: true, jsonObject: true, vision: true, thinking: true,
+      maxContext: 524288, maxOutput: 262144
+    },
+    defaults: { temperature: 0.7, maxTokens: 4096 },
+    models: [
+      {
+        id: 'ecnu-plus', name: 'ecnu-plus（通用）', streaming: true, jsonSchema: true, jsonObject: true,
+        vision: true, thinking: true, reasoningEfforts: ['low', 'medium', 'xhigh'], defaultReasoningEffort: 'medium',
+        context: 262144, maxOutput: 131072, concurrency: 5
+      },
+      {
+        id: 'ecnu-max', name: 'ecnu-max（旗舰）', streaming: true, jsonSchema: true, jsonObject: true,
+        vision: true, thinking: true, reasoningEfforts: ['low', 'high', 'max'], defaultReasoningEffort: 'high',
+        context: 524288, maxOutput: 262144, concurrency: 3
+      },
+      {
+        id: 'ecnu-turbo', name: 'ecnu-turbo（旧别名）', aliasOf: 'ecnu-plus', streaming: true, jsonSchema: true,
+        jsonObject: true, vision: true, thinking: true,
+        reasoningEfforts: ['low', 'medium', 'xhigh'], defaultReasoningEffort: 'medium',
+        context: 262144, maxOutput: 131072, concurrency: 5
+      }
+    ]
+  },
   { id: 'deepseek', name: 'DeepSeek', models: [{ id: 'deepseek-v4-flash', name: 'deepseek-v4-flash' }, { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro' }] },
   { id: 'openai', name: 'OpenAI ChatGPT', models: [{ id: 'gpt-4o', name: 'gpt-4o' }, { id: 'gpt-4o-mini', name: 'gpt-4o-mini' }, { id: 'gpt-4.1', name: 'gpt-4.1' }] },
   { id: 'gemini', name: 'Google Gemini', models: [{ id: 'gemini-2.5-flash', name: 'gemini-2.5-flash' }, { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro' }] }
@@ -54,9 +82,10 @@ function aiHeaders({ apiKey, provider, model, stream }) {
   return h
 }
 
-export function buildAiGenerateBody({ textContent, typeCounts, prompt, chapterHistory, chapterId, selfCheck }) {
+export function buildAiGenerateBody({ textContent, imageUrls, typeCounts, prompt, chapterHistory, chapterId, selfCheck, reasoning }) {
   return JSON.stringify({
     textContent,
+    imageUrls: Array.isArray(imageUrls) ? imageUrls : [],
     typeCounts: typeCounts || { single: 10, judge: 5, term: 2, short: 1 },
     prompt,
     selfCheck: selfCheck === true,
@@ -64,7 +93,8 @@ export function buildAiGenerateBody({ textContent, typeCounts, prompt, chapterHi
       totalQuestions: 0, totalAnswered: 0, totalWrong: 0,
       tagStats: {}, topWrongTags: []
     },
-    chapterId
+    chapterId,
+    reasoning: reasoning || { enabled: false }
   })
 }
 

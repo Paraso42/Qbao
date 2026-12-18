@@ -8,7 +8,13 @@ const { asyncHandler, ApiError } = require('../lib/errorHandler');
 const { validate } = require('../lib/validate');
 const { buildChapterHistoryPrompt } = require('../lib/chapterHistoryPrompt');
 const { aiGenerateBodySchema, aiTestBodySchema } = require('../schemas/ai.schema');
-const { parseAiHeaders, resolveAiTarget, normalizeTypeCounts, calculateMaxTokens } = require('../lib/aiRequest');
+const {
+  parseAiHeaders,
+  resolveAiTarget,
+  resolveReasoningOptions,
+  normalizeTypeCounts,
+  calculateMaxTokens,
+} = require('../lib/aiRequest');
 const { getCachedOrExtractFileText } = require('../services/aiMaterialCache');
 const { validateQuestionSet } = require('../services/aiQuestionValidator');
 const { finalizeAiQuestions } = require('../services/aiQuestionFinalizer');
@@ -18,6 +24,7 @@ const { cleanupExpiredFiles } = require('../services/filePoolService');
 // P1-4：上传白名单统一走 config/files.js（此前 AI 上传通道完全没有白名单）
 const { POOL_ALLOWED_EXTS, AI_UPLOAD_MAX_TOTAL_BYTES } = require('../config/files');
 const { loadPoolTextForChapter } = require('../lib/poolText');
+const { assertImagesSupported, buildAiMessages } = require('../lib/aiImages');
 const pointsService = require('../services/pointsService');
 const { aiQuestionSchema } = require('../lib/aiQuestionSchema');
 const aiQuestionParser = require('../services/aiQuestionParser');
@@ -54,7 +61,12 @@ async function chatCompletionsWithRetry(provider, apiKey, model, messages, opts)
     } catch (e) {
       lastErr = e
       const st = upstreamStatus(e)
-      if ((st === 401 || st === 429 || (st >= 500 && st <= 599) || st === 0) && attempt === 0) {
+      // 429 已由支持限流的适配器（ECNU）内部退避/排队，这里不再叠一层重试；
+      // 401 是确定性鉴权失败，重试一次只会多打一次无效请求。
+      const providerHandles429 = !!(provider && provider.handlesRateLimit === true)
+      const retryable = !(e && e.retryable === false) &&
+        ((st >= 500 && st <= 599) || st === 0 || (st === 429 && !providerHandles429))
+      if (retryable && attempt === 0) {
         console.log('[ai] upstream transient status=' + st + ', retrying once...')
         await new Promise((resolve) => setTimeout(resolve, 1200))
         continue
@@ -261,6 +273,9 @@ module.exports = function (app) {
       const model = target.model;
         req.aiModel = model;
       const providerName = target.providerConfig.id;
+      const reasoningOpts = resolveReasoningOptions(req.body.reasoning, target);
+      const imageUrls = Array.isArray(req.body.imageUrls) ? req.body.imageUrls : [];
+      assertImagesSupported(target, imageUrls);
       const { textContent, typeCounts, prompt, chapterHistory, chapterId, selfCheck } = req.body;
       const useStream = parsed.useStream;
 
@@ -272,6 +287,7 @@ module.exports = function (app) {
       const provider = target.provider;
       console.log('AI generate: provider=' + providerName + ', model=' + model +
         ', textContentLen=' + (textContent ? textContent.length : 0) +
+        ', images=' + imageUrls.length +
         ', stream=' + useStream +
         ', typeCounts=', JSON.stringify(typeCounts) + ', chapterId=' + (chapterId || 'none'));
 
@@ -304,12 +320,13 @@ let userText = textContent || '';
       const poolRes = await loadPoolTextForChapter(req.userId, chapterId || null, userText);
       userText = poolRes.text;
       const poolFilesStatus = poolRes.poolFilesStatus;
-      if (!userText) userText = '请生成一些通用练习题';
+      if (!userText) {
+        userText = imageUrls.length > 0 ? '请根据以下图片资料出题。' : '请生成一些通用练习题';
+      }
 
       userText += buildChapterHistoryPrompt(chapterHistory);
       const totalQ = safeTc.single + safeTc.judge + safeTc.term + safeTc.short;
-      let content = userText;
-      const messages = [{ role: 'system', content: systemPrompt }, { role: 'user', content }];
+      const messages = buildAiMessages(systemPrompt, userText, imageUrls);
 
       // DeepSeek json_object mode: concise format instruction
       if (providerName === 'deepseek') {
@@ -340,7 +357,7 @@ let userText = textContent || '';
         var streamError = null;
 
         // Auto-select response_format based on provider capability
-        var streamOpts = { temperature: 0.7, max_tokens: maxTokens };
+        var streamOpts = { temperature: 0.7, max_tokens: maxTokens, ...reasoningOpts };
         if (provider.supportsJsonSchema && provider.supportsJsonSchema(model)) {
           // ECNU/OpenAI: native json_schema in streaming
           streamOpts.response_format = { type: 'json_schema', json_schema: { name: 'questions', schema: jsonSchema } };
@@ -415,7 +432,7 @@ let userText = textContent || '';
           console.log('[stream] early done: model=' + model + ', questions=' + accumulatedQuestions.length + ', types=' + JSON.stringify(typeDist));
             await logAiRequest(req.userId, model, 'ok');
           try {
-            const finalized = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: accumulatedQuestions, typeCounts: safeTc, signal: streamAborter.signal });
+            const finalized = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: accumulatedQuestions, typeCounts: safeTc, reasoning: reasoningOpts, images: imageUrls, signal: streamAborter.signal });
               res.write('data: ' + JSON.stringify({ done: true, questions: finalized.questions, validation: finalized.baseValidation, selfCheck: finalized.selfCheck, topUp: finalized.topUp, typeShortfall: finalized.typeShortfall, usage: {}, poolFilesStatus: poolFilesStatus }) + '\n\n');
             res.end();
           } catch(e) { /* connection already closed */ }
@@ -432,7 +449,7 @@ let userText = textContent || '';
 
         try {
           var questions = normalizeQuestions(JSON.parse(repairJson(finalClean)));
-            var finalizedFinal = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: questions, typeCounts: safeTc, signal: streamAborter.signal }); questions = finalizedFinal.questions; var streamValidation = finalizedFinal.baseValidation; var streamShortfall = finalizedFinal.typeShortfall;
+            var finalizedFinal = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: questions, typeCounts: safeTc, reasoning: reasoningOpts, images: imageUrls, signal: streamAborter.signal }); questions = finalizedFinal.questions; var streamValidation = finalizedFinal.baseValidation; var streamShortfall = finalizedFinal.typeShortfall;
           var typeDist3 = {};
           (questions || []).forEach(function(q) { typeDist3[q.type || '?'] = (typeDist3[q.type || '?'] || 0) + 1; });
           console.log('[stream] final parse: model=' + model + ', questions=' + questions.length + ', types=' + JSON.stringify(typeDist3));
@@ -455,7 +472,7 @@ let userText = textContent || '';
             // Fallback: extract individual complete objects from partially malformed JSON
             var extracted = tryExtractCompletedObjects(finalFullContent, 0);
             if (extracted && extracted.length > 0) {
-              var finalizedFallback = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: extracted, typeCounts: safeTc, signal: streamAborter.signal }); questions = finalizedFallback.questions; var fallbackValidation = finalizedFallback.baseValidation; var fallbackShortfall = finalizedFallback.typeShortfall;
+              var finalizedFallback = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: extracted, typeCounts: safeTc, reasoning: reasoningOpts, images: imageUrls, signal: streamAborter.signal }); questions = finalizedFallback.questions; var fallbackValidation = finalizedFallback.baseValidation; var fallbackShortfall = finalizedFallback.typeShortfall;
               console.log('[stream] fallback extract: model=' + model + ', questions=' + questions.length);
                 await logAiRequest(req.userId, model, 'ok');
                 res.write('data: ' + JSON.stringify({ done: true, questions: questions, validation: fallbackValidation, selfCheck: finalizedFallback.selfCheck, typeShortfall: fallbackShortfall, usage: {}, poolFilesStatus: poolFilesStatus }) + '\n\n');
@@ -466,11 +483,11 @@ let userText = textContent || '';
               // JSON 解析失败/0 题 → 纠正性重试（≤2 次非流式），仍失败才报错（发现 A 兜底）
               var retried = await retryNonStreamJson({
                 provider, apiKey, model, providerName, systemPrompt, userText,
-                typeCounts: safeTc, jsonSchema, maxTokens,
+                typeCounts: safeTc, jsonSchema, maxTokens, reasoningOpts, imageUrls,
                 signal: streamAborter.signal, lastRaw: finalFullContent,
               });
               if (retried && retried.length > 0) {
-                var finalizedRetry = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: retried, typeCounts: safeTc, signal: streamAborter.signal });
+                var finalizedRetry = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: retried, typeCounts: safeTc, reasoning: reasoningOpts, images: imageUrls, signal: streamAborter.signal });
                 console.log('[stream] json retry ok: model=' + model + ', questions=' + finalizedRetry.questions.length);
                 await logAiRequest(req.userId, model, 'ok');
                 res.write('data: ' + JSON.stringify({ done: true, questions: finalizedRetry.questions, validation: finalizedRetry.baseValidation, selfCheck: finalizedRetry.selfCheck, typeShortfall: finalizedRetry.typeShortfall, usage: {}, poolFilesStatus: poolFilesStatus }) + '\n\n');
@@ -487,7 +504,7 @@ let userText = textContent || '';
         }
       } else {
         // Non-streaming path — auto-select response_format by provider capability
-        const opts = { temperature: 0.7, max_tokens: maxTokens };
+        const opts = { temperature: 0.7, max_tokens: maxTokens, ...reasoningOpts };
         if (provider.supportsJsonSchema && provider.supportsJsonSchema(model)) {
           // ECNU/OpenAI: native json_schema
           opts.response_format = { type: 'json_schema', json_schema: { name: 'questions', schema: jsonSchema } };
@@ -508,12 +525,12 @@ let userText = textContent || '';
           // 0 题/非 JSON → 纠正性重试（≤2 次），仍失败则原样走 finalize 兜底
           const retried = await retryNonStreamJson({
             provider, apiKey, model, providerName, systemPrompt, userText,
-            typeCounts: safeTc, jsonSchema, maxTokens,
+            typeCounts: safeTc, jsonSchema, maxTokens, reasoningOpts, imageUrls,
             signal: undefined, lastRaw: output,
           });
           questions = (retried && retried.length > 0) ? retried : parsedRaw;
         }
-        const finalized = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: questions, typeCounts: safeTc }); questions = finalized.questions; const validation = finalized.baseValidation;
+        const finalized = await finalizeAiQuestions({ selfCheck, provider, apiKey, model, modelConfig: target.modelConfig, sourceText: userText, rawQuestions: questions, typeCounts: safeTc, reasoning: reasoningOpts, images: imageUrls }); questions = finalized.questions; const validation = finalized.baseValidation;
 
         await pool.query(
           'INSERT INTO ai_request_log (user_id, model, status) VALUES ($1, $2, $3)',
@@ -545,6 +562,7 @@ let userText = textContent || '';
     app.post('/api/v1/ai/test', validate({ body: aiTestBodySchema }), requireAuth, asyncHandler(async (req, res) => {
       const parsed = parseAiHeaders(req);
       const target = resolveAiTarget(parsed.providerName, parsed.model);
+      const reasoningOpts = resolveReasoningOptions(req.body && req.body.reasoning, target);
 
       const startedAt = Date.now();
       const testMessages = [
@@ -559,7 +577,7 @@ let userText = textContent || '';
         parsed.apiKey,
         target.model,
         testMessages,
-        { temperature: 0, max_tokens: Math.min(16, Number(target.modelConfig.maxOutput) || 16) }
+        { temperature: 0, max_tokens: Math.min(16, Number(target.modelConfig.maxOutput) || 16), ...reasoningOpts }
       );
         } catch (e) {
           throw new ApiError(502, 'AI 连接测试失败：' + friendlyUpstreamError(e));
@@ -605,17 +623,14 @@ function tryExtractCompletedObjects(text, knownCount) {
 // 纠正性重试（发现 A 兜底）：流式/非流式 JSON 解析失败或 0 题时，
 // 携带上次无效输出用非流式方式重试 ≤2 次；成功返回题目数组，失败返回 null。
 const JSON_RETRY_MAX = 2;
-async function retryNonStreamJson({ provider, apiKey, model, providerName, systemPrompt, userText, typeCounts, jsonSchema, maxTokens, signal, lastRaw }) {
+async function retryNonStreamJson({ provider, apiKey, model, providerName, systemPrompt, userText, typeCounts, jsonSchema, maxTokens, reasoningOpts, imageUrls, signal, lastRaw }) {
   for (let attempt = 1; attempt <= JSON_RETRY_MAX; attempt++) {
     if (signal && signal.aborted) return null;
     const correction =
       '\n\n重要：你上次返回了无效JSON，错误是：' + String(lastRaw || '').slice(0, 500) +
       '。请修正后重新输出纯JSON数组，不要包含任何其他文字、代码块标记或解释。';
-    const retryMessages = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userText + correction },
-    ];
-    const retryOpts = { temperature: 0.7, max_tokens: maxTokens, signal };
+    const retryMessages = buildAiMessages(systemPrompt, userText + correction, imageUrls);
+    const retryOpts = { temperature: 0.7, max_tokens: maxTokens, ...(reasoningOpts || {}), signal };
     if (provider.supportsJsonSchema && provider.supportsJsonSchema(model)) {
       retryOpts.response_format = { type: 'json_schema', json_schema: { name: 'questions', schema: jsonSchema } };
     } else if (providerName === 'deepseek') {

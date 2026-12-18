@@ -2,6 +2,9 @@
 
 - **游戏空间整体下线**：移除前端游戏入口与静态资源、成绩上报 API、弹猪乐钱包/对局、狼人杀联机服务与 `party/werewolf`、积分兑换规则、桌面端游戏子窗口与 QA 门禁；同步清理测试、CI 与部署文档。新增迁移 `021_drop_games.sql` 删除游戏成绩/弹珠表，历史积分台账保留用于审计。
 - **许可证改回 MIT**：Qbao 自研代码采用 MIT License（2026-12-18 起）；第三方组件（如 KaTeX）保留各自许可证。README、CONTRIBUTING、docs/LICENSING 与各 package.json 已同步。
+- **ChatECNU 适配补齐**：ecnu-max 为 512K 上下文 / 256K 输出、思考强度 low/high/max、并发 3；ecnu-plus 为 256K 上下文 / 128K 输出、思考强度 low/medium/xhigh、并发 5；ecnu-turbo 保留为 ecnu-plus 历史别名。前端设置页可选择思考开关与强度；服务端按「Provider + Key + 模型」做进程内并发闸门，上游 429 按 Retry-After/退避释放槽位后重试，队列满返回可识别的 429。默认仍是 ecnu-plus。
+- **图片理解**：资料支持 png/jpg/webp（本地压缩后随出题请求发送），/ai/generate、任务队列、AI 自检与补题均组装多模态消息；限制最多 6 张、单图 data URL ≤8MB、合计 ≤8.5MB。图片 base64 与 API Key 一样只驻留任务进程内存，任务记录只保留 imageCount，不写数据库、也不回显 base64；图片目前仅保存在本机 IndexedDB，不进入服务端文件池。
+- **测试与构建**：基线更新为 server 301 + app 308 + scripts 6 + desktop 7 = **622 例**；`vite build` 产物 **621.26 kB**（2026-12-18 本地复核）。
 - **工具调整**：`scripts/qa/smoke-stage.ps1` 改为只读巡检；CI 移除游戏产物冒烟。
 
 ## v3.37.7（正式版 · questionbox.cn）

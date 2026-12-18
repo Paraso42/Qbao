@@ -13,6 +13,7 @@
 const { pool } = require('../db');
 const {
   resolveAiTarget,
+  resolveReasoningOptions,
   normalizeTypeCounts,
 } = require('../lib/aiRequest');
 const { ApiError } = require('../lib/errorHandler');
@@ -27,6 +28,7 @@ const {
 const pointsService = require('./pointsService');
 const P = require('../config/points');
 const { loadPoolTextForChapter } = require('../lib/poolText');
+const { assertImagesSupported, buildAiMessages } = require('../lib/aiImages');
 const { buildChapterHistoryPrompt } = require('../lib/chapterHistoryPrompt');
 
 const TASK_STATUS = {
@@ -56,6 +58,19 @@ const DEFAULT_SYSTEM_PROMPT = [
   '数学公式使用 $...$ 或 $...$ 包裹。',
 ].join('\n');
 
+// 兼容历史任务：旧版本曾把图片 base64 放进 request_json。对客户端只暴露
+// 「有几张图」，不回传整段 base64，避免任务创建/列表响应被放大。
+// 新任务已不把图片写库（见 createAiTask 的说明），这里仅作防御性收口。
+function formatTaskRequest(request) {
+  const out = request || {};
+  const body = out.body;
+  if (!body || !Array.isArray(body.imageUrls) || body.imageUrls.length === 0) return out;
+  const imageCount = body.imageUrls.length;
+  const publicBody = Object.assign({}, body, { imageCount });
+  delete publicBody.imageUrls;
+  return Object.assign({}, out, { body: publicBody });
+}
+
 function formatTask(row) {
   if (!row) return null;
   return {
@@ -63,7 +78,7 @@ function formatTask(row) {
     userId: row.user_id,
     chapterId: row.chapter_id,
     status: row.status,
-    request: row.request_json || {},
+    request: formatTaskRequest(row.request_json),
     result: row.result_json || null,
     error: row.error || null,
     createdAt: row.created_at,
@@ -78,6 +93,10 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
 
   // Provider/模型解析前置：未知 Provider 应尽早 422，不给锁表留副作用
   const target = resolveAiTarget(providerName, model);
+  // 思考参数也前置校验，避免任务落库后执行时才因不支持的档位失败。
+  resolveReasoningOptions(body.reasoning, target);
+  const imageUrls = Array.isArray(body.imageUrls) ? body.imageUrls : [];
+  assertImagesSupported(target, imageUrls);
 
   // round6 同章节互斥：任务路径与直连路径共用 ai_generation_locks。
   // 抢到锁才允许落库任务；锁随任务终态释放（worker 完成/失败、取消、启动清理）。
@@ -105,10 +124,16 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
 
     // T6：任务创建不再预扣积分——改为 worker 成功完成时才计费（checkAndChargeAiQuota），
     // 失败/取消/重启中断不扣费；每日免费次数仍按 ai_tasks 创建记录计数（防滥用）。
+    // 图片 data URL 只驻留进程内，不写 ai_tasks.request_json：
+    // ① 任务记录/任务列表不该长期保存数 MB 的 base64；② 与 API Key 一样，
+    // 进程重启会让任务失败，图片也就不需要再持久化。request 里只留 imageCount。
+    const storedBody = Object.assign({}, body);
+    const imageCount = imageUrls.length;
+    if (imageCount > 0) delete storedBody.imageUrls;
     const request = {
       provider: target.providerConfig.id,
       model: target.model,
-      body,
+      body: imageCount > 0 ? Object.assign({}, storedBody, { imageCount }) : storedBody,
     };
 
     const result = await pool.query(
@@ -117,7 +142,12 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
     );
 
     const task = result.rows[0];
-    taskSecrets.set(task.id, { apiKey, providerName: target.providerConfig.id, model: target.model });
+    taskSecrets.set(task.id, {
+      apiKey,
+      providerName: target.providerConfig.id,
+      model: target.model,
+      images: imageUrls,
+    });
     return formatTask(task);
   } catch (e) {
     // 抢锁成功但后续失败（409/429/DB 错误）→ 立即释放，避免锁泄漏
@@ -202,6 +232,11 @@ async function runTaskGeneration(task, secret, signal) {
   const request = task.request_json || {};
   const body = request.body || {};
   const target = resolveAiTarget(request.provider, request.model);
+  const reasoningOpts = resolveReasoningOptions(body.reasoning, target);
+  const imageUrls = Array.isArray(secret.images)
+    ? secret.images
+    : (Array.isArray(body.imageUrls) ? body.imageUrls : []);
+  assertImagesSupported(target, imageUrls);
   const { counts } = normalizeTypeCounts(body.typeCounts);
   const totalQuestions = counts.single + counts.judge + counts.term + counts.short;
   // 修复：后台任务与 /ai/generate 一致，自动并入章节分配的文件池资料。
@@ -212,19 +247,18 @@ async function runTaskGeneration(task, secret, signal) {
   const poolFilesStatus = poolText.poolFilesStatus;
   const systemPrompt = body.prompt || DEFAULT_SYSTEM_PROMPT;
   console.log('[ai-task] task id=' + task.id + ' chapterId=' + (body.chapterId || 'none') +
-    ' textContentLen=' + textContent.length + ' poolFiles=' + poolFilesStatus.length);
+    ' textContentLen=' + textContent.length + ' poolFiles=' + poolFilesStatus.length +
+    ' images=' + imageUrls.length);
 
   const historyPrompt = buildChapterHistoryPrompt(body.chapterHistory);
-  const userContent = (textContent || '请生成一些通用练习题') + historyPrompt;
-  const messages = [
-    { role: 'system', content: systemPrompt },
-    { role: 'user', content: userContent },
-  ];
+  const userContent = (textContent || (imageUrls.length > 0 ? '请根据以下图片资料出题。' : '请生成一些通用练习题')) + historyPrompt;
+  const messages = buildAiMessages(systemPrompt, userContent, imageUrls);
 
   const baseOpts = {
     temperature: 0.7,
     max_tokens: Math.min(Number(target.modelConfig.maxOutput) || 4096, Math.max(1024, totalQuestions * 300 + 4096)),
     signal,
+    ...reasoningOpts,
   };
 
   const completion = await target.provider.chatCompletions(secret.apiKey, target.model, messages, baseOpts);
@@ -240,7 +274,7 @@ async function runTaskGeneration(task, secret, signal) {
   // 纠正性重试：JSON 解析失败或 0 题时，携带上次输出重试（≤2 次）
   if (!rawQuestions || rawQuestions.length === 0) {
     rawQuestions = await retryProviderContent({
-      target, secret, systemPrompt, textContent, body, signal, lastRaw: output, historyPrompt,
+      target, secret, systemPrompt, textContent, body, signal, lastRaw: output, historyPrompt, reasoningOpts, imageUrls,
     });
   }
 
@@ -253,6 +287,8 @@ async function runTaskGeneration(task, secret, signal) {
     sourceText: textContent,
     rawQuestions,
     typeCounts: body.typeCounts,
+    reasoning: reasoningOpts,
+    images: imageUrls,
   });
 
   // 0 题不得记为"完成"：模型始终没吐出可用 JSON（纠正性重试也已用尽）时，
@@ -273,21 +309,24 @@ async function runTaskGeneration(task, secret, signal) {
 }
 
 // 纠正性重试：把上次的无效输出（或错误信息）附到用户消息里，要求模型重新输出纯 JSON 数组。
-async function retryProviderContent({ target, secret, systemPrompt, textContent, body, signal, lastRaw, historyPrompt }) {
+async function retryProviderContent({ target, secret, systemPrompt, textContent, body, signal, lastRaw, historyPrompt, reasoningOpts, imageUrls }) {
   for (let attempt = 1; attempt <= JSON_RETRY_MAX; attempt++) {
     if (signal && signal.aborted) throw new Error('任务已取消');
     const correction =
       '\n\n重要：你上次返回了无效JSON，错误是：' + String(lastRaw || '').slice(0, 500) +
       '。请修正后重新输出纯JSON数组，不要包含任何其他文字、代码块标记或解释。';
-    const retryMessages = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: (textContent || '请生成一些通用练习题') + historyPrompt + correction },
-    ];
+    const retryMessages = buildAiMessages(
+      systemPrompt,
+      (textContent || (Array.isArray(imageUrls) && imageUrls.length > 0 ? '请根据以下图片资料出题。' : '请生成一些通用练习题')) +
+        historyPrompt + correction,
+      imageUrls
+    );
     try {
       const comp = await target.provider.chatCompletions(secret.apiKey, target.model, retryMessages, {
         temperature: 0.7,
         max_tokens: baseMaxTokens(target, body),
         signal,
+        ...(reasoningOpts || {}),
       });
       const out = comp.choices[0].message.content;
       let parsed = null;

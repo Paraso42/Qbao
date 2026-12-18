@@ -2,7 +2,7 @@
 <template>
   <div class="am-section">
     <h4>第四步：复习资料管理</h4>
-    <p class="am-hint">上传本章节的 PPT、Word、PDF 等资料，AI 将根据这些资料出题。</p>
+    <p class="am-hint">上传本章节的 PPT、Word、PDF 等资料，AI 将根据这些资料出题。支持图片（png/jpg/webp）；图片仅保存在本机，不进入文件池，出题时会自动压缩后一并发送。</p>
 
     <div v-if="materials.length > 0" class="am-list">
       <div v-for="(m, i) in materials" :key="m.id" class="am-file">
@@ -18,7 +18,7 @@
       <Icon name="upload" :size="22" />
       <span>{{ dragging ? '松开以添加文件' : '点击或拖拽文件到此处上传' }}</span>
     </div>
-    <input ref="fileInput" type="file" multiple accept=".pdf,.doc,.docx,.pptx,.txt,.md" style="display:none" @change="onPick">
+    <input ref="fileInput" type="file" multiple :accept="acceptTypes" style="display:none" @change="onPick">
 
     <div class="am-actions">
       <button class="btn btn-secondary btn-small" @click="openPool">从文件池选择</button>
@@ -52,6 +52,7 @@ import { useDataStore } from '../../../stores/data'
 import { useAiStore } from '../../../stores/ai'
 import { useUiStore } from '../../../stores/ui'
 import { fetchWithAuth } from '../../../services/api'
+import { AI_IMAGE_ACCEPT, isAiImageName } from '../../../services/aiImages'
 import Modal from '../../ui/Modal.vue'
 import Icon from '../../ui/Icon.vue'
 import EmptyState from '../../ui/EmptyState.vue'
@@ -66,6 +67,7 @@ const dragging = ref(false)
 const poolOpen = ref(false)
 const poolLoading = ref(false)
 const poolFiles = ref([])
+const acceptTypes = '.pdf,.doc,.docx,.pptx,.txt,.md,' + AI_IMAGE_ACCEPT
 
 const materials = computed(() => ai.getChapterMaterials(props.chapterId))
 
@@ -75,6 +77,7 @@ function extIcon(name) {
   if (ext === 'doc' || ext === 'docx') return 'edit'
   if (ext === 'ppt' || ext === 'pptx') return 'chart'
   if (ext === 'txt' || ext === 'md') return 'file'
+  if (isAiImageName(name)) return 'file'
   return 'paperclip'
 }
 function formatSize(bytes) { return ai.formatFileSize(bytes) }

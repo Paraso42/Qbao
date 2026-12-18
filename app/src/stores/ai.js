@@ -136,7 +136,7 @@ export const useAiStore = defineStore('ai', () => {
   }
 
   // —— AI 配置保存/测试 ——
-  function saveAiConfig({ provider, model, apiKey, systemPrompt, selfCheck, useServerQueue, taskInterval }) {
+  function saveAiConfig({ provider, model, apiKey, systemPrompt, selfCheck, useServerQueue, taskInterval, thinking, reasoningEffort }) {
     const ac = data.state.aiConfig
     if (!ac) data.state.aiConfig = {}
     const cfg = data.state.aiConfig
@@ -153,6 +153,8 @@ export const useAiStore = defineStore('ai', () => {
     if (typeof selfCheck === 'boolean') cfg.selfCheck = selfCheck
     if (typeof useServerQueue === 'boolean') cfg.useServerQueue = useServerQueue
     if (typeof taskInterval === 'number') cfg.taskInterval = taskInterval
+    if (typeof thinking === 'boolean') cfg.thinking = thinking
+    if (typeof reasoningEffort === 'string') cfg.reasoningEffort = reasoningEffort
     // v3.30.1：流式输出暂时停用（见 executeTask 注释）；不再强制开启
     // cfg.streamMode = true
     data.saveState()
@@ -242,6 +244,14 @@ export const useAiStore = defineStore('ai', () => {
     }
   }
 
+  function buildReasoningOpts() {
+    const ac = aiConfig.value
+    if (ac.thinking !== true) return { enabled: false }
+    const reasoning = { enabled: true }
+    if (ac.reasoningEffort) reasoning.effort = ac.reasoningEffort
+    return reasoning
+  }
+
   function buildOpts(task, uploadData) {
     const ac = aiConfig.value
     const envPrompt = ac.systemPrompt ? (ac.systemPrompt.trim() + '\n\n') : ''
@@ -255,7 +265,8 @@ export const useAiStore = defineStore('ai', () => {
       typeCounts: task.strategySnapshot ? task.strategySnapshot.typeCounts : { single: 10, judge: 5, term: 2, short: 1 },
       chapterHistory: hist,
       uploadData,
-      chapterId: task.chapterId
+      chapterId: task.chapterId,
+      reasoning: buildReasoningOpts()
     }
   }
 
@@ -298,11 +309,13 @@ export const useAiStore = defineStore('ai', () => {
         model: opts.model,
         body: {
           textContent: opts.uploadData.text,
+          imageUrls: opts.uploadData.images,
           typeCounts: opts.typeCounts,
           prompt: opts.finalPrompt,
           chapterHistory: opts.chapterHistory,
           chapterId: task.chapterId,
-          selfCheck: ac.selfCheck === true
+          selfCheck: ac.selfCheck === true,
+          reasoning: opts.reasoning || { enabled: false }
         }
       })
       serverTaskId = createData.task.id

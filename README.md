@@ -14,7 +14,7 @@
 
 Qbao 解决学习中最常见的问题：**资料很多、题源很少、练完没有反馈**。
 
-- 将学习资料（PDF / 文本）交给 AI，自动生成选择、判断、名词解释、简答题；
+- 将学习资料（PDF / Word / PPT / 文本 / 图片）交给 AI，自动生成选择、判断、名词解释、简答题；
 - 以「科目 → 章节 → 轮次」组织刷题，按章节强弱策略复练，配合答题历史复盘，让复习有节奏；
 - 科目总览看板以统一口径呈现准确率、进度、连续学习与趋势——每个数字都可验算；
 - 好友 / 群聊协作学习，题目与题库一键分享，聊天内直接答题。
@@ -33,9 +33,10 @@ Qbao 解决学习中最常见的问题：**资料很多、题源很少、练完�
 ### 🤖 AI 能力
 
 - 多 Provider：DeepSeek / OpenAI 兼容 / Gemini / ECNU
-- 上传 PDF / 文本自动出题（选择 / 判断 / 名词解释 / 简答），LaTeX / KaTeX 公式渲染
+- 上传 PDF / Word / PPT / 文本 / 图片自动出题（选择 / 判断 / 名词解释 / 简答），LaTeX / KaTeX 公式渲染
+- ChatECNU 主力适配：ecnu-max / ecnu-plus 思考强度、图像理解、按模型并发上限与 429 排队重试
 - 服务端任务队列后台生成：断点续做、失败自动标记、并发生成锁
-- 流式输出 + 严格 JSON 校验；AI Key 用户自管、服务端不落库，成功才计费
+- 严格 JSON 校验、题型补全与 AI 二次自检；AI Key 用户自管、服务端不落库，成功才计费
 
 ### 🔄 数据与同步
 
@@ -94,7 +95,7 @@ cd desktop && npm ci && npm run dev                # Electron 窗口
 
 ## 质量与发布
 
-- **测试**：server 275 + app 306 + scripts 6 + desktop 7 = **594 例**（2026-12-18 本地全量实跑复核，全部通过；CI 待推送后复核）
+- **测试**：server 301 + app 308 + scripts 6 + desktop 7 = **622 例**（2026-12-18 本地全量实跑复核，全部通过；CI 待推送后复核）
 - **CI（6 个 job）**：gitleaks 全历史密钥扫描 · 公开脱敏护栏（服务器 IP / 私钥名 / 部署根 / AppID 硬拦截）· 后端语法检查 + npm audit + Vitest + ESLint · 前端构建门禁 + 产物冒烟（singlefile + CSP）· 发布工具 node:test · 桌面端更新工具 node:test
 - **发布纪律**：本地提交 → 部署 → 用户验收「测试通过」→ push + tag（版本与三端断言）→ Release 构建 → 公网逐字节核验（见 [docs/DEVELOPMENT_FLOW.md](docs/DEVELOPMENT_FLOW.md)）
 - 完整版本历史见 [CHANGELOG.md](CHANGELOG.md) 与 [Releases](https://github.com/Paraso42/Qbao/releases)

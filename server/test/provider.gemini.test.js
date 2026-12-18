@@ -100,6 +100,38 @@ describe('gemini provider 流式修复 (T7)', () => {
     await expect(p).rejects.toThrow('已取消');
   });
 
+  it('多模态 content 转换为 Gemini inlineData，保留 systemInstruction', async () => {
+    let captured = null;
+    global.fetch = async (_url, opts) => {
+      captured = JSON.parse(opts.body);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+        }),
+      };
+    };
+
+    await gemini.chatCompletions('k', 'gemini-2.5-flash', [
+      { role: 'system', content: 'system' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图出题' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+        ],
+      },
+    ], {});
+
+    expect(captured.systemInstruction.parts[0].text).toBe('system');
+    expect(captured.contents[0].parts).toEqual([
+      { text: '看图出题' },
+      { inlineData: { mimeType: 'image/png', data: 'AAAA' } },
+    ]);
+  });
+
   it('上游 HTTP 错误时抛出状态信息', async () => {
     global.fetch = async () => ({
       ok: false,

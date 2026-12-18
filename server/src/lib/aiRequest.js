@@ -48,7 +48,9 @@ function resolveAiTarget(providerName, model) {
     throw new ApiError(422, 'AI 供应商适配器不可用：' + providerName);
   }
 
-  return { provider, providerConfig, model: effectiveModel, modelConfig };
+  // 历史别名（如 ecnu-turbo）在调用上游前收敛到规范模型名，避免依赖上游保留旧名。
+  const providerModel = modelConfig.aliasOf || effectiveModel;
+  return { provider, providerConfig, model: providerModel, modelConfig };
 }
 
 function normalizeTypeCounts(raw) {
@@ -72,6 +74,11 @@ function clampCount(value, defaultValue) {
   return Math.max(0, Math.min(50, Math.floor(value)));
 }
 
+// 单次出题请求的输出上限。ChatECNU 单模型已支持 128K/256K 输出，但 Qbao
+// 一次最多生成 200 道题，按 200×300 + 4096 估算约 64K 已足够。这里保留
+// 应用级上限，避免大段输入把 max_tokens 推到官方极限而带来不必要的时间/额度消耗。
+const MAX_QUESTION_OUTPUT_TOKENS = 65536;
+
 // 由文本长度和题量估算所需输出 token，并受 provider/model 最大输出限制。
 function calculateMaxTokens(textLength, totalQuestions, providerConfig, modelConfig) {
   const baseTokens = Math.max(4096, Math.ceil((textLength || 0) / 2) * 3);
@@ -85,12 +92,50 @@ function calculateMaxTokens(textLength, totalQuestions, providerConfig, modelCon
     4096
   );
 
-  return Math.min(providerMax, Math.max(1024, needed));
+  return Math.min(providerMax, MAX_QUESTION_OUTPUT_TOKENS, Math.max(1024, needed));
+}
+
+// 校验并生成传给 OpenAI-compatible 适配器的思考参数。
+// 关闭思考时忽略强度；开启时先检查模型能力，再落到模型自己的档位。
+function resolveReasoningOptions(requested, target) {
+  const input = requested || {};
+  const enabled = input.enabled === true;
+  if (!enabled) {
+    if (input.effort) {
+      throw new ApiError(422, 'reasoning.effort 仅在开启思考模式（reasoning.enabled=true）时生效');
+    }
+    return { thinking: false };
+  }
+
+  const modelConfig = target && target.modelConfig;
+  const providerConfig = target && target.providerConfig;
+  if (!modelConfig || !modelConfig.thinking) {
+    throw new ApiError(
+      422,
+      '当前模型不支持思考模式：' +
+        ((providerConfig && providerConfig.id) || '?') +
+        '/' +
+        ((target && target.model) || '?')
+    );
+  }
+
+  const efforts = Array.isArray(modelConfig.reasoningEfforts) ? modelConfig.reasoningEfforts : [];
+  const effort = input.effort || modelConfig.defaultReasoningEffort || efforts[0];
+  if (effort && efforts.length > 0 && efforts.indexOf(effort) === -1) {
+    throw new ApiError(
+      422,
+      '当前模型不支持思考强度 ' + effort + '，可选：' + efforts.join('/')
+    );
+  }
+
+  return { thinking: true, reasoning_effort: effort };
 }
 
 module.exports = {
   parseAiHeaders,
   resolveAiTarget,
+  resolveReasoningOptions,
   normalizeTypeCounts,
   calculateMaxTokens,
+  MAX_QUESTION_OUTPUT_TOKENS,
 };

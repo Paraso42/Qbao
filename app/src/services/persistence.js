@@ -623,6 +623,8 @@ export function migrateState(s) {
   if (typeof s.aiConfig.systemPrompt !== 'string') s.aiConfig.systemPrompt = ''
   if (!s.aiConfig.provider) s.aiConfig.provider = 'ecnu'
   if (!s.aiConfig.model) s.aiConfig.model = 'ecnu-plus'
+  if (typeof s.aiConfig.thinking !== 'boolean') s.aiConfig.thinking = false
+  if (typeof s.aiConfig.reasoningEffort !== 'string') s.aiConfig.reasoningEffort = ''
   if (!s.aiConfig.providerKeys) {
     s.aiConfig.providerKeys = {}
     if (s.aiConfig.apiKey) s.aiConfig.providerKeys.ecnu = s.aiConfig.apiKey

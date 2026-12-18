@@ -174,6 +174,8 @@ describe('AI 出题全链路（任务队列）', () => {
     expect(call.body.messages[1].role).toBe('user');
     expect(call.body.messages[1].content).toContain('操作系统是管理计算机硬件与软件资源的程序');
     expect(call.body.max_tokens).toBeGreaterThanOrEqual(1024);
+    expect(call.body).not.toHaveProperty('thinking');
+    expect(call.body).not.toHaveProperty('reasoning_effort');
     expect(call.opts.signal).toBeTruthy();
 
     // 任务终态与题目整理结果
@@ -199,6 +201,114 @@ describe('AI 出题全链路（任务队列）', () => {
     // 用量透传（前端显示 token 消耗）
     expect(result.usage).toEqual({ prompt_tokens: 120, completion_tokens: 340, total_tokens: 460 });
     expect(db.tasks[0].status).toBe('completed');
+  });
+
+  it('任务携带 reasoning → 上游请求带上 thinking / reasoning_effort，并落库请求参数', async () => {
+    upstream = installUpstream({ questions: sampleQuestions() });
+
+    const created = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-max')
+      .send({
+        textContent: '操作系统是管理计算机硬件与软件资源的程序。',
+        typeCounts: { single: 2, judge: 1, term: 1, short: 1 },
+        selfCheck: false,
+        reasoning: { enabled: true, effort: 'max' },
+      });
+
+    expect(created.status).toBe(202);
+    expect(created.body.task.request.body.reasoning).toEqual({ enabled: true, effort: 'max' });
+
+    await drainWorker();
+
+    expect(upstream.calls.length).toBe(1);
+    const call = upstream.calls[0];
+    expect(call.body.model).toBe('ecnu-max');
+    expect(call.body.thinking).toEqual({ type: 'enabled' });
+    expect(call.body.reasoning_effort).toBe('max');
+  });
+
+  it('任务携带图片 → 上游收到多模态 content，任务响应不放大 base64', async () => {
+    upstream = installUpstream({ questions: sampleQuestions() });
+    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lKqS5QAAAABJRU5ErkJggg==';
+
+    const created = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({
+        textContent: '',
+        imageUrls: [image],
+        typeCounts: { single: 1 },
+        selfCheck: false,
+      });
+
+    expect(created.status).toBe(202);
+    const publicBody = created.body.task.request.body;
+    expect(publicBody).not.toHaveProperty('imageUrls');
+    expect(publicBody.imageCount).toBe(1);
+    // 数据库不持久化 base64：worker 从进程内 secret.images 取图，任务记录只留数量
+    expect(db.tasks[0].request_json.body).not.toHaveProperty('imageUrls');
+    expect(db.tasks[0].request_json.body.imageCount).toBe(1);
+    expect(JSON.stringify(db.tasks[0].request_json)).not.toContain('data:image');
+
+    await drainWorker();
+
+    expect(upstream.calls.length).toBe(1);
+    const userContent = upstream.calls[0].body.messages[1].content;
+    expect(Array.isArray(userContent)).toBe(true);
+    expect(userContent[0].type).toBe('text');
+    expect(userContent[0].text).toContain('图片');
+    expect(userContent[1]).toEqual({ type: 'image_url', image_url: { url: image } });
+    const task = await getAiTask(1, 1);
+    expect(task.status).toBe('completed');
+  });
+
+  it('不支持图像理解的模型 → 创建任务时 422，不进入队列', async () => {
+    upstream = installUpstream({ questions: sampleQuestions() });
+    const image = 'data:image/png;base64,AAAA';
+
+    const created = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'deepseek')
+      .set('x-ai-model', 'deepseek-v4-flash')
+      .send({
+        textContent: '资料',
+        imageUrls: [image],
+        typeCounts: { single: 1 },
+      });
+
+    expect(created.status).toBe(422);
+    expect(created.body.error).toContain('不支持图像理解');
+    expect(db.tasks.length).toBe(0);
+  });
+
+  it('任务携带不支持的思考强度 → 创建任务时 422，不进入队列', async () => {
+    upstream = installUpstream({ questions: sampleQuestions() });
+
+    const created = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-max')
+      .send({
+        textContent: '资料',
+        typeCounts: { single: 1 },
+        reasoning: { enabled: true, effort: 'medium' },
+      });
+
+    expect(created.status).toBe(422);
+    expect(created.body.error).toContain('不支持思考强度');
+    expect(upstream.calls.length).toBe(0);
+    expect(db.tasks.length).toBe(0);
   });
 
   it('上游 401（Key 无效）→ 任务 failed 且错误文案带上游信息，不误报为题目解析失败', async () => {
