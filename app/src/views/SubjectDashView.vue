@@ -49,9 +49,9 @@
               <span class="qb-meta">{{ r.items.length }} 题</span>
             </div>
             <template v-if="openQbRounds.has(r.key)">
-              <div v-for="item in shownQbItems(r)" :key="item.key" class="qb-item" :class="item.ci === true ? 'correct' : (item.ci === false ? 'wrong' : '')" @click="openDetail(item)">
+              <div v-for="item in shownQbItems(r)" :key="item.key" class="qb-item" :class="isObjType(item.q.type) ? (item.ci === true ? 'correct' : (item.ci === false ? 'wrong' : '')) : (item.ci === undefined ? '' : 'subjective')" @click="openDetail(item)">
                 <div v-if="qbSelectMode" class="qb-sel-box" :class="{ on: qbSelected.has(item.key) }" @click.stop="qbToggleSelect(item.key)"><Icon :name="qbSelected.has(item.key) ? 'check' : 'square'" :size="13" /></div>
-                <span class="qb-icon" :class="qbIconClass(item.ci)"></span>
+                <span class="qb-icon" :class="qbIconClass(item)"></span>
                 <div class="qb-text">
                   <p class="qb-q">[{{ typeShort[item.q.type] || item.q.type }}] {{ item.q.tag || '' }}：{{ shortText(item.q.question, 60) }}</p>
                   <p v-if="item.q.explanation" class="qb-detail">{{ shortText(item.q.explanation, 80) }}</p>
@@ -154,7 +154,7 @@
             {{ letter(i) }}. <span v-html="renderMarkdown(opt)"></span>
           </div>
         </div>
-        <div v-if="detail.userAnswer !== undefined" class="qd-ans" :class="detail.ci === true ? 'ok' : (detail.ci === false ? 'bad' : '')">
+        <div v-if="detail.userAnswer !== undefined" class="qd-ans" :class="isObjType(detail.q.type) ? (detail.ci === true ? 'ok' : (detail.ci === false ? 'bad' : '')) : ''">
           <template v-if="isObjType(detail.q.type)">
             你的答案：<template v-if="detail.userAnswer === -1">未作答</template>
             <template v-else>{{ letter(detail.userAnswer) }}. <span v-html="renderMarkdown(String(detail.q.options && detail.q.options[detail.userAnswer] != null ? detail.q.options[detail.userAnswer] : ''))"></span></template>
@@ -232,9 +232,10 @@ function shortText(t, n) {
   const s = String(t || '')
   return s.length > n ? s.substring(0, n) + '...' : s
 }
-function qbIconClass(ci) {
-  if (ci === true) return 'ok'
-  if (ci === false) return 'bad'
+function qbIconClass(item) {
+  if (!isObjType(item.q.type)) return item.ci === undefined ? 'pending' : 'subj'
+  if (item.ci === true) return 'ok'
+  if (item.ci === false) return 'bad'
   return 'pending'
 }
 
@@ -662,11 +663,13 @@ watch(() => ui.activeScreen, (screen) => {
 .qb-item:hover { border-color: var(--color-primary); background: var(--surface-hover); }
 .qb-item.correct { background: var(--color-success-light); border-color: var(--color-success-light); }
 .qb-item.wrong { background: var(--color-danger-light); border-color: var(--color-danger-light); }
+.qb-item.subjective { background: var(--color-primary-light); border-color: var(--color-primary-light); }
 .qb-text { flex: 1; min-width: 0; }
 .qb-q { font-size: var(--fs-sm); line-height: 1.45; display: flex; align-items: center; gap: 6px; }
 .qb-icon { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-faint); display: inline-block; }
 .qb-icon.ok { background: var(--color-success); }
 .qb-icon.bad { background: var(--color-danger); }
+.qb-icon.subj { background: var(--color-primary); }
 .qb-icon.pending { background: var(--text-faint); }
 .qb-detail { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 1px; }
 .qb-empty { color: var(--text-muted); font-size: var(--fs-sm); padding: var(--space-md); text-align: center; }

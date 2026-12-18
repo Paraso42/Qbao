@@ -35,11 +35,12 @@
             <label class="hs-only-wrong"><input type="checkbox" v-model="wrongFilter[item.record.id]"> 只看错题</label>
             <input v-model="search[item.record.id]" class="hs-search" type="text" placeholder="搜索题目/解析...">
           </div>
-          <div v-for="(q, i) in sessionQuestions(item.record).slice(0, qLimit[item.record.id] || 30)" :key="i" class="hs-q" :class="q.isCorrect === true ? 'correct' : (isRealAnswer(q) && q.isCorrect === false ? 'wrong' : 'skipped')">
+          <div v-for="(q, i) in sessionQuestions(item.record).slice(0, qLimit[item.record.id] || 30)" :key="i" class="hs-q" :class="!isRealAnswer(q) ? 'skipped' : (!isObjType(q.type) ? 'subjective' : (q.isCorrect === true ? 'correct' : 'wrong'))">
             <p class="hs-q-text"><span v-html="renderMarkdown(q.question)"></span></p>
             <p class="hs-q-meta">
-              [{{ typeShort[q.type] || q.type }}] {{ q.tag || '' }} · 第{{ i + 1 }}题
+              [{{ typeShort[q.type] || q.type }}] {{ q.tag || '' }} · 第{{ questionNumber(item.record, q) }}题
               <span v-if="!isRealAnswer(q)" class="hs-q-status">未作答</span>
+              <span v-else-if="!isObjType(q.type)" class="hs-q-status hs-q-status-subj">主观已答</span>
             </p>
             <p v-if="q.explanation" class="hs-q-exp"><span v-html="renderMarkdown(q.explanation)"></span></p>
           </div>
@@ -61,7 +62,7 @@ import { computed, reactive } from 'vue'
 import { useDataStore } from '../stores/data'
 import { useSubjectStore } from '../stores/subjects'
 import { useUiStore } from '../stores/ui'
-import { renderMarkdown } from '../services/utils'
+import { renderMarkdown, isObjType } from '../services/utils'
 import { recordObjectiveStats } from '../services/subjectStats'
 import Icon from '../components/ui/Icon.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
@@ -107,12 +108,17 @@ function isRealAnswer(q) {
   return ua !== undefined && ua !== null && ua !== -1
 }
 
+function questionNumber(record, q) {
+  const idx = (record.questions || []).indexOf(q)
+  return idx >= 0 ? idx + 1 : ''
+}
+
 function sessionQuestions(record) {
   if (!record.questions) return []
   const onlyWrong = wrongFilter[record.id]
   const kw = (search[record.id] || '').trim().toLowerCase()
   return record.questions.filter((q) => {
-    if (onlyWrong && !(isRealAnswer(q) && q.isCorrect === false)) return false
+    if (onlyWrong && !(isRealAnswer(q) && isObjType(q.type) && q.isCorrect !== true)) return false
     if (kw) {
       const hay = ((q.question || '') + ' ' + (q.explanation || '')).toLowerCase()
       if (!hay.includes(kw)) return false
@@ -169,7 +175,9 @@ function sessionQuestions(record) {
 .hs-q.correct { border-color: var(--color-success-light); background: var(--color-success-light); }
 .hs-q.wrong { border-color: var(--color-danger-light); background: var(--color-danger-light); }
 .hs-q.skipped { border-style: dashed; background: var(--surface-card); }
+.hs-q.subjective { border-color: var(--border-default); background: var(--surface-panel); }
 .hs-q-status { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--text-muted); font-size: 11px; }
+.hs-q-status-subj { background: var(--color-primary-light); color: var(--color-primary); }
 .hs-q-text { font-size: var(--fs-sm); line-height: 1.6; }
 .hs-q-meta { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 2px; }
 .hs-q-exp { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: 4px; line-height: 1.6; }
