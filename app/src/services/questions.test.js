@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calcStats, getQuestionId, simpleHash, reclassifyTagsByRound, rebuildChapterAnswersFromSets, flattenQbankSelection, applyQbankTag } from './questions'
+import { calcStats, getQuestionId, simpleHash, reclassifyTagsByRound, rebuildChapterAnswersFromSets, flattenQbankSelection, applyQbankTag, questionAnswerState } from './questions'
 
 describe('questions', () => {
   it('calcStats 统计客观/主观/错误', () => {
@@ -91,6 +91,18 @@ describe('rebuildChapterAnswersFromSets 题库答案对齐', () => {
     rebuildChapterAnswersFromSets(ch2)
     expect(ch2.userAnswers).toEqual([])
     rebuildChapterAnswersFromSets(null)
+  })
+})
+
+describe('questionAnswerState', () => {
+  const single = { type: 'single', answer: 1, options: ['A', 'B'] }
+  it('未答、跳过不计为错题，作答后按题目判对错', () => {
+    expect(questionAnswerState(single, undefined).ci).toBeUndefined()
+    expect(questionAnswerState(single, null).ci).toBeUndefined()
+    expect(questionAnswerState(single, -1).ci).toBeUndefined()
+    expect(questionAnswerState(single, 1)).toEqual({ userAnswer: 1, ci: true })
+    expect(questionAnswerState(single, 0)).toEqual({ userAnswer: 0, ci: false })
+    expect(questionAnswerState({ type: 'short' }, '我的答案').ci).toBe(true)
   })
 })
 

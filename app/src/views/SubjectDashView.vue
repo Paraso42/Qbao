@@ -37,6 +37,7 @@
         <h4 class="qb-header" role="button" @click="toggleQbGroup(group.cid)">
           <span class="qb-caret"><Icon name="chevron-down" :size="13" :class="{ rotated: !openQbGroups.has(group.cid) }" /></span>
           {{ group.chName }}
+          <span v-if="data.state.currentChapterId === group.cid" class="qb-current">当前</span>
           <span class="qb-meta">{{ group.total }} 题 · {{ group.rounds.length }} 轮出题</span>
         </h4>
         <template v-if="openQbGroups.has(group.cid)">
@@ -154,7 +155,11 @@
           </div>
         </div>
         <div v-if="detail.userAnswer !== undefined" class="qd-ans" :class="detail.ci === true ? 'ok' : (detail.ci === false ? 'bad' : '')">
-          你的答案：{{ detail.userAnswer }}
+          <template v-if="isObjType(detail.q.type)">
+            你的答案：<template v-if="detail.userAnswer === -1">未作答</template>
+            <template v-else>{{ letter(detail.userAnswer) }}. <span v-html="renderMarkdown(String(detail.q.options && detail.q.options[detail.userAnswer] != null ? detail.q.options[detail.userAnswer] : ''))"></span></template>
+          </template>
+          <template v-else>你的答案：{{ detail.userAnswer }}</template>
         </div>
         <div v-if="detail.q.explanation" class="qd-exp"><h4>解析</h4><p v-html="renderMarkdown(detail.q.explanation)"></p></div>
       </div>
@@ -171,7 +176,7 @@ import { useUiStore } from '../stores/ui'
 import { downloadTextFile, exportQuestionsJson } from '../services/importExport'
 import { useQuizStore } from '../stores/quiz'
 import { isObjType, getCi } from '../services/utils'
-import { flattenQbankSelection, applyQbankTag } from '../services/questions'
+import { flattenQbankSelection, applyQbankTag, questionAnswerState } from '../services/questions'
 import { composeSubjExam, getExamSettings } from '../services/exam'
 import { renderMarkdown } from '../services/utils'
 import { chapterQuestionTotal } from '../services/chapterStats'
@@ -241,11 +246,14 @@ const openQbGroups = reactive(new Set())
 const openQbRounds = reactive(new Set())
 const qbLimits = reactive({})
 function toggleQbGroup(cid) {
+  // 题库内的导入/导出与“当前章节”一致：点击章节即切换当前章节
+  subjects.switchChapter(cid)
   if (openQbGroups.has(cid)) openQbGroups.delete(cid)
   else openQbGroups.add(cid)
 }
 // v3.37：总览看板章节行 drill-down → 题库 tab 并展开该章节分组
 function onOpenBank(cid) {
+  subjects.switchChapter(cid)
   tab.value = 'questionbank'
   openQbGroups.add(cid)
 }
@@ -260,21 +268,6 @@ function qbMatch(q, kw) {
   return !!((q.question && q.question.toLowerCase().includes(kw)) ||
     (q.tag && q.tag.toLowerCase().includes(kw)) ||
     (q.explanation && q.explanation.toLowerCase().includes(kw)))
-}
-// 题目最近一次作答结果（按题干+类型+答案签名在章节 history 中倒序匹配）
-function latestResult(cid, q, key) {
-  const h = data.state.history || []
-  for (let i = h.length - 1; i >= 0; i--) {
-    const r = h[i]
-    if (!r || r.chapterId !== cid || !r.questions) continue
-    for (let j = r.questions.length - 1; j >= 0; j--) {
-      const x = r.questions[j]
-      if (x && x.question === q.question && x.type === q.type && x.answer === q.answer) {
-        return key === 'userAnswer' ? x.userAnswer : x.isCorrect
-      }
-    }
-  }
-  return undefined
 }
 function fmtRoundTime(t) {
   if (!t) return ''
@@ -294,10 +287,10 @@ const qbankGroups = computed(() => {
         if (!set || !Array.isArray(set.questions) || set.questions.length === 0) return
         const items = []
         set.questions.forEach((q, qi) => {
-          const ci = latestResult(cid, q, 'ci')
-          if (qbOnlyWrong.value && ci !== false) return
+          const st = questionAnswerState(q, set.userAnswers ? set.userAnswers[qi] : undefined)
+          if (qbOnlyWrong.value && st.ci !== false) return
           if (kw && !qbMatch(q, kw)) return
-          items.push({ key: cid + ':r' + (sets.length - 1 - rev) + ':' + qi, q, ci, cid, roundIdx: sets.length - 1 - rev, qIdx: qi, userAnswer: latestResult(cid, q, 'userAnswer') })
+          items.push({ key: cid + ':r' + (sets.length - 1 - rev) + ':' + qi, q, ci: st.ci, cid, roundIdx: sets.length - 1 - rev, qIdx: qi, userAnswer: st.userAnswer })
         })
         if (items.length === 0) return
         const si = sets.length - 1 - rev
@@ -306,10 +299,10 @@ const qbankGroups = computed(() => {
     } else if (Array.isArray(ch.questions)) {
       const items = []
       ch.questions.forEach((q, qi) => {
-        const ci = latestResult(cid, q, 'ci')
-        if (qbOnlyWrong.value && ci !== false) return
+        const st = questionAnswerState(q, ch.userAnswers ? ch.userAnswers[qi] : undefined)
+        if (qbOnlyWrong.value && st.ci !== false) return
         if (kw && !qbMatch(q, kw)) return
-        items.push({ key: cid + ':legacy:' + qi, q, ci, cid, roundIdx: -1, qIdx: qi, userAnswer: latestResult(cid, q, 'userAnswer') })
+        items.push({ key: cid + ':legacy:' + qi, q, ci: st.ci, cid, roundIdx: -1, qIdx: qi, userAnswer: st.userAnswer })
       })
       if (items.length > 0) rounds.push({ key: cid + ':legacy', title: '导入题', items, createdAt: 0 })
     }
@@ -326,7 +319,9 @@ watch(qbankGroups, (groups) => {
   if (!groups.length) return
   if (!groups.some((g) => openQbGroups.has(g.cid))) {
     groups.forEach((g) => openQbGroups.delete(g.cid))
-    openQbGroups.add(groups[0].cid)
+    // 优先展开当前章节，使题库视图与导入/导出的目标章节一致
+    const current = groups.find((g) => g.cid === data.state.currentChapterId)
+    openQbGroups.add((current || groups[0]).cid)
   }
   groups.forEach((g) => {
     if (!openQbGroups.has(g.cid) || !g.rounds.length) return
@@ -642,6 +637,7 @@ watch(() => ui.activeScreen, (screen) => {
 .qb-caret { display: flex; color: var(--text-muted); transition: transform var(--transition-fast); }
 .qb-caret .icon.rotated { transform: rotate(-90deg); }
 .qb-meta { margin-left: auto; font-weight: 400; font-size: var(--fs-xs); color: var(--text-muted); }
+.qb-current { flex: none; padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; color: var(--color-primary); }
 .qb-more {
   width: 100%;
   padding: 8px;

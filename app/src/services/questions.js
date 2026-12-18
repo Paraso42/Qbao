@@ -14,6 +14,12 @@ export function isQuestionIgnored(state, chId, q) {
   return state.ignoredQuestions && state.ignoredQuestions.includes(getQuestionId(chId, q))
 }
 
+// 题目在某一具体轮次/题库条目中的作答状态；未作答或跳过的题不参与正确/错误标记。
+export function questionAnswerState(q, ans) {
+  const answered = ans !== undefined && ans !== null && ans !== -1
+  return { userAnswer: ans, ci: answered ? getCi(q, ans) : undefined }
+}
+
 export function calcStats(as) {
   if (!as || !as.questions) return { total: 0, answered: 0, objCorrect: 0, objTotal: 0, wrongCount: 0, subjCount: 0 }
   let total = as.questions.length, answered = 0, objCorrect = 0, objTotal = 0, wrongCount = 0, subjCount = 0
