@@ -87,6 +87,20 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
   const imageUrls = Array.isArray(body.imageUrls) ? body.imageUrls : [];
   assertImagesSupported(target, imageUrls);
 
+  // 资料可用性前置校验：过期/抽取为空的资料不得落库任务，否则 worker 会按
+  // “无资料”静默生成通用题，并且失败的 ai_tasks 行还会占用每日免费额度。
+  // 这里与 worker 共用 buildQuestionContext；文件抽取有缓存，重复构建不会重复解析。
+  await buildQuestionContext({
+    userId,
+    chapterId: body.chapterId,
+    textContent: body.textContent,
+    chapterHistory: body.chapterHistory,
+    prompt: body.prompt,
+    imageUrls,
+    typeCounts: body.typeCounts,
+    providerName: target.providerConfig.id,
+  });
+
   // round6 同章节互斥：任务路径与直连路径共用 ai_generation_locks。
   // 抢到锁才允许落库任务；锁随任务终态释放（worker 完成/失败、取消、启动清理）。
   // 彻底封堵"任务在跑时另一实例/旧版客户端用直连再生成一轮"。

@@ -315,7 +315,6 @@ module.exports = function (app) {
       if (!apiKey || apiKey.length < 10) {
         return res.status(401).json({ error: '缺少 AI API Key，请在设置中配置' });
       }
-      await logAiRequest(req.userId, model, 'started');
 
       // round6 同章节互斥：直连路径也在 ai_generation_locks 登记（任务路径
       // createAiTask 抢到同一把锁直至任务终态）。旧版/多端实例并发直连生成
@@ -340,6 +339,8 @@ module.exports = function (app) {
       const userText = context.userText;
       const messages = context.messages;
       const poolFilesStatus = context.poolFilesStatus;
+      // 资料校验通过后才记为实际开始，避免无资料/过期资料的失败请求占用免费额度
+      await logAiRequest(req.userId, model, 'started');
       const maxTokens = calculateMaxTokens(
         typeof userText === 'string' ? userText.length : 0,
         context.totalQuestions,

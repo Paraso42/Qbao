@@ -54,6 +54,26 @@ describe('AI 后台任务 API', () => {
     expect(JSON.stringify(insertedRequest)).not.toContain('sk-test-key');
   });
 
+  it('没有可用资料 → 创建任务 422，不进入队列', async () => {
+    let inserted = false;
+    installFakePool([
+      [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
+      [/INSERT INTO ai_tasks/, async () => { inserted = true; return { rows: [] }; }],
+    ]);
+
+    const res = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-1234567890')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({ textContent: '  ', typeCounts: { single: 1, judge: 0, term: 0, short: 0 } });
+
+    expect(res.status).toBe(422);
+    expect(res.body.error).toContain('没有可用的复习资料');
+    expect(inserted).toBe(false);
+  });
+
   it('同一章节已有进行中任务 → 409（多端并发防重复生成 round5.1）', async () => {
     installFakePool([
       [/SELECT is_banned FROM users/, async () => ({ rows: [] })],

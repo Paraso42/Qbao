@@ -223,6 +223,12 @@ const aiQuotaHint = computed(() => {
   return '今日免费额度已用完且积分不足，AI 出题将无法进行（可在用户中心「积分」页查看获取方式）'
 })
 
+// 任务状态变化（开始/完成/失败）后刷新免费额度，避免提示一直停留在页面打开时的旧值
+watch(
+  () => (data.state.aiTaskQueue || []).map((t) => `${t.id}:${t.status}:${t.completedAt || 0}`).join('|'),
+  () => { points.loadQuota() }
+)
+
 function generate() {
   if (!ch.value || !strategy.value) return
   ai.enqueueGenerate(ch.value.id, { ...strategy.value.typeCounts })

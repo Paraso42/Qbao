@@ -8,6 +8,9 @@ const { normalizeTypeCounts } = require('../lib/aiRequest');
 const { loadPoolTextForChapter } = require('../lib/poolText');
 const { buildChapterHistoryPrompt } = require('../lib/chapterHistoryPrompt');
 const { buildAiMessages } = require('../lib/aiImages');
+const { ApiError } = require('../lib/ApiError');
+
+const NO_USABLE_SOURCE = '没有可用的复习资料，请重新上传后再出题';
 
 const DEFAULT_SYSTEM_PROMPT = [
   '你是一个出题助手。请根据提供的资料生成考试题目。',
@@ -44,9 +47,23 @@ async function buildQuestionContext({
   let userText = textContent || '';
   const pool = await loadPoolTextForChapter(userId, chapterId || null, userText);
   userText = pool.text;
-  if (!userText) {
-    userText = images.length > 0 ? '请根据以下图片资料出题。' : '请生成一些通用练习题';
+  const hasText = String(userText || '').trim().length > 0;
+  if (!hasText && images.length === 0) {
+    // 资料过期/抽取为空时，旧逻辑会替换成“请生成一些通用练习题”并继续调用模型，
+    // 用户看到的是出题成功，实际题目与资料无关。这里必须在调用模型前硬失败。
+    const statuses = pool.poolFilesStatus || [];
+    const allExpired = statuses.length > 0 && statuses.every((s) => s && s.expired);
+    const allUnreadable = statuses.length > 0 && statuses.every((s) => s && (!s.found || !s.extracted || s.empty));
+    throw new ApiError(
+      422,
+      allExpired
+        ? '本章节的复习资料已过期或已删除，请重新上传后再出题'
+        : allUnreadable
+          ? '本章节的复习资料无法提取出可用文字，请重新上传或改用图片资料'
+          : NO_USABLE_SOURCE
+    );
   }
+  if (!hasText) userText = '请根据以下图片资料出题。';
   userText += buildChapterHistoryPrompt(chapterHistory);
 
   return {

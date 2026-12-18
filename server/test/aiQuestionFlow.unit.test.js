@@ -42,6 +42,15 @@ describe('AI 出题共享上下文与请求层', () => {
     ]);
   });
 
+  it('没有任何可用文本或图片资料时拒绝构建上下文，不生成通用练习题', async () => {
+    await expect(buildQuestionContext({
+      userId: 1,
+      chapterId: null,
+      textContent: '   ',
+      typeCounts: { single: 1, judge: 0, term: 0, short: 0 },
+    })).rejects.toThrow('没有可用的复习资料');
+  });
+
   it('解析器兼容代码块、对象包装与尾随逗号', () => {
     const json = JSON.stringify([{
       id: 'q1', type: 'single', question: '1+1=?', options: ['1', '2', '3', '4'],

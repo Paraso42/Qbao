@@ -152,9 +152,17 @@ export function autoUpdateChapterWeakTags(state, ch, as) {
     as = sets.length > 0 ? sets[sets.length - 1] : null
   }
   if (!as) return
+  // 单题作答时标记真实 set（as._ref），这里必须从同一对象读取，
+  // 否则每次 getActiveSet() 返回的新包装对象会把已计分题再结算一次。
+  let tagSynced = as._ref && Array.isArray(as._ref._tagSynced) ? as._ref._tagSynced : as._tagSynced
+  if (!tagSynced) {
+    tagSynced = []
+    if (as._ref) as._ref._tagSynced = tagSynced
+    else as._tagSynced = tagSynced
+  }
   ;(as.questions || []).forEach(function (q, qi) {
     if (!q.tag) return
-    if (as._tagSynced && as._tagSynced[qi]) return
+    if (tagSynced[qi]) return
     const ans = as.userAnswers && as.userAnswers[qi]
     if (ans === undefined || ans === -1 || ans === null) return
     if (!s._roundTagStats) s._roundTagStats = {}
@@ -167,7 +175,7 @@ export function autoUpdateChapterWeakTags(state, ch, as) {
     s.tagMeta[q.tag].totalQ++
     if (ci === true) s.tagMeta[q.tag].correct++
     s.tagMeta[q.tag].lastAnswer = Date.now()
-    if (as._tagSynced) as._tagSynced[qi] = true
+    tagSynced[qi] = true
   })
   reclassifyTagsByRound(s)
   if (!s.newTopicTags) s.newTopicTags = []

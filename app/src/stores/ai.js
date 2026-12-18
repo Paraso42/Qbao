@@ -7,6 +7,7 @@ import { computed, reactive, ref } from 'vue'
 import { useDataStore } from './data'
 import { useUserStore } from './user'
 import { useUiStore } from './ui'
+import { useQuizStore } from './quiz'
 import {
   fetchProvidersList, aiTest,
   createAiServerTask, getAiServerTask, listAiServerTasks, cancelAiServerTask,
@@ -25,6 +26,7 @@ export const useAiStore = defineStore('ai', () => {
   const data = useDataStore()
   const user = useUserStore()
   const ui = useUiStore()
+  const quiz = useQuizStore()
 
   const providers = ref([])
   const providersLoaded = ref(false)
@@ -36,7 +38,10 @@ export const useAiStore = defineStore('ai', () => {
     refreshServerTasks, markServerTaskImported, isServerTaskImported,
     hasActiveServerTasks, startServerTaskPolling, stopServerTaskPolling,
     importServerTaskResult, cancelServerTask, openQueueDialog, closeQueueDialog,
-  } = createServerTaskController({ data, user, ui })
+  } = createServerTaskController({
+    data, user, ui,
+    onQuizSetCreated: (chapterId, set) => quiz.syncRoundStarted(chapterId, set)
+  })
   // v3.32 (P2.1)：章节资料管理（元数据/IDB/文件池关联）独立成 manager
   const {
     getChapterMaterials, saveChapterMaterials, getExtIcon,
@@ -339,7 +344,8 @@ export const useAiStore = defineStore('ai', () => {
         // 幂等：若 8s 轮询 reconcile 已导入过，不再重复创建 quizSet（重复 set 会导致
         // currentQuizSetIdx 越界/答题入口错乱）
         if (!isServerTaskImported(serverTaskId)) {
-          data.createQuizSetForChapter(questions, task.chapterId)
+          const set = data.createQuizSetForChapter(questions, task.chapterId)
+          await quiz.syncRoundStarted(task.chapterId, set)
           markServerTaskImported(serverTaskId)
         }
         task.questionCount = questions.length
@@ -410,7 +416,8 @@ export const useAiStore = defineStore('ai', () => {
       // if (!(ac.streamMode === true && task.streamSetRef)) {
       //   data.createQuizSetForChapter(questions, task.chapterId)
       // }
-      data.createQuizSetForChapter(questions, task.chapterId)
+      const set = data.createQuizSetForChapter(questions, task.chapterId)
+      await quiz.syncRoundStarted(task.chapterId, set)
       task.questionCount = questions.length
       processPoolDiagnostics(task)
       finishTask(task, ch)

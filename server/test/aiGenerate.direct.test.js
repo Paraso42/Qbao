@@ -117,6 +117,28 @@ describe('AI 出题直连路径', () => {
     expect(db.logs.map((l) => l.status)).toEqual(['started', 'ok']);
   });
 
+  it('没有可用资料 → 422，不调用模型、不记 started（不占免费额度）', async () => {
+    upstream = installUpstream({ content: JSON.stringify(singleQuestion()) });
+
+    const res = await request(app)
+      .post('/api/v1/ai/generate')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({
+        textContent: '   ',
+        typeCounts: { single: 1, judge: 0, term: 0, short: 0 },
+        selfCheck: false,
+      });
+
+    expect(res.status).toBe(422);
+    expect(res.body.error).toContain('没有可用的复习资料');
+    expect(upstream.calls).toHaveLength(0);
+    expect(db.logs.some((l) => l.status === 'started')).toBe(false);
+    expect(db.logs.some((l) => l.status === 'ok')).toBe(false);
+  });
+
   it('上游始终返回 0 题：502，且不记成功、不计费', async () => {
     upstream = installUpstream({ content: '[]' });
 

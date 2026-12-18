@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useQuizStore } from './quiz'
 import { useDataStore } from './data'
 import { useUiStore } from './ui'
+import { useUserStore } from './user'
 import { CLOUD_STORAGE_PREFIX } from '../services/persistence'
 
 function makeLocalStorageStub(seed = {}) {
@@ -99,6 +100,40 @@ describe('quiz store 核心流转 (P1.4)', () => {
     // 落盘：localStorage 骨架被更新（saveState 生效）
     const saved = JSON.parse(storage.getItem('quizEngineState_cloud_u1'))
     expect(saved.chapters.c1).toBeTruthy()
+  })
+
+  it('答完题并结束本轮：标签统计每道题只计一次（避免 wrapper 丢失同步标记）', () => {
+    const { data, quiz } = setup(seedState())
+    quiz.startSession()
+    quiz.selectOption(0)       // 第一题正确
+    quiz.nextQuestion()
+    quiz.selectOption(1)       // 第二题错误
+    quiz.endExam()             // 结束本轮，触发结算补扫
+
+    const tagMeta = data.getChStrategy('c1').tagMeta.x
+    expect(tagMeta.totalQ).toBe(2)
+    expect(tagMeta.correct).toBe(1)
+  })
+
+  it('syncRoundStarted：新导入的未作答轮次立即登记为服务端 in_progress', async () => {
+    const { data, quiz } = setup(seedState())
+    useUserStore().applyAuth({ token: 'test-token', user: { id: 1, username: 'a' } })
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = fetchMock
+    try {
+      const set = data.state.chapters.c1.quizSets[0]
+      await quiz.syncRoundStarted('c1', set)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const call = fetchMock.mock.calls[0]
+      expect(call[0]).toContain('/quiz/session')
+      const body = JSON.parse(call[1].body)
+      expect(body.status).toBe('in_progress')
+      expect(body.chapterId).toBe('c1')
+      expect(body.questions).toHaveLength(3)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 
   it('nextQuestion/goToQuestion：边界不越界、进度随动', () => {

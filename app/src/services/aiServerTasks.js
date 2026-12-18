@@ -9,7 +9,7 @@ import { normalizeQuestions } from './aiTasks'
 
 const SERVER_POLL_MS = 8000
 
-export function createServerTaskController({ data, user, ui }) {
+export function createServerTaskController({ data, user, ui, onQuizSetCreated }) {
   const serverTasks = ref([])
   const serverTasksLoading = ref(false)
   const serverPollTimer = ref(null)
@@ -20,7 +20,7 @@ export function createServerTaskController({ data, user, ui }) {
     serverTasksLoading.value = true
     try {
       serverTasks.value = await listAiServerTasks(50)
-      reconcileServerTasks()
+      await reconcileServerTasks()
     } catch (e) {
       console.warn('[ai] refreshServerTasks failed:', e.message)
     } finally {
@@ -42,16 +42,29 @@ export function createServerTaskController({ data, user, ui }) {
     }
   }
 
-  function reconcileServerTasks() {
+  // 新题导入后立刻登记服务端答题会话，让同章节的“未做完”守卫对所有标签页生效。
+  function notifyQuizSetCreated(chapterId, set) {
+    if (typeof onQuizSetCreated !== 'function' || !set) return Promise.resolve()
+    try {
+      return Promise.resolve(onQuizSetCreated(chapterId, set))
+        .catch((e) => console.warn('[ai] sync imported round failed:', e && e.message))
+    } catch (e) {
+      console.warn('[ai] sync imported round failed:', e && e.message)
+      return Promise.resolve()
+    }
+  }
+
+  async function reconcileServerTasks() {
     const queue = data.state.aiTaskQueue || []
-    serverTasks.value.forEach((st) => {
+    for (const st of serverTasks.value) {
       const local = queue.find((t) => t.serverTaskId === st.id)
-      if (!local) return
+      if (!local) continue
       if (st.status === 'completed' && local.status !== 'completed') {
         const questions = normalizeQuestions((st.result && Array.isArray(st.result.questions)) ? st.result.questions : [])
         // 幂等：并发/重复轮询只导入一次
         if (questions.length > 0 && !isServerTaskImported(st.id)) {
-          data.createQuizSetForChapter(questions, local.chapterId)
+          const set = data.createQuizSetForChapter(questions, local.chapterId)
+          await notifyQuizSetCreated(local.chapterId, set)
           markServerTaskImported(st.id)
         }
         local.status = 'completed'
@@ -67,7 +80,7 @@ export function createServerTaskController({ data, user, ui }) {
           data.saveState()
         }
       }
-    })
+    }
     // 历史保留：已完成（含已导入）任务继续留在列表供查看出题历史；
     // 重复导入由 importServerTaskResult / isServerTaskImported 幂等守卫拦截
   }
@@ -113,6 +126,7 @@ export function createServerTaskController({ data, user, ui }) {
     if (questions.length === 0) { ui.toast('该任务没有可导入的题目', 'err'); return }
     if (!data.state.chapters[serverTask.chapterId]) { ui.toast('章节已删除，无法导入', 'err'); return }
     const set = data.createQuizSetForChapter(questions, serverTask.chapterId)
+    await notifyQuizSetCreated(serverTask.chapterId, set)
     markServerTaskImported(serverTask.id)
     data.saveState()
     // 保留在列表中并显示"已导入"（出题历史可查）

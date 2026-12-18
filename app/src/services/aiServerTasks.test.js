@@ -17,6 +17,7 @@ import { createServerTaskController } from './aiServerTasks'
 describe('aiServerTasks 历史保留 (round4.2)', () => {
   let ctl
   let data
+  let onQuizSetCreated
 
   function makeData(over = {}) {
     return {
@@ -32,7 +33,8 @@ describe('aiServerTasks 历史保留 (round4.2)', () => {
     data = makeData()
     const user = { isOnline: true, token: 't' }
     const ui = { toast: vi.fn() }
-    ctl = createServerTaskController({ data, user, ui })
+    onQuizSetCreated = vi.fn(async () => {})
+    ctl = createServerTaskController({ data, user, ui, onQuizSetCreated })
   })
   afterEach(() => { vi.restoreAllMocks() })
 
@@ -57,6 +59,8 @@ describe('aiServerTasks 历史保留 (round4.2)', () => {
     const set = await ctl.importServerTaskResult(st)
     expect(set).toBeTruthy()
     expect(data.createQuizSetForChapter).toHaveBeenCalledTimes(1)
+    // 导入后立即登记服务端答题会话，供服务端同章节守卫拦住其他标签页
+    expect(onQuizSetCreated).toHaveBeenCalledWith('c1', { id: 'newset' })
     expect(data.state.importedServerTaskIds).toContain('st_x')
     // 行仍保留在列表中（历史可查），重复导入被幂等拦截
     expect(ctl.serverTasks.value.some((t) => t.id === 'st_x')).toBe(true)
@@ -77,6 +81,7 @@ describe('aiServerTasks 历史保留 (round4.2)', () => {
     const local = data.state.aiTaskQueue[0]
     expect(local.status).toBe('completed')
     expect(data.createQuizSetForChapter).toHaveBeenCalledTimes(1)
+    expect(onQuizSetCreated).toHaveBeenCalledWith('c1', { id: 'newset' })
     // 行保留在历史列表
     expect(ctl.serverTasks.value.some((t) => t.id === 'st_done')).toBe(true)
   })

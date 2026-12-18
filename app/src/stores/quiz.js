@@ -135,6 +135,51 @@ export const useQuizStore = defineStore('quiz', () => {
       .catch((e) => console.warn('syncAnswerToServerFinal failed:', e))
   }
 
+  // 一轮新题刚导入时立即在服务端登记为 in_progress（即使还没开始作答）。
+  // 否则多标签页/旧状态实例看不到本轮，服务端的“未做完”守卫也无从判断，
+  // 会在上一轮完成后再次创建生成任务，导致同章节重复出题。
+  function syncRoundStarted(chapterId, set) {
+    if (!user.isOnline || !user.token || !chapterId || !set) return Promise.resolve()
+    const ch = data.state.chapters[chapterId]
+    const questions = Array.isArray(set.questions) ? set.questions : []
+    if (!ch || questions.length === 0) return Promise.resolve()
+    // 去重复用到一个已答完的旧 set 时不要把它重新登记成 in_progress
+    const hasUnanswered = questions.some((_, i) => {
+      const a = Array.isArray(set.userAnswers) ? set.userAnswers[i] : undefined
+      return a === undefined || a === null || a === -1
+    })
+    if (!hasUnanswered) return Promise.resolve()
+    let subjectId = null
+    const order = Array.isArray(data.state.subjectOrder) ? data.state.subjectOrder : []
+    for (let i = 0; i < order.length; i++) {
+      const subj = data.state.subjects && data.state.subjects[order[i]]
+      if (subj && Array.isArray(subj.chapterIds) && subj.chapterIds.includes(chapterId)) {
+        subjectId = order[i]
+        break
+      }
+    }
+    const userAnswers = (Array.isArray(set.userAnswers) ? set.userAnswers : [])
+      .map((a) => (a === -1 || a === null) ? undefined : a)
+    return fetchWithAuth('/quiz/session', {
+      method: 'POST',
+      body: JSON.stringify({
+        chapterId,
+        subjectId,
+        setId: chapterId,
+        sessionName: ch.name || '',
+        questions,
+        userAnswers,
+        stats: calcStats(set),
+        status: 'in_progress'
+      })
+    })
+      .then((res) => (res && res.ok ? res.json().catch(() => null) : null))
+      .then((d) => {
+        if (d && typeof d.balance === 'number') points.applyBalance(d.balance)
+      })
+      .catch((e) => console.warn('syncRoundStarted failed:', e))
+  }
+
   function flushBeforeUnload() {
     if (_syncPendingTimer) { clearTimeout(_syncPendingTimer); _syncPendingTimer = null }
     _firstSyncDone = true
@@ -308,6 +353,14 @@ export const useQuizStore = defineStore('quiz', () => {
     ui.toast('暂无题目', 'info')
   }
 
+  // 标签同步标记必须落在真实 set 上：getActiveSet() 每次都会返回新的包装对象，
+  // 若把 _tagSynced 写在包装对象上，结算时拿到的新包装对象看不到标记，会把已计分题再计一次。
+  function getTagSyncFlags(as) {
+    if (!as || !as._ref) return null
+    if (!Array.isArray(as._ref._tagSynced)) as._ref._tagSynced = []
+    return as._ref._tagSynced
+  }
+
   function openQuiz(view) {
     session.modalOpen = true
     session.view = view || 'quiz'
@@ -330,10 +383,10 @@ export const useQuizStore = defineStore('quiz', () => {
     as.userAnswers[as.currentIdx] = idx
     const ch = data.getCh()
     if (ch && as._isSet) {
-      if (!as._tagSynced) as._tagSynced = []
-      if (!as._tagSynced[as.currentIdx]) {
+      const tagSynced = getTagSyncFlags(as)
+      if (!tagSynced[as.currentIdx]) {
         syncSingleAnswerToTagMeta(data.state, ch.id, as.questions[as.currentIdx], idx)
-        as._tagSynced[as.currentIdx] = true
+        tagSynced[as.currentIdx] = true
       }
     }
     data.saveState()
@@ -354,10 +407,10 @@ export const useQuizStore = defineStore('quiz', () => {
     }
     const ch = data.getCh()
     if (ch && as._isSet && as.userAnswers[as.currentIdx] !== undefined && as.userAnswers[as.currentIdx] !== null) {
-      if (!as._tagSynced) as._tagSynced = []
-      if (!as._tagSynced[as.currentIdx]) {
+      const tagSynced = getTagSyncFlags(as)
+      if (!tagSynced[as.currentIdx]) {
         syncSingleAnswerToTagMeta(data.state, ch.id, as.questions[as.currentIdx], as.userAnswers[as.currentIdx])
-        as._tagSynced[as.currentIdx] = true
+        tagSynced[as.currentIdx] = true
       }
     }
     data.saveState()
@@ -396,10 +449,10 @@ export const useQuizStore = defineStore('quiz', () => {
     as.userAnswers[as.currentIdx] = wrongIdx
     const ch = data.getCh()
     if (ch && as._isSet) {
-      if (!as._tagSynced) as._tagSynced = []
-      if (!as._tagSynced[as.currentIdx]) {
+      const tagSynced = getTagSyncFlags(as)
+      if (!tagSynced[as.currentIdx]) {
         syncSingleAnswerToTagMeta(data.state, ch.id, q, wrongIdx)
-        as._tagSynced[as.currentIdx] = true
+        tagSynced[as.currentIdx] = true
       }
     }
     data.saveState()
@@ -411,7 +464,11 @@ export const useQuizStore = defineStore('quiz', () => {
     if (!as) return
     as.userAnswers = new Array(as.questions.length).fill(undefined)
     as.setCurrentIdx(0)
-    if (as._ref) { delete as._ref._finalized; delete as._ref._serverCompleted }
+    if (as._ref) {
+      delete as._ref._finalized
+      delete as._ref._serverCompleted
+      if (as._isSet) as._ref._tagSynced = []
+    }
     data.saveState()
     if (as._isSet) { openQuiz('quiz'); return }
     closeQuiz()
@@ -529,7 +586,7 @@ export const useQuizStore = defineStore('quiz', () => {
     startSession, selectOption, submitAnswer, nextQuestion, goToQuestion,
     markDontKnow, resetQuiz, endExam,
     startExam, openExamReport,
-    restoreQuizFromServer, syncAnswerToServer, syncAnswerToServerFinal,
+    restoreQuizFromServer, syncAnswerToServer, syncAnswerToServerFinal, syncRoundStarted,
     ensureActiveSetCompleted,
     bindLifecycle
   }
