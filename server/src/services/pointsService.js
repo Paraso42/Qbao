@@ -247,8 +247,15 @@ async function awardShareDownload(db, ownerId, bankId, newCount) {
 // 同用户 advisory xact lock（hashtextextended），并发请求串行裁决，杜绝两个并发请求
 // 同时读到免费额度内而双双免扣（TOCTOU）；fake db（无 connect）走直连保持单元可测。
 const AI_QUOTA_LOCK_PREFIX = 'qbao:aiq:';
-async function checkAndChargeAiQuota(db, userId, kind) {
+// opts.before：本次生成会话/任务在台账中落库时的时间点。生成成功后计费时，
+// 当前这次请求已经写成 started 日志或 ai_tasks 行，若直接把当前行也算进
+// “已用次数”，第 10 次（最后一次免费）就会被误判为超额并扣 2 分。
+// 传入 before 后只统计严格早于当前请求的生成记录，当前请求再单独 +1 计入 used。
+async function checkAndChargeAiQuota(db, userId, kind, opts) {
   const since = localStartOfDay();
+  const beforeRaw = opts && opts.before;
+  const before = beforeRaw ? new Date(beforeRaw) : null;
+  const hasBefore = !!(before && !Number.isNaN(before.getTime()));
   const client = typeof db.connect === 'function' ? await db.connect() : null;
   const q = client || db;
   try {
@@ -258,18 +265,22 @@ async function checkAndChargeAiQuota(db, userId, kind) {
     }
     let used = 0;
     if (kind === 'generate') {
+      const params = [userId, since];
+      let logSql = "SELECT COUNT(*)::int AS c FROM ai_request_log WHERE user_id = $1 AND created_at >= $2 AND status = 'started'";
+      let taskSql = 'SELECT COUNT(*)::int AS c FROM ai_tasks WHERE user_id = $1 AND created_at >= $2';
+      if (hasBefore) {
+        params.push(before);
+        logSql += ' AND created_at < $3';
+        taskSql += ' AND created_at < $3';
+      }
       const [logs, tasks] = await Promise.all([
-        q.query(
-          "SELECT COUNT(*)::int AS c FROM ai_request_log WHERE user_id = $1 AND created_at >= $2 AND status = 'started'",
-          [userId, since]
-        ),
-        q.query(
-          'SELECT COUNT(*)::int AS c FROM ai_tasks WHERE user_id = $1 AND created_at >= $2',
-          [userId, since]
-        ),
+        q.query(logSql, params),
+        q.query(taskSql, params),
       ]);
-      used = ((logs.rows[0] && logs.rows[0].c) || 0) + ((tasks.rows[0] && tasks.rows[0].c) || 0);
-      if (used < P.AI_FREE_DAILY) {
+      // 有 before 时得到的是“当前请求之前”的生成占用，当前请求单独再占 1 次。
+      const priorUsed = ((logs.rows[0] && logs.rows[0].c) || 0) + ((tasks.rows[0] && tasks.rows[0].c) || 0);
+      used = priorUsed + (hasBefore ? 1 : 0);
+      if (priorUsed < P.AI_FREE_DAILY) {
         if (client) await q.query('COMMIT');
         return { charged: false, used };
       }

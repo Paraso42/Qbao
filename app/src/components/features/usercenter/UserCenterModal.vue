@@ -52,6 +52,7 @@ import Icon from '../../ui/Icon.vue'
 import { useUiStore } from '../../../stores/ui'
 import { useUserStore } from '../../../stores/user'
 import { useUsersStore } from '../../../stores/users'
+import { usePointsStore } from '../../../stores/points'
 import AccountTab from './AccountTab.vue'
 import DataTab from './DataTab.vue'
 import FilesTab from './FilesTab.vue'
@@ -63,6 +64,7 @@ import { resolveMediaUrl } from '../../../services/utils'
 const ui = useUiStore()
 const user = useUserStore()
 const users = useUsersStore()
+const points = usePointsStore()
 
 const avatarUrl = computed(() => resolveMediaUrl((user.user && (user.user.avatarUrl || user.user.avatar)) || ''))
 const avatarBroken = ref(false)
@@ -91,7 +93,12 @@ async function onLogout() {
 }
 
 // 打开时回到账号 tab（同 legacy 每次打开默认账号页）
-watch(() => ui.userCenterOpen, (open) => { if (open) users.resetTabs() })
+watch(() => ui.userCenterOpen, (open) => {
+  if (!open) return
+  users.resetTabs()
+  // 积分可能在 AI 出题/答题结算时由服务端变更，账号卡与文件卡勿显示上次打开时的旧余额
+  points.refreshBalance()
+})
 </script>
 
 <style scoped>

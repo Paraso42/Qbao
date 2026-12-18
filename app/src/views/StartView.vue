@@ -226,7 +226,7 @@ const aiQuotaHint = computed(() => {
 // 任务状态变化（开始/完成/失败）后刷新免费额度，避免提示一直停留在页面打开时的旧值
 watch(
   () => (data.state.aiTaskQueue || []).map((t) => `${t.id}:${t.status}:${t.completedAt || 0}`).join('|'),
-  () => { points.loadQuota() }
+  () => { points.loadQuota(); points.refreshBalance() }
 )
 
 function generate() {

@@ -209,6 +209,30 @@ describe('pointsService AI 配额', () => {
     expect(r.balance).toBe(32); // fake spend 返回 32
   });
 
+  it('generate 有当前请求 before 时只统计之前占用：第 10 次免费', async () => {
+    const db = makeDb();
+    db._genLogs = 9; db._tasks = 0; // 当前请求开始前已有 9 次
+    const before = new Date('2026-12-18T13:21:00.000Z');
+    const r = await svc.checkAndChargeAiQuota(db, 1, 'generate', { before });
+    expect(r.charged).toBe(false);
+    expect(r.used).toBe(10); // 含当前这次，正好用满免费 10 次
+    const countCalls = db.calls.filter((c) => /COUNT\(\*\)::int AS c FROM ai_(request_log|tasks)/.test(c.sql));
+    expect(countCalls).toHaveLength(2);
+    for (const c of countCalls) {
+      expect(c.sql).toContain('created_at < $3');
+      expect(c.params[2]).toEqual(before);
+    }
+  });
+
+  it('generate 有当前请求 before 时第 11 次才扣 2 分', async () => {
+    const db = makeDb();
+    db._genLogs = 10; db._tasks = 0; // 当前请求开始前已有 10 次
+    const r = await svc.checkAndChargeAiQuota(db, 1, 'generate', { before: new Date() });
+    expect(r.charged).toBe(true);
+    expect(r.used).toBe(11);
+    expect(r.balance).toBe(32);
+  });
+
   it('upload 免费额度内不扣分，超出扣 1 分', async () => {
     const db = makeDb();
     db._uploads = 9;

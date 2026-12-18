@@ -29,9 +29,11 @@ const aiQuestionParser = require('../services/aiQuestionParser');
 // T6：AI 出题「成功计费」——仅当一次生成真正产出题目并返回成功时才扣费。
 // 失败/取消/解析失败路径不扣费；扣费 DB 瞬时错误仅记日志，不阻塞结果返回
 //（每日低峰 reconcileAll 以台账为准兜底）。
-async function chargeGenerateSuccess(userId) {
+// quotaAt：本次直连生成请求的计时起点（略早于 started 审计行落库）。
+// 计费时用它排除当前请求，避免第 10 次免费请求因“已用 10 次”被误扣。
+async function chargeGenerateSuccess(userId, quotaAt) {
   try {
-    await pointsService.checkAndChargeAiQuota(pool, userId, 'generate');
+    await pointsService.checkAndChargeAiQuota(pool, userId, 'generate', quotaAt ? { before: quotaAt } : undefined);
   } catch (e) {
     console.warn('[points] charge on success failed:', e.message);
   }
@@ -39,9 +41,9 @@ async function chargeGenerateSuccess(userId) {
 
 // 所有「真正产出并返回题目」的出口统一走这里：先记成功审计，再计费。
 // 流式早停、流式最终解析、JSON 纠错重试、非流式四条路径不得各自漏记或漏扣。
-async function recordGenerationSuccess(userId, model) {
+async function recordGenerationSuccess(userId, model, quotaAt) {
   await logAiRequest(userId, model, 'ok');
-  await chargeGenerateSuccess(userId);
+  await chargeGenerateSuccess(userId, quotaAt);
 }
 
 // v3.33.1：上游瞬时故障（401/429/5xx/网络错，如 ECNU 网关"获取第三方元数据失败"）
@@ -339,7 +341,9 @@ module.exports = function (app) {
       const userText = context.userText;
       const messages = context.messages;
       const poolFilesStatus = context.poolFilesStatus;
-      // 资料校验通过后才记为实际开始，避免无资料/过期资料的失败请求占用免费额度
+      // 资料校验通过后才记为实际开始，避免无资料/过期资料的失败请求占用免费额度。
+      // quotaAt 略早于 started 审计行落库，成功计费时据此排除当前请求，保证第 10 次免费。
+      const quotaAt = new Date();
       await logAiRequest(req.userId, model, 'started');
       const maxTokens = calculateMaxTokens(
         typeof userText === 'string' ? userText.length : 0,
@@ -431,7 +435,7 @@ module.exports = function (app) {
               sourceText: userText, rawQuestions: accumulatedQuestions, typeCounts: safeTc,
               reasoning: reasoningOpts, images: imageUrls,
             });
-            await writeFinalStreamResult({ res, userId: req.userId, model, finalized, poolFilesStatus });
+            await writeFinalStreamResult({ res, userId: req.userId, model, finalized, poolFilesStatus, quotaAt });
           } catch (e) {
             console.error('[stream] early finalize failed:', e.message);
             await logAiRequest(req.userId, model, 'error');
@@ -462,7 +466,7 @@ module.exports = function (app) {
           const typeDist3 = {};
           (finalizedFinal.questions || []).forEach(function (q) { typeDist3[q.type || '?'] = (typeDist3[q.type || '?'] || 0) + 1; });
           console.log('[stream] final parse: model=' + model + ', questions=' + finalizedFinal.questions.length + ', types=' + JSON.stringify(typeDist3));
-          await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedFinal, poolFilesStatus });
+          await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedFinal, poolFilesStatus, quotaAt });
           res.removeListener('close', onResClose);
           return;
         } catch (e) {
@@ -479,7 +483,7 @@ module.exports = function (app) {
               sourceText: userText, rawQuestions: repaired, typeCounts: safeTc,
               reasoning: reasoningOpts, images: imageUrls,
             });
-            await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedRepaired, poolFilesStatus });
+            await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedRepaired, poolFilesStatus, quotaAt });
             res.removeListener('close', onResClose);
             return;
           }
@@ -496,7 +500,7 @@ module.exports = function (app) {
             reasoning: reasoningOpts, images: imageUrls,
           });
           console.log('[stream] fallback extract: model=' + model + ', questions=' + finalizedFallback.questions.length);
-          await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedFallback, poolFilesStatus });
+          await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedFallback, poolFilesStatus, quotaAt });
           res.removeListener('close', onResClose);
           return;
         }
@@ -514,7 +518,7 @@ module.exports = function (app) {
             reasoning: reasoningOpts, images: imageUrls,
           });
           console.log('[stream] json retry ok: model=' + model + ', questions=' + finalizedRetry.questions.length);
-          await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedRetry, poolFilesStatus });
+          await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedRetry, poolFilesStatus, quotaAt });
           res.removeListener('close', onResClose);
           return;
         }
@@ -536,7 +540,7 @@ module.exports = function (app) {
         if (finalized.questions.length === 0) {
           throw new ApiError(502, 'AI 未返回可用题目（已重试），请检查 API Key / 模型名称，或稍后重试');
         }
-        await recordGenerationSuccess(req.userId, model);
+        await recordGenerationSuccess(req.userId, model, quotaAt);
         res.json({
           questions: finalized.questions,
           usage: generation.usage,
@@ -660,7 +664,7 @@ function typeQuotaSatisfied(questions, safeTc) {
 }
 
 // 流式出口唯一收口：0 题不记成功、不计费；只有真正返回题目的路径才记审计并扣费。
-async function writeFinalStreamResult({ res, userId, model, finalized, poolFilesStatus }) {
+async function writeFinalStreamResult({ res, userId, model, finalized, poolFilesStatus, quotaAt }) {
   const questions = (finalized && finalized.questions) || [];
   if (questions.length === 0) {
     await logAiRequest(userId, model, 'parse_error');
@@ -671,7 +675,7 @@ async function writeFinalStreamResult({ res, userId, model, finalized, poolFiles
     return false;
   }
 
-  await recordGenerationSuccess(userId, model);
+  await recordGenerationSuccess(userId, model, quotaAt);
   try {
     res.write('data: ' + JSON.stringify({
       done: true,

@@ -45,4 +45,28 @@ describe('quiz 路由校验与错误', () => {
     expect(res.status).toBe(404);
     expect(res.body.error).toBe('会话不存在');
   });
+
+  it('completed → in_progress 开始新一轮时清空上一轮积分快照', async () => {
+    let updateCall = null;
+    installFakePool([
+      [/SELECT id, status FROM answer_sessions WHERE user_id = \$1 AND chapter_id = \$2 AND status = 'completed'/, () => ({ rows: [{ id: 9, status: 'completed' }] })],
+      [/UPDATE answer_sessions SET status = 'in_progress'/, (sql, params) => { updateCall = { sql, params }; return { rows: [] }; }],
+      [/SELECT \* FROM answer_sessions WHERE id = \$1/, () => ({ rows: [{
+        id: 9, chapter_id: 'ch1', subject_id: 's1', session_name: '章节 1',
+        questions: [{ id: 'q1' }], user_answers: [], stats: {}, status: 'in_progress',
+        created_at: new Date(), updated_at: new Date(),
+      }] })],
+    ]);
+
+    const res = await request(app)
+      .post('/api/v1/quiz/session')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ chapterId: 'ch1', status: 'in_progress', questions: [{ id: 'q1' }], userAnswers: [] });
+
+    expect(res.status).toBe(200);
+    expect(updateCall).not.toBeNull();
+    expect(updateCall.sql).toContain('points_awarded_stats = NULL');
+    expect(updateCall.params[0]).toBe('');
+    expect(res.body.session.status).toBe('in_progress');
+  });
 });

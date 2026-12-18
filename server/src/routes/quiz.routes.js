@@ -86,8 +86,10 @@ module.exports = function (app) {
     );
     if (checkRes.rows.length > 0) {
       const completedId = checkRes.rows[0].id;
+      // 新一轮开始：清空上一轮已发放的答对快照。否则本轮答对 1 题、上轮曾答对 3 题时
+      // awardQuizCompletion 会算成 -2 的增量而不再发分；重做同一章节也永不再奖励。
       await pool.query(
-        'UPDATE answer_sessions SET status = \'in_progress\', session_name = $1, questions = $2::jsonb, user_answers = $3::jsonb, stats = $4::jsonb, subject_id = $5, updated_at = NOW() WHERE id = $6',
+        'UPDATE answer_sessions SET status = \'in_progress\', session_name = $1, questions = $2::jsonb, user_answers = $3::jsonb, stats = $4::jsonb, subject_id = $5, points_awarded_stats = NULL, updated_at = NOW() WHERE id = $6',
         [sessionName || '', JSON.stringify(questions || []), JSON.stringify(userAnswers || []),
          JSON.stringify(stats || {}), subjectId || null, completedId]
       );

@@ -371,7 +371,7 @@ async function processNextAiTask() {
       }
       // T6：成功计费（与 /ai/generate 一致：成功才扣，失败/取消不扣；DB 瞬时错误仅日志）
       try {
-        await pointsService.checkAndChargeAiQuota(pool, task.user_id, 'generate');
+        await pointsService.checkAndChargeAiQuota(pool, task.user_id, 'generate', { before: task.created_at });
       } catch (e) {
         console.warn('[points] ai task charge on success failed:', e.message);
       }
