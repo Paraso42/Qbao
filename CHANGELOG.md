@@ -8,7 +8,8 @@
 - **数据同步并发首写加固**：`PUT /data` 在 rev=1 时改用一条原子 upsert（无行插入、rev=1 更新、其他版本不命中），rev>1 无行直接 409；`PATCH /data/section` 并发首写失败不再假报 rev=1 成功，统一返回当前快照；409 的 current 在无行时固定为 `rev=1` 的虚拟快照。新增首写、版本不匹配与并发冲突回归测试。
 - **AI 限流错误可识别**：直连 `/ai/generate` 将本地并发队列满与上游 429 映射为 429（队列满带 `code`/`retryable:false`，上游 429 带 `retryable:true`），不再被兜成 500；前端 `fetchWithRetry` 对服务端明确标记的 `retryable:false` 不再重试，避免叠压已满队列。统一提示词补充防重复出题规则；`/health` 与 `/api/v1/health` 共用同一实现并同步 Caddy 注释。
 - **AI 补题链路收口**：补题改用共享默认提示词与 `responseFormatFor`，不再维护一份会漂移的旧提示词；DeepSeek 补题同步补上 `json_object` 对应的对象包装要求，避免「要数组、却强制 JSON 对象」的冲突。
-- **测试与构建**：基线更新为 server 319 + app 309 + scripts 6 + desktop 7 = **641 例**；`vite build` 产物 **621.37 kB**（2026-12-18 本地复核）。
+- **运行环境配置集中**：新增 `server/src/config/runtime.js`，统一读取 `PORT`、`JWT_SECRET`、`CORS_ORIGIN`、`AUTO_ADMIN`、`QBAO_*` 与 `GEMINI_API_KEY`；业务常量仍在 `config/files.js` / `config/points.js`，所有 getter 保持按调用时读取。
+- **测试与构建**：基线更新为 server 322 + app 309 + scripts 6 + desktop 7 = **644 例**；`vite build` 产物 **621.37 kB**（2026-12-18 本地复核）。
 - **工具调整**：`scripts/qa/smoke-stage.ps1` 改为只读巡检；CI 移除游戏产物冒烟。
 
 ## v3.37.7（正式版 · questionbox.cn）

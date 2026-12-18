@@ -7,6 +7,7 @@
 const crypto = require('crypto');
 const { forEachSseData } = require('./sse');
 const { createConcurrencyGate } = require('../lib/aiConcurrencyGate');
+const runtime = require('../config/runtime');
 
 const DEFAULT_TIMEOUT_MS = 300000;
 // 上游 429 除了「并发被本进程队列挡住」外，还可能来自同一令牌在别处并发使用。
@@ -102,7 +103,7 @@ function createOpenAICompatibleProvider(config) {
   const gates = new Map();
 
   function resolveApiKey(apiKey) {
-    return apiKey || process.env[envKey] || '';
+    return apiKey || runtime.env(envKey) || '';
   }
 
   function getGate(key, model) {

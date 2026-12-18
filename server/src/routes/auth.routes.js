@@ -7,6 +7,7 @@ const { asyncHandler, ApiError } = require('../lib/errorHandler');
 const { validate } = require('../lib/validate');
 const { registerSchema, loginSchema } = require('../schemas/auth.schema');
 const pointsService = require('../services/pointsService');
+const runtime = require('../config/runtime');
 
 function userToObj(row) {
   return {
@@ -25,7 +26,7 @@ module.exports = function (app) {
     // 杜绝「首个注册用户自动成为管理员」的提权风险（公网可达时尤甚）。
     // AUTO_ADMIN=1（仅内测环境可设）：注册即管理员，用于内测服全员管理员模式；生产严禁开启。
     let role = 'user';
-    if (process.env.AUTO_ADMIN === '1') {
+    if (runtime.autoAdminEnabled()) {
       role = 'admin';
     } else {
       const adminResult = await pool.query("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1");

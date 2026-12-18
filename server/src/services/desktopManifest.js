@@ -31,6 +31,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const runtime = require('../config/runtime');
 
 const CHANNELS = ['stable', 'beta'];
 
@@ -49,7 +50,7 @@ const SHA512_RE = /^[A-Za-z0-9+/]{86}==?$/;
 function downloadsDir() {
   // 默认 <repo根>/downloads（server/src/services 上溯三级）；位于 server/ 之外，
   // 部署清理脚本不会触碰——服务器即安装包储藏室。
-  return process.env.QBAO_DESKTOP_DIR || path.join(__dirname, '..', '..', '..', 'downloads');
+  return runtime.desktopDir();
 }
 
 // —— semver 比较（含 prerelease：无 prerelease > 有 prerelease）——

@@ -14,6 +14,7 @@
 
 const crypto = require('crypto');
 const { ApiError } = require('./errorHandler');
+const runtime = require('../config/runtime');
 
 const TTL_MS = 60 * 60 * 1000; // 票据最短有效期：1 小时
 // v3.37.6：签发时刻按 30 分钟对齐（而不是每毫秒都不同）。
@@ -26,7 +27,7 @@ const TTL_MS = 60 * 60 * 1000; // 票据最短有效期：1 小时
 const BUCKET_MS = 30 * 60 * 1000;
 
 function key() {
-  return crypto.createHmac('sha256', String(process.env.JWT_SECRET || ''))
+  return crypto.createHmac('sha256', runtime.jwtSecret())
     .update('qbao:media-token:v1')
     .digest();
 }

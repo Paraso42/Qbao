@@ -308,6 +308,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 - 路由模块（16 个，v2 后缀为现行版）：auth、users.v2、data、backup.v2、points、ai、aiTasks、quiz、chat.v2、files.v2、issues.v2、
   notices.v2、share.v2、apps（手机分发）、desktop（桌面分发/落地页）、clientErrors（客户端错误上报）。
 - 领域服务：pointsService（积分台账）、aiTaskWorker（任务队列 SKIP LOCKED）、desktopManifest/apps（清单校验）等。
+- 配置：环境读取集中在 `config/runtime.js`（PORT/JWT_SECRET/CORS_ORIGIN/AUTO_ADMIN/QBAO_* /GEMINI_API_KEY），上传与媒体常量在 `config/files.js`，积分规则在 `config/points.js`。
 - AI 代理层：providers/ 统一工厂（openaiCompatible 覆盖 ecnu/deepseek/openai + gemini 适配器），能力目录 catalog.js；直连与任务链共用 `aiQuestionContext.js`（上下文/提示词/图片消息）、`aiQuestionRequest.js`（结构化输出与 JSON 纠错重试）与 `aiResponseFormat.js`（响应格式映射）；成功才计费。
 - 数据：核心业务状态整包存 user_data.state_json JSONB（rev 乐观锁）；会话/聊天/反馈/文件/分享/工单各有表。
 
@@ -405,7 +406,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 7. ~~chat.js 90KB 拆分~~ **（v3.27 完成：components/features/chat 组件族 + stores/chat.js）**；
 8. ~~单文件 DOM~~ **（v3.27 完成：组件化）**；9. ~~ES Modules 迁移~~ **（v3.27 完成：Vue3+Vite+Pinia）**；
 10. 后端分层 routes→services→repositories（SQL 集中），进行中；
-11. ~~后端 supertest 骨架~~ **（已 233 例）**；前端纯逻辑测试已补（250 例）；12. 配置集中到 src/config.js（进行中）。
+11. ~~后端 supertest 骨架~~ **（已 233 例）**；前端纯逻辑测试已补（250 例）；12. ~~配置集中到 src/config.js~~ **（环境读取集中到 `config/runtime.js`；业务常量在 `config/files.js` / `config/points.js`）**。
 
 ### P2 — 工程化与正式软件化
 
@@ -494,3 +495,4 @@ T10 beforeunload keepalive、T11 AI 任务自动续跑、T12 持久化配额治�
   积分兑换规则与 QA 门禁、相关测试与部署入口；许可证改回 MIT；smoke-stage 改为纯只读巡检。
 - 2026-12-18：**AI 出题链路收口与并发限流加固**——直连与任务链共用上下文/请求/响应格式层（R15）；补题共用默认提示词与响应格式，DeepSeek 补题同步要求对象包装；队列满与上游 429 在直连路由返回可识别 429，前端不再对 `retryable:false` 叠压重试（R17）。DoD 基线刷新为 server 319 例 / 54 文件、app 309 例 / 29 文件。
 - 2026-12-18：**数据同步并发首写加固**（R16）——`PUT` rev=1 原子 upsert、`PATCH` 首写冲突统一 409；DoD 基线同上。
+- 2026-12-18：**运行环境配置集中**——新增 `server/src/config/runtime.js`，统一读取 PORT/JWT_SECRET/CORS_ORIGIN/AUTO_ADMIN/QBAO_*/GEMINI_API_KEY；配置项均按调用时读取，测试可动态切换；DoD 基线刷新为 server 322 例 / 55 文件。

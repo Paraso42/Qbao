@@ -8,6 +8,7 @@
 // 环境变量 QBAO_DESKTOP_STATS=off 可关闭 DB 写入（测试隔离；内存兜底始终可用）。
 
 const { pool } = require('../db');
+const runtime = require('../config/runtime');
 
 // key: version|fileName|YYYY-MM-DD(UTC) => cnt（仅存持久化失败/待定的条目）
 const pending = new Map();
@@ -15,7 +16,7 @@ let lastWarnAt = 0;
 
 // 运行时读取（测试可随时切换环境变量，无模块加载顺序耦合）
 function dbEnabled() {
-  return process.env.QBAO_DESKTOP_STATS !== 'off';
+  return runtime.desktopStatsEnabled();
 }
 
 function dayKey(d) {

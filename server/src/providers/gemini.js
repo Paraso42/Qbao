@@ -7,6 +7,7 @@
 //   5. No response_format support — format enforced via prompt
 
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const runtime = require('../config/runtime');
 
 // OpenAI 兼容的 content（字符串或 text/image_url 数组）→ Gemini parts。
 // 图片只接受内联 data URL（png/jpeg/webp）；远程图片会由路由层提前拒绝。
@@ -58,7 +59,7 @@ function convertMessages(messages) {
 }
 
 async function chatCompletions(apiKey, model, messages, options) {
-  var key = apiKey || process.env.GEMINI_API_KEY || '';
+  var key = apiKey || runtime.geminiApiKey() || '';
   var m = model || 'gemini-2.5-flash';
 
   var converted = convertMessages(messages);
@@ -150,7 +151,7 @@ async function chatCompletions(apiKey, model, messages, options) {
 
 async function streamChatCompletions(apiKey, model, messages, options, onEvent, signal) {
   const { forEachSseData } = require('./sse');
-  const key = apiKey || process.env.GEMINI_API_KEY || '';
+  const key = apiKey || runtime.geminiApiKey() || '';
   const m = model || 'gemini-2.5-flash';
 
   const converted = convertMessages(messages);

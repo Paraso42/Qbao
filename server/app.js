@@ -8,6 +8,7 @@ const { pool } = require('./src/db');
 const { notFoundHandler, errorHandler } = require('./src/lib/errorHandler');
 const { isMediaRequest } = require('./src/lib/mediaLimits');
 const { MEDIA_DOWNLOAD_MAX_PER_MIN } = require('./src/config/files');
+const runtime = require('./src/config/runtime');
 
 // 组装 Express 应用（不监听端口）：server.js 启动进程与 supertest 测试共用。
 function createApp() {
@@ -16,7 +17,7 @@ function createApp() {
   app.set('trust proxy', 1);
   // CORS 白名单：同源请求与桌面端 file://（Origin: null）放行；
   // 其余来源需匹配 CORS_ORIGIN 环境变量（逗号分隔）。同源请求无需 ACAO 头，不受影响。
-  const corsWhitelist = (process.env.CORS_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean);
+  const corsWhitelist = runtime.corsOrigins();
   app.use(cors({
     origin: function (origin, cb) {
       if (!origin || origin === 'null') return cb(null, true);
