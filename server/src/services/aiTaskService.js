@@ -14,10 +14,12 @@ const { pool } = require('../db');
 const {
   resolveAiTarget,
   resolveReasoningOptions,
-  normalizeTypeCounts,
+  calculateMaxTokens,
 } = require('../lib/aiRequest');
 const { ApiError } = require('../lib/errorHandler');
 const { finalizeAiQuestions } = require('./aiQuestionFinalizer');
+const { buildQuestionContext } = require('./aiQuestionContext');
+const { requestNonStreamQuestions } = require('./aiQuestionRequest');
 const { assertChapterCanGenerate } = require('./chapterSessionGuard');
 const {
   acquireChapterGenerationLock,
@@ -27,9 +29,7 @@ const {
 } = require('./chapterGenerationLock');
 const pointsService = require('./pointsService');
 const P = require('../config/points');
-const { loadPoolTextForChapter } = require('../lib/poolText');
-const { assertImagesSupported, buildAiMessages } = require('../lib/aiImages');
-const { buildChapterHistoryPrompt } = require('../lib/chapterHistoryPrompt');
+const { assertImagesSupported } = require('../lib/aiImages');
 
 const TASK_STATUS = {
   QUEUED: 'queued',
@@ -44,19 +44,8 @@ const taskSecrets = new Map();
 // taskId -> AbortController（running 任务取消用，进程内有效）
 const runningAborters = new Map();
 const WORKER_INTERVAL_MS = 3000;
-const JSON_RETRY_MAX = 2;
 let workerTimer = null;
 let workerRunning = false;
-
-const DEFAULT_SYSTEM_PROMPT = [
-  '你是一个出题助手。请根据提供的资料生成考试题目。',
-  '只输出纯 JSON 数组，不要包含代码块标记或解释。',
-  '每道题包含：id、type(single/judge/term/short)、question、options(数组)、answer(数字下标)、tag、strategy(error/review/new)、explanation。',
-  '单选题 4 个选项且 answer 为 0-3；判断题 options 为 ["正确","错误"] 且 answer 为 0 或 1；名词解释和简答题不需要 options/answer。',
-  '不得输出与资料示例或此前已出题目雷同的题，同知识点请变换问法、场景或数值。',
-  '输出顺序：单选题 → 判断题 → 名词解释 → 简答题。',
-  '数学公式使用 $...$ 或 $...$ 包裹。',
-].join('\n');
 
 // 兼容历史任务：旧版本曾把图片 base64 放进 request_json。对客户端只暴露
 // 「有几张图」，不回传整段 base64，避免任务创建/列表响应被放大。
@@ -220,14 +209,6 @@ async function cancelAiTask(userId, taskId) {
   throw new ApiError(409, '任务已结束，无法取消');
 }
 
-function parseProviderContent(content) {
-  const cleaned = String(content || '')
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '');
-  return JSON.parse(cleaned);
-}
-
 async function runTaskGeneration(task, secret, signal) {
   const request = task.request_json || {};
   const body = request.body || {};
@@ -237,46 +218,40 @@ async function runTaskGeneration(task, secret, signal) {
     ? secret.images
     : (Array.isArray(body.imageUrls) ? body.imageUrls : []);
   assertImagesSupported(target, imageUrls);
-  const { counts } = normalizeTypeCounts(body.typeCounts);
-  const totalQuestions = counts.single + counts.judge + counts.term + counts.short;
-  // 修复：后台任务与 /ai/generate 一致，自动并入章节分配的文件池资料。
-  // （此前仅用客户端 textContent；客户端 prepareUploadData 会排除 _poolFile 资料，
-  //   导致"文件池分配的资料 + 服务端任务队列"出题时资料为空，生成与材料无关的题目）
-  const poolText = await loadPoolTextForChapter(task.user_id, body.chapterId, body.textContent || '');
-  const textContent = poolText.text;
-  const poolFilesStatus = poolText.poolFilesStatus;
-  const systemPrompt = body.prompt || DEFAULT_SYSTEM_PROMPT;
+
+  // 与 /ai/generate 共用同一套资料合并、默认提示词、历史提示与图片消息组装。
+  const context = await buildQuestionContext({
+    userId: task.user_id,
+    chapterId: body.chapterId,
+    textContent: body.textContent,
+    chapterHistory: body.chapterHistory,
+    prompt: body.prompt,
+    imageUrls,
+    typeCounts: body.typeCounts,
+    providerName: target.providerConfig.id,
+  });
   console.log('[ai-task] task id=' + task.id + ' chapterId=' + (body.chapterId || 'none') +
-    ' textContentLen=' + textContent.length + ' poolFiles=' + poolFilesStatus.length +
+    ' textContentLen=' + context.userText.length + ' poolFiles=' + context.poolFilesStatus.length +
     ' images=' + imageUrls.length);
 
-  const historyPrompt = buildChapterHistoryPrompt(body.chapterHistory);
-  const userContent = (textContent || (imageUrls.length > 0 ? '请根据以下图片资料出题。' : '请生成一些通用练习题')) + historyPrompt;
-  const messages = buildAiMessages(systemPrompt, userContent, imageUrls);
-
-  const baseOpts = {
-    temperature: 0.7,
-    max_tokens: Math.min(Number(target.modelConfig.maxOutput) || 4096, Math.max(1024, totalQuestions * 300 + 4096)),
+  const maxTokens = calculateMaxTokens(
+    context.userText.length,
+    context.totalQuestions,
+    target.providerConfig,
+    target.modelConfig
+  );
+  const generation = await requestNonStreamQuestions({
+    provider: target.provider,
+    apiKey: secret.apiKey,
+    model: target.model,
+    providerName: target.providerConfig.id,
+    systemPrompt: context.systemPrompt,
+    userText: context.userText,
+    maxTokens,
+    reasoning: reasoningOpts,
+    imageUrls,
     signal,
-    ...reasoningOpts,
-  };
-
-  const completion = await target.provider.chatCompletions(secret.apiKey, target.model, messages, baseOpts);
-
-  const output = completion.choices[0].message.content;
-  let rawQuestions = null;
-  try {
-    rawQuestions = parseProviderContent(output);
-  } catch (e) {
-    rawQuestions = null;
-  }
-
-  // 纠正性重试：JSON 解析失败或 0 题时，携带上次输出重试（≤2 次）
-  if (!rawQuestions || rawQuestions.length === 0) {
-    rawQuestions = await retryProviderContent({
-      target, secret, systemPrompt, textContent, body, signal, lastRaw: output, historyPrompt, reasoningOpts, imageUrls,
-    });
-  }
+  });
 
   const finalized = await finalizeAiQuestions({
     selfCheck: body.selfCheck === true,
@@ -284,9 +259,9 @@ async function runTaskGeneration(task, secret, signal) {
     apiKey: secret.apiKey,
     model: target.model,
     modelConfig: target.modelConfig,
-    sourceText: textContent,
-    rawQuestions,
-    typeCounts: body.typeCounts,
+    sourceText: context.userText,
+    rawQuestions: generation.questions,
+    typeCounts: context.counts,
     reasoning: reasoningOpts,
     images: imageUrls,
   });
@@ -303,56 +278,9 @@ async function runTaskGeneration(task, secret, signal) {
     questions: finalized.questions,
     validation: finalized.baseValidation,
     selfCheck: finalized.selfCheck,
-    usage: completion.usage || null,
-    poolFilesStatus,
+    usage: generation.usage || null,
+    poolFilesStatus: context.poolFilesStatus,
   };
-}
-
-// 纠正性重试：把上次的无效输出（或错误信息）附到用户消息里，要求模型重新输出纯 JSON 数组。
-async function retryProviderContent({ target, secret, systemPrompt, textContent, body, signal, lastRaw, historyPrompt, reasoningOpts, imageUrls }) {
-  for (let attempt = 1; attempt <= JSON_RETRY_MAX; attempt++) {
-    if (signal && signal.aborted) throw new Error('任务已取消');
-    const correction =
-      '\n\n重要：你上次返回了无效JSON，错误是：' + String(lastRaw || '').slice(0, 500) +
-      '。请修正后重新输出纯JSON数组，不要包含任何其他文字、代码块标记或解释。';
-    const retryMessages = buildAiMessages(
-      systemPrompt,
-      (textContent || (Array.isArray(imageUrls) && imageUrls.length > 0 ? '请根据以下图片资料出题。' : '请生成一些通用练习题')) +
-        historyPrompt + correction,
-      imageUrls
-    );
-    try {
-      const comp = await target.provider.chatCompletions(secret.apiKey, target.model, retryMessages, {
-        temperature: 0.7,
-        max_tokens: baseMaxTokens(target, body),
-        signal,
-        ...(reasoningOpts || {}),
-      });
-      const out = comp.choices[0].message.content;
-      let parsed = null;
-      try {
-        parsed = parseProviderContent(out);
-      } catch (e) {
-        parsed = null;
-      }
-      if (parsed && parsed.length > 0) {
-        console.log('[ai-task] json retry ok (attempt=' + attempt + '), questions=' + parsed.length);
-        return parsed;
-      }
-      lastRaw = out;
-    } catch (e) {
-      if (signal && signal.aborted) throw new Error('任务已取消');
-      console.warn('[ai-task] json retry failed (attempt=' + attempt + '): ' + e.message);
-      lastRaw = e.message;
-    }
-  }
-  return null;
-}
-
-function baseMaxTokens(target, body) {
-  const { counts } = normalizeTypeCounts(body && body.typeCounts);
-  const totalQuestions = counts.single + counts.judge + counts.term + counts.short;
-  return Math.min(Number(target.modelConfig.maxOutput) || 4096, Math.max(1024, totalQuestions * 300 + 4096));
 }
 
 async function finishTask(taskId, result) {

@@ -244,7 +244,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .send({
         textContent: '',
         imageUrls: [image],
-        typeCounts: { single: 1 },
+        typeCounts: { single: 1, judge: 0, term: 0, short: 0 },
         selfCheck: false,
       });
 
@@ -320,7 +320,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-bad-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1 }, selfCheck: false });
+      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker();
 
@@ -344,7 +344,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-test-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1 }, selfCheck: false });
+      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker(10);
 
@@ -368,7 +368,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-test-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1 }, selfCheck: false });
+      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker(10);
 

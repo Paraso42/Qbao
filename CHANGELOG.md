@@ -4,7 +4,8 @@
 - **许可证改回 MIT**：Qbao 自研代码采用 MIT License（2026-12-18 起）；第三方组件（如 KaTeX）保留各自许可证。README、CONTRIBUTING、docs/LICENSING 与各 package.json 已同步。
 - **ChatECNU 适配补齐**：ecnu-max 为 512K 上下文 / 256K 输出、思考强度 low/high/max、并发 3；ecnu-plus 为 256K 上下文 / 128K 输出、思考强度 low/medium/xhigh、并发 5；ecnu-turbo 保留为 ecnu-plus 历史别名。前端设置页可选择思考开关与强度；服务端按「Provider + Key + 模型」做进程内并发闸门，上游 429 按 Retry-After/退避释放槽位后重试，队列满返回可识别的 429。默认仍是 ecnu-plus。
 - **图片理解**：资料支持 png/jpg/webp（本地压缩后随出题请求发送），/ai/generate、任务队列、AI 自检与补题均组装多模态消息；限制最多 6 张、单图 data URL ≤8MB、合计 ≤8.5MB。图片 base64 与 API Key 一样只驻留任务进程内存，任务记录只保留 imageCount，不写数据库、也不回显 base64；图片目前仅保存在本机 IndexedDB，不进入服务端文件池。
-- **测试与构建**：基线更新为 server 301 + app 308 + scripts 6 + desktop 7 = **622 例**；`vite build` 产物 **621.26 kB**（2026-12-18 本地复核）。
+- **AI 出题链路收口**：抽取共享的上下文构建（默认提示词、章节/文件池资料、历史与图片消息）、请求层（结构化输出、JSON 纠错重试）与响应格式选择；直连 `/ai/generate` 与后台任务队列改为同一套实现。修复流式早停/最终解析/兜底/重试路径漏记成功审计与计费、0 题记成功、早停时以已中止的 signal 进入收口、任务链路缺少 `response_format`、两套重复提示词与解析逻辑；直连非流式 0 题改为 502。新增共享层、直连与流式回归测试。
+- **测试与构建**：基线更新为 server 308 + app 308 + scripts 6 + desktop 7 = **629 例**；`vite build` 产物 **621.26 kB**（2026-12-18 本地复核）。
 - **工具调整**：`scripts/qa/smoke-stage.ps1` 改为只读巡检；CI 移除游戏产物冒烟。
 
 ## v3.37.7（正式版 · questionbox.cn）
