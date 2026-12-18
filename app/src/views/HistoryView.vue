@@ -35,9 +35,12 @@
             <label class="hs-only-wrong"><input type="checkbox" v-model="wrongFilter[item.record.id]"> 只看错题</label>
             <input v-model="search[item.record.id]" class="hs-search" type="text" placeholder="搜索题目/解析...">
           </div>
-          <div v-for="(q, i) in sessionQuestions(item.record).slice(0, qLimit[item.record.id] || 30)" :key="i" class="hs-q" :class="q.isCorrect === true ? 'correct' : (q.isCorrect === false ? 'wrong' : '')">
+          <div v-for="(q, i) in sessionQuestions(item.record).slice(0, qLimit[item.record.id] || 30)" :key="i" class="hs-q" :class="q.isCorrect === true ? 'correct' : (isRealAnswer(q) && q.isCorrect === false ? 'wrong' : 'skipped')">
             <p class="hs-q-text"><span v-html="renderMarkdown(q.question)"></span></p>
-            <p class="hs-q-meta">[{{ typeShort[q.type] || q.type }}] {{ q.tag || '' }} · 第{{ i + 1 }}题</p>
+            <p class="hs-q-meta">
+              [{{ typeShort[q.type] || q.type }}] {{ q.tag || '' }} · 第{{ i + 1 }}题
+              <span v-if="!isRealAnswer(q)" class="hs-q-status">未作答</span>
+            </p>
             <p v-if="q.explanation" class="hs-q-exp"><span v-html="renderMarkdown(q.explanation)"></span></p>
           </div>
           <button v-if="(qLimit[item.record.id] || 30) < sessionQuestions(item.record).length" class="hs-more" @click="qLimit[item.record.id] = (qLimit[item.record.id] || 30) + 30">
@@ -99,12 +102,17 @@ function toggle(id) {
   else expanded.add(id)
 }
 
+function isRealAnswer(q) {
+  const ua = q && q.userAnswer
+  return ua !== undefined && ua !== null && ua !== -1
+}
+
 function sessionQuestions(record) {
   if (!record.questions) return []
   const onlyWrong = wrongFilter[record.id]
   const kw = (search[record.id] || '').trim().toLowerCase()
   return record.questions.filter((q) => {
-    if (onlyWrong && q.isCorrect !== false) return false
+    if (onlyWrong && !(isRealAnswer(q) && q.isCorrect === false)) return false
     if (kw) {
       const hay = ((q.question || '') + ' ' + (q.explanation || '')).toLowerCase()
       if (!hay.includes(kw)) return false
@@ -160,6 +168,8 @@ function sessionQuestions(record) {
 .hs-q { padding: var(--space-sm) var(--space-md); background: var(--surface-card); border: 1px solid var(--border-light); border-radius: var(--radius-md); margin-bottom: 6px; }
 .hs-q.correct { border-color: var(--color-success-light); background: var(--color-success-light); }
 .hs-q.wrong { border-color: var(--color-danger-light); background: var(--color-danger-light); }
+.hs-q.skipped { border-style: dashed; background: var(--surface-card); }
+.hs-q-status { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--text-muted); font-size: 11px; }
 .hs-q-text { font-size: var(--fs-sm); line-height: 1.6; }
 .hs-q-meta { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 2px; }
 .hs-q-exp { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: 4px; line-height: 1.6; }
