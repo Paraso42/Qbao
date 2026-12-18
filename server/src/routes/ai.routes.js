@@ -545,7 +545,7 @@ module.exports = function (app) {
           questions: finalized.questions,
           usage: generation.usage,
           poolFilesStatus,
-          validation: finalized.baseValidation,
+          validation: finalized.validation || finalized.baseValidation,
           selfCheck: finalized.selfCheck,
           typeShortfall: finalized.typeShortfall,
         });
@@ -680,7 +680,7 @@ async function writeFinalStreamResult({ res, userId, model, finalized, poolFiles
     res.write('data: ' + JSON.stringify({
       done: true,
       questions,
-      validation: finalized.baseValidation,
+      validation: finalized.validation || finalized.baseValidation,
       selfCheck: finalized.selfCheck,
       topUp: finalized.topUp,
       typeShortfall: finalized.typeShortfall,

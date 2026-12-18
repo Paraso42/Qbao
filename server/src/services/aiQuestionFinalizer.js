@@ -225,6 +225,14 @@ async function finalizeAiQuestions({
     finalQuota = fq2;
   }
 
+  // 补题/自检后的题目也必须硬校验：去掉不合格题，再按题型配额收口。
+  // validation 必须描述最终题目，而不是最初的 baseValidation（否则 validCount
+  // 会停在补题前的数字，与实际返回的题目数量不一致）。
+  questions = validateQuestionSet(questions).questions;
+  finalQuota = applyTypeQuota(questions, typeCounts);
+  questions = finalQuota.questions;
+  const finalValidation = validateQuestionSet(questions);
+
   if (hasShortfall(finalQuota.shortfall)) {
     baseWarnings.push('题型配额未完全满足，尚缺：' + shortfallLabels(finalQuota.shortfall).join('、'));
   }
@@ -233,6 +241,7 @@ async function finalizeAiQuestions({
     questions,
     warnings: baseWarnings,
     baseValidation,
+    validation: finalValidation,
     selfCheck: selfCheckResult,
     topUp: topUpInfo,
     typeShortfall: finalQuota.shortfall,

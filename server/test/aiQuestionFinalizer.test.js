@@ -104,6 +104,31 @@ describe('aiQuestionFinalizer 数量保障 (round6)', () => {
     expect(out.questions.some((x) => x.question === '补出的名词解释')).toBe(true);
   });
 
+  it('补题后 validation 统计最终题目，而不是补题前的 baseValidation', async () => {
+    const tc = { single: 2, judge: 0, term: 0, short: 0 };
+    const raw = build({ single: 1, judge: 0, term: 0, short: 0 });
+    const topUpQ = q('补出的第二道单选', 'single', 999);
+    const provider = mkProvider([[topUpQ]]);
+    const out = await finalizeAiQuestions({ ...BASE, provider, rawQuestions: raw, typeCounts: tc });
+    expect(out.questions).toHaveLength(2);
+    expect(out.baseValidation.validCount).toBe(1);
+    expect(out.validation.validCount).toBe(2);
+    expect(out.validation.questions).toHaveLength(2);
+    expect(out.validation.invalidCount).toBe(0);
+    expect(out.typeShortfall).toEqual({ single: 0, judge: 0, term: 0, short: 0 });
+  });
+
+  it('补出的不合格题会在最终收口被剔除，并如实报告缺口', async () => {
+    const tc = { single: 2, judge: 0, term: 0, short: 0 };
+    const raw = build({ single: 1, judge: 0, term: 0, short: 0 });
+    const badTopUp = { type: 'single', question: '不合格补题', options: ['只有一个选项'], answer: 0, tag: 't' };
+    const provider = mkProvider([[badTopUp]]);
+    const out = await finalizeAiQuestions({ ...BASE, provider, rawQuestions: raw, typeCounts: tc });
+    expect(out.questions).toHaveLength(1);
+    expect(out.validation.validCount).toBe(1);
+    expect(out.typeShortfall.single).toBe(1);
+  });
+
   it('DeepSeek 补题使用统一提示词，并带 json_object 与对象包装要求', async () => {
     const raw = build({ single: 5, judge: 5, term: 2, short: 2 }); // 缺 1 名词解释
     const topUpQ = q('补出的名词解释', 'term', 999);

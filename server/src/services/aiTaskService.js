@@ -290,7 +290,7 @@ async function runTaskGeneration(task, secret, signal) {
 
   return {
     questions: finalized.questions,
-    validation: finalized.baseValidation,
+    validation: finalized.validation || finalized.baseValidation,
     selfCheck: finalized.selfCheck,
     usage: generation.usage || null,
     poolFilesStatus: context.poolFilesStatus,
