@@ -53,34 +53,29 @@ function createApp() {
   app.use('/api/v1/chat/files', mediaLimiter);
   app.use('/api/v1/issues/images', mediaLimiter);
 
-  app.get('/health', async (req, res) => {
+  // 两个健康检查入口共用同一实现：Caddy 反代（/api → :3000）与直连探活
+  // 的返回契约必须一致，避免以后只改一处造成巡检结果漂移。
+  async function healthHandler(req, res) {
     try {
       await pool.query('SELECT 1');
       res.json({ status: 'ok', version: '2.0', db: 'connected' });
     } catch (e) {
       res.status(503).json({ status: 'error', db: 'disconnected' });
     }
-  });
-  // /api/v1/health 别名：公网经 nginx 反代（/api → :3000）的探活路径
-  app.get('/api/v1/health', async (req, res) => {
-    try {
-      await pool.query('SELECT 1');
-      res.json({ status: 'ok', version: '2.0', db: 'connected' });
-    } catch (e) {
-      res.status(503).json({ status: 'error', db: 'disconnected' });
-    }
-  });
+  }
+  app.get('/health', healthHandler);
+  app.get('/api/v1/health', healthHandler);
 
   require('./src/routes/auth.routes')(app);
   require('./src/routes/data.routes')(app);
   require('./src/routes/backup.routes.v2')(app);
   require('./src/routes/ai.routes')(app);
-    require('./src/routes/aiTasks.routes')(app);
+  require('./src/routes/aiTasks.routes')(app);
   require('./src/routes/share.routes.v2')(app);
   require('./src/routes/notices.routes.v2')(app);
   require('./src/routes/users.routes.v2')(app);
   require('./src/routes/points.routes')(app);
-    require('./src/routes/quiz.routes')(app);
+  require('./src/routes/quiz.routes')(app);
   require('./src/routes/files.routes.v2')(app);
   require('./src/routes/issues.routes.v2')(app);
   require('./src/routes/chat.routes.v2')(app);

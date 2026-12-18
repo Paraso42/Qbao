@@ -6,7 +6,8 @@
 - **图片理解**：资料支持 png/jpg/webp（本地压缩后随出题请求发送），/ai/generate、任务队列、AI 自检与补题均组装多模态消息；限制最多 6 张、单图 data URL ≤8MB、合计 ≤8.5MB。图片 base64 与 API Key 一样只驻留任务进程内存，任务记录只保留 imageCount，不写数据库、也不回显 base64；图片目前仅保存在本机 IndexedDB，不进入服务端文件池。
 - **AI 出题链路收口**：抽取共享的上下文构建（默认提示词、章节/文件池资料、历史与图片消息）、请求层（结构化输出、JSON 纠错重试）与响应格式选择；直连 `/ai/generate` 与后台任务队列改为同一套实现。修复流式早停/最终解析/兜底/重试路径漏记成功审计与计费、0 题记成功、早停时以已中止的 signal 进入收口、任务链路缺少 `response_format`、两套重复提示词与解析逻辑；直连非流式 0 题改为 502。新增共享层、直连与流式回归测试。
 - **数据同步并发首写加固**：`PUT /data` 在 rev=1 时改用一条原子 upsert（无行插入、rev=1 更新、其他版本不命中），rev>1 无行直接 409；`PATCH /data/section` 并发首写失败不再假报 rev=1 成功，统一返回当前快照；409 的 current 在无行时固定为 `rev=1` 的虚拟快照。新增首写、版本不匹配与并发冲突回归测试。
-- **测试与构建**：基线更新为 server 316 + app 308 + scripts 6 + desktop 7 = **637 例**；`vite build` 产物 **621.26 kB**（2026-12-18 本地复核）。
+- **AI 限流错误可识别**：直连 `/ai/generate` 将本地并发队列满与上游 429 映射为 429（队列满带 `code`/`retryable:false`，上游 429 带 `retryable:true`），不再被兜成 500；前端 `fetchWithRetry` 对服务端明确标记的 `retryable:false` 不再重试，避免叠压已满队列。统一提示词补充防重复出题规则；`/health` 与 `/api/v1/health` 共用同一实现并同步 Caddy 注释。
+- **测试与构建**：基线更新为 server 318 + app 309 + scripts 6 + desktop 7 = **640 例**；`vite build` 产物 **621.37 kB**（2026-12-18 本地复核）。
 - **工具调整**：`scripts/qa/smoke-stage.ps1` 改为只读巡检；CI 移除游戏产物冒烟。
 
 ## v3.37.7（正式版 · questionbox.cn）

@@ -22,6 +22,7 @@ const { acquireChapterGenerationLock } = require('../services/chapterGenerationL
 const { POOL_ALLOWED_EXTS, AI_UPLOAD_MAX_TOTAL_BYTES } = require('../config/files');
 const { assertImagesSupported } = require('../lib/aiImages');
 const { responseFormatFor } = require('../lib/aiResponseFormat');
+const { AiQueueError } = require('../lib/aiConcurrencyGate');
 const pointsService = require('../services/pointsService');
 const aiQuestionParser = require('../services/aiQuestionParser');
 
@@ -55,6 +56,19 @@ function friendlyUpstreamError(e) {
   if (/元数据/.test(raw)) return '上游网关暂时不可用（第三方模型元数据获取失败），请稍后重试或换用其他模型'
   if (/401|Unauthorized/.test(raw)) return 'API 密钥校验失败（401），请检查密钥是否正确'
   return raw
+}
+
+// 并发闸门/上游限流要返回可识别的 429，而不是被兜成 500：
+// 客户端据此区分「可重试的繁忙」与「参数/权限错误」；队列满明确标 retryable=false，
+// 避免前端在本地队列已满时继续叠加重试请求。
+function aiRateLimitResponse(e) {
+  if (e instanceof AiQueueError) {
+    return { status: 429, body: { error: e.message, code: e.code, retryable: false } };
+  }
+  if (e && e.status === 429) {
+    return { status: 429, body: { error: 'AI 服务当前繁忙（上游 429），请稍后重试', retryable: true } };
+  }
+  return null;
 }
 async function chatCompletionsWithRetry(provider, apiKey, model, messages, opts) {
   let lastErr = null
@@ -537,6 +551,10 @@ module.exports = function (app) {
           if (!res.headersSent) return res.status(e.status).json({ error: e.message });
           console.error('AI generate ApiError after headers sent:', e.status, e.message);
           return;
+        }
+        const rateLimited = aiRateLimitResponse(e);
+        if (rateLimited && !res.headersSent) {
+          return res.status(rateLimited.status).json(rateLimited.body);
         }
         console.error('AI generate error:', e.message, 'statusCode:', e ? e.status : undefined, 'code:', e ? e.code : undefined);
         if (!res.headersSent) return res.status(500).json({ error: '服务器内部错误' });

@@ -7,8 +7,12 @@ const request = require('supertest');
 const { createApp } = require('../app');
 const { signToken } = require('../src/auth');
 const { pool } = require('../src/db');
+const { getProvider } = require('../src/providers');
+const { AiQueueError } = require('../src/lib/aiConcurrencyGate');
 
 const app = createApp();
+const ecnu = getProvider('ecnu');
+const originalChatCompletions = ecnu.chatCompletions;
 
 function installPool() {
   const db = { logs: [] };
@@ -82,7 +86,10 @@ describe('AI 出题直连路径', () => {
     db = installPool();
   });
 
-  afterEach(() => { if (upstream) upstream.restore(); });
+  afterEach(() => {
+    if (upstream) upstream.restore();
+    ecnu.chatCompletions = originalChatCompletions;
+  });
 
   it('非流式成功：上游带 json_schema，返回题目并记 ok', async () => {
     upstream = installUpstream({ content: JSON.stringify(singleQuestion()) });
@@ -130,5 +137,46 @@ describe('AI 出题直连路径', () => {
     expect(db.logs.some((l) => l.status === 'ok')).toBe(false);
     expect(db.logs[0].status).toBe('started');
     expect(db.logs[db.logs.length - 1].status).toBe('error');
+  });
+
+  it('并发队列满 → 429，带可识别 code 且 retryable=false', async () => {
+    ecnu.chatCompletions = async () => {
+      throw new AiQueueError('AI 模型并发请求已满，排队数量超出上限，请稍后重试', 'AI_QUEUE_FULL');
+    };
+
+    const res = await request(app)
+      .post('/api/v1/ai/generate')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 } });
+
+    expect(res.status).toBe(429);
+    expect(res.body.code).toBe('AI_QUEUE_FULL');
+    expect(res.body.retryable).toBe(false);
+    expect(res.body.error).toContain('并发请求已满');
+    expect(db.logs.some((l) => l.status === 'ok')).toBe(false);
+  });
+
+  it('上游 429 → 429 且 retryable=true，供客户端退避重试', async () => {
+    ecnu.chatCompletions = async () => {
+      const err = new Error('429 Too Many Requests: upstream busy');
+      err.status = 429;
+      err.upstream = true;
+      throw err;
+    };
+
+    const res = await request(app)
+      .post('/api/v1/ai/generate')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 } });
+
+    expect(res.status).toBe(429);
+    expect(res.body.retryable).toBe(true);
+    expect(res.body.error).toContain('繁忙');
   });
 });

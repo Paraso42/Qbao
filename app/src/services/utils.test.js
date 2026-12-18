@@ -308,4 +308,20 @@ describe('fetchWithRetry 重试策略', () => {
     expect(calls).toBe(2)
     expect(res.status).toBe(200)
   })
+
+  it('429 且服务端标记 retryable=false（并发队列满）→ 不重试', async () => {
+    const { fetchWithRetry } = await import('./utils')
+    let calls = 0
+    globalThis.fetch = vi.fn(async () => {
+      calls++
+      return {
+        ok: false,
+        status: 429,
+        clone: () => ({ json: async () => ({ error: 'AI 模型并发请求已满', code: 'AI_QUEUE_FULL', retryable: false }) }),
+      }
+    })
+    const res = await fetchWithRetry('/x', {}, 3, 1)
+    expect(calls).toBe(1)
+    expect(res.status).toBe(429)
+  })
 })

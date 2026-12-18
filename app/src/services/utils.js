@@ -178,7 +178,17 @@ export async function fetchWithRetry(url, options, maxAttempts = 3, retryDelayMs
         // 本轮复查 P1-2：4xx 是确定性失败（401 过期、403、422 参数错），重试无意义，
         // 且此前会把 { error: '登录已过期' } 当作正常响应返回给调用方，导致
         // 「登录过期」被上游报成「AI未返回有效题目」。这里只对 5xx/429 重试。
-        const retryable = res.status >= 500 || res.status === 429
+        let retryable = res.status >= 500 || res.status === 429
+        // 并发队列满属于确定性拒绝，服务端会返回 { retryable: false }；
+        // 此时再自动重试只会叠压已经满载的队列。只读 clone，保留原响应体给调用方。
+        if (retryable && res.status === 429 && typeof res.clone === 'function') {
+          try {
+            const body = await res.clone().json()
+            if (body && body.retryable === false) retryable = false
+          } catch {
+            // 非 JSON 错误体：保持旧的 429 重试策略
+          }
+        }
         lastErr = new Error('HTTP ' + res.status)
         if (retryable && attempt < maxAttempts) { await sleep(retryDelayMs * attempt); continue }
         return res
