@@ -41,7 +41,7 @@ export const AI_PROVIDER_FALLBACK = [
 
 export async function fetchProvidersList() {
   try {
-    const res = await apiFetch('/ai/providers', { auth: false })
+    const res = await apiFetch('/ai/providers')
     if (res && res.ok) {
       const data = await res.json()
       if (data.providers && data.providers.length > 0) return data.providers

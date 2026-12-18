@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calcStats, getQuestionId, simpleHash, reclassifyTagsByRound, rebuildChapterAnswersFromSets } from './questions'
+import { calcStats, getQuestionId, simpleHash, reclassifyTagsByRound, rebuildChapterAnswersFromSets, flattenQbankSelection, applyQbankTag } from './questions'
 
 describe('questions', () => {
   it('calcStats 统计客观/主观/错误', () => {
@@ -91,5 +91,36 @@ describe('rebuildChapterAnswersFromSets 题库答案对齐', () => {
     rebuildChapterAnswersFromSets(ch2)
     expect(ch2.userAnswers).toEqual([])
     rebuildChapterAnswersFromSets(null)
+  })
+})
+
+describe('题库批量操作', () => {
+  it('flattenQbankSelection 从 rounds[].items 展平并按选中键还原', () => {
+    const groups = [
+      { cid: 'c1', rounds: [{ key: 'r1', items: [{ key: 'a' }, { key: 'b' }] }, { key: 'r0', items: [{ key: 'c' }] }] },
+      { cid: 'c2', rounds: [] },
+    ]
+    const items = flattenQbankSelection(groups, new Set(['b', 'c', 'missing']))
+    expect(items.map((it) => it.key)).toEqual(['b', 'c'])
+    expect(flattenQbankSelection(null, new Set(['a']))).toEqual([])
+  })
+
+  it('applyQbankTag 定位选中轮次并同步同签名的题库副本，不误伤其他题', () => {
+    const make = (tag) => ({ question: 'A', type: 'single', options: ['x', 'y'], answer: 0, tag })
+    const ch = {
+      questions: [make('old'), { question: 'B', type: 'single', answer: 0, tag: 'keep' }],
+      quizSets: [
+        { questions: [make('old')] },
+        { questions: [make('other')] },
+      ],
+    }
+    const state = { chapters: { c1: ch } }
+    const item = { cid: 'c1', roundIdx: 1, qIdx: 0, q: ch.quizSets[1].questions[0] }
+    expect(applyQbankTag(state, item, 'new')).toBe(true)
+    expect(ch.quizSets[1].questions[0].tag).toBe('new')
+    expect(ch.quizSets[0].questions[0].tag).toBe('new')
+    expect(ch.questions[0].tag).toBe('new')
+    expect(ch.questions[1].tag).toBe('keep')
+    expect(applyQbankTag(state, { cid: 'c1', roundIdx: 9, qIdx: 0 }, 'x')).toBe(false)
   })
 })

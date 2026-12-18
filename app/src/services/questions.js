@@ -180,3 +180,43 @@ export function autoUpdateChapterWeakTags(state, ch, as) {
   reclassifyTagsByRound(s)
   if (!s.newTopicTags) s.newTopicTags = []
 }
+
+// 题库批量选择：groups 是章节分组，题目挂在 group.rounds[].items[]。
+// 选中项按 key 还原，顺序跟随选中的 Set，丢失的分组/条目直接忽略。
+export function flattenQbankSelection(groups, selectedKeys) {
+  const byKey = new Map()
+  ;(Array.isArray(groups) ? groups : []).forEach((g) => {
+    ;(g && Array.isArray(g.rounds) ? g.rounds : []).forEach((r) => {
+      ;(r && Array.isArray(r.items) ? r.items : []).forEach((it) => {
+        if (it && it.key) byKey.set(it.key, it)
+      })
+    })
+  })
+  return Array.from(selectedKeys || []).map((k) => byKey.get(k)).filter(Boolean)
+}
+
+// 题库设标签：按选中条目定位到具体轮次/旧题库条目，并同步该章节内
+// 同题干、同题型、同答案的题库副本，避免题库显示与聚合题库脱节。
+export function applyQbankTag(state, item, tag) {
+  if (!state || !item || !item.cid) return false
+  const ch = state.chapters && state.chapters[item.cid]
+  if (!ch) return false
+  const source = item.roundIdx >= 0
+    ? ch.quizSets && ch.quizSets[item.roundIdx] && ch.quizSets[item.roundIdx].questions
+      ? ch.quizSets[item.roundIdx].questions[item.qIdx]
+      : null
+    : ch.questions && ch.questions[item.qIdx]
+  if (!source) return false
+  const sig = JSON.stringify([source.question, source.type, source.answer])
+  let changed = 0
+  const apply = (q) => {
+    if (!q || JSON.stringify([q.question, q.type, q.answer]) !== sig) return
+    q.tag = tag
+    changed++
+  }
+  ;(ch.questions || []).forEach(apply)
+  ;(ch.quizSets || []).forEach((set) => {
+    if (set && Array.isArray(set.questions)) set.questions.forEach(apply)
+  })
+  return changed > 0
+}

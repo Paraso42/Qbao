@@ -171,6 +171,7 @@ import { useUiStore } from '../stores/ui'
 import { downloadTextFile, exportQuestionsJson } from '../services/importExport'
 import { useQuizStore } from '../stores/quiz'
 import { isObjType, getCi } from '../services/utils'
+import { flattenQbankSelection, applyQbankTag } from '../services/questions'
 import { composeSubjExam, getExamSettings } from '../services/exam'
 import { renderMarkdown } from '../services/utils'
 import { chapterQuestionTotal } from '../services/chapterStats'
@@ -316,7 +317,7 @@ const qbankGroups = computed(() => {
       ? sets.reduce((a, set) => a + (set && Array.isArray(set.questions) ? set.questions.length : 0), 0)
       : (Array.isArray(ch.questions) ? ch.questions.length : 0)
     return { cid, chName: ch.name, ch, rounds, total }
-  }).filter(Boolean)
+  }).filter(Boolean).filter((g) => (!kw && !qbOnlyWrong.value) || g.rounds.length > 0)
 })
 
 // 题库折叠默认：首帧展开第一个分组；每个展开分组内自动展开最新一轮；之后尊重用户状态。
@@ -333,6 +334,16 @@ watch(qbankGroups, (groups) => {
   })
 }, { immediate: true })
 
+// 搜索/筛选时主动展开有命中的章节与轮次，避免结果藏在折叠项里
+watch([qbKeyword, qbOnlyWrong], ([kw, only]) => {
+  if (!kw.trim() && !only) return
+  qbankGroups.value.forEach((g) => {
+    if (!g.rounds.length) return
+    openQbGroups.add(g.cid)
+    g.rounds.forEach((r) => openQbRounds.add(r.key))
+  })
+})
+
 // —— P3.3 批量编辑（选择模式：移动/删除/设标签） ——
 const qbSelectMode = ref(false)
 const qbSelected = reactive(new Set())
@@ -343,16 +354,7 @@ function qbExitSelect() { qbSelectMode.value = false; qbSelected.clear(); qbMove
 function qbToggleSelect(key) { if (qbSelected.has(key)) qbSelected.delete(key); else qbSelected.add(key) }
 
 // 选中项还原为 qbankGroups 中的条目（含 q/章节引用）
-const qbSelectedItems = computed(() => {
-  const byKey = {}
-  qbankGroups.value.forEach((g) => g.items.forEach((it) => { byKey[it.key] = it }))
-  return Array.from(qbSelected).map((k) => byKey[k]).filter(Boolean)
-})
-
-// 按签名在题库（ch.questions）中定位（history 副本 → 题库本体）
-function findInChapter(ch, q) {
-  return (ch && ch.questions && ch.questions.findIndex((x) => x.question === q.question && x.type === q.type && x.answer === q.answer)) ?? -1
-}
+const qbSelectedItems = computed(() => flattenQbankSelection(qbankGroups.value, qbSelected))
 function qbBulkDelete() {
   const items = qbSelectedItems.value
   if (!items.length) { ui.toast('请先勾选题目', 'err'); return }
@@ -414,9 +416,10 @@ function qbBulkMove() {
   if (!target.userAnswers) target.userAnswers = []
   let moved = 0
   const sigs = new Set(items.map((it) => JSON.stringify([it.q.question, it.q.type, it.q.answer])))
+  const selectedCids = new Set(items.map((it) => it.cid))
   const movedQs = []
   Object.keys(data.state.chapters).forEach((cid) => {
-    if (cid === targetCid) return
+    if (cid === targetCid || !selectedCids.has(cid)) return
     const ch = data.state.chapters[cid]
     if (!ch || !Array.isArray(ch.questions)) return
     const keep = [], keepAns = []
@@ -475,9 +478,7 @@ function qbBulkTag() {
     if (!t) { ui.toast('标签不能为空', 'err'); return }
     let tagged = 0
     items.forEach((it) => {
-      const ch = data.state.chapters[it.cid]
-      const idx = ch && findInChapter(ch, it.q)
-      if (ch && idx >= 0) { ch.questions[idx].tag = t; tagged++ }
+      if (applyQbankTag(data.state, it, t)) tagged++
     })
     data.saveState()
     qbExitSelect()
