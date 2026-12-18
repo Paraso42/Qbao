@@ -86,6 +86,24 @@ describe('data store：K1 轮次守卫与可操作轮次 (round5)', () => {
     expect(data.hasUnfinishedQuizSet(ch)).toBe(false)
   })
 
+  it('已结算轮次的 -1 跳过不再算未完成，不阻塞开始出题', () => {
+    const st = seedState([[0, 1, -1]])
+    st.chapters.c1.quizSets[0]._finalized = true
+    const data = setup(st)
+    const ch = data.state.chapters.c1
+    expect(data.hasUnfinishedQuizSet(ch)).toBe(false)
+    expect(data.getActionableQuizSet(ch)).toBe(ch.quizSets[0])
+  })
+
+  it('已结算轮次的 -1 不掩盖其他轮真正的未完成', () => {
+    const st = seedState([[0, null, 1], [0, 1, -1]])
+    st.chapters.c1.quizSets[1]._finalized = true
+    const data = setup(st)
+    const ch = data.state.chapters.c1
+    expect(data.hasUnfinishedQuizSet(ch)).toBe(true)
+    expect(data.getActionableQuizSet(ch)).toBe(ch.quizSets[0])
+  })
+
   it('getActionableQuizSet：最后一轮未完成 → 指向最后一轮', () => {
     const data = setup(seedState([[0, 1, 2], [0, undefined, undefined]]))
     const ch = data.state.chapters.c1

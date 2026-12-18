@@ -131,10 +131,15 @@ const setTotal = computed(() => {
   if (!qs || !qs.questions || !Array.isArray(qs.questions)) return 0
   return qs.questions.length
 })
-const setFinished = computed(() => setTotal.value > 0 && setAnswered.value >= setTotal.value)
+const setFinished = computed(() => setTotal.value > 0 && (setAnswered.value >= setTotal.value || !!(actionableSet.value && actionableSet.value._finalized)))
 const quickInfo = computed(() => {
-  if (setTotal.value > 0) return '共 ' + setTotal.value + ' 题，已答 ' + setAnswered.value + ' 题'
-  return '暂无题目，请先导入或 AI 出题'
+  if (setTotal.value <= 0) return '暂无题目，请先导入或 AI 出题'
+  let info = '共 ' + setTotal.value + ' 题，已答 ' + setAnswered.value + ' 题'
+  if (setFinished.value) {
+    const skipped = setTotal.value - setAnswered.value
+    info += skipped > 0 ? '，已完成（跳过 ' + skipped + ' 题）' : '，已完成'
+  }
+  return info
 })
 
 // v3.36：单一主按钮槽位状态机（开始出题 ↔ 开始答题，同位置切换；无“查看报告”）
@@ -150,7 +155,8 @@ const genBlockReason = computed(() => {
 })
 const primaryAction = computed(() => derivePrimaryAction({
   setTotal: setTotal.value,
-  setAnswered: setAnswered.value,
+  // 已点“完成本轮”的跳过题（-1）也视为该轮已结束，主按钮回到“开始出题”
+  setAnswered: setFinished.value ? setTotal.value : setAnswered.value,
   hasTask: hasTask.value,
   canGenerate: aiEnabled.value && canGenerate.value,
   blockReason: genBlockReason.value,

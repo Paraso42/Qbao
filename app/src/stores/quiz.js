@@ -188,9 +188,10 @@ export const useQuizStore = defineStore('quiz', () => {
     syncAnswerToServer({ keepalive: true })
   }
 
-  // 本轮题目已全部作答但尚未收到服务端“completed”确认（离线作答、
-  // 结算请求中断、刷新打断等）→ 补发一次最终结算，避免服务端 in_progress
-  // 残留导致“开始出题”被 409 锁死；服务端按增量结算，重复发送幂等。
+  // 本轮题目已全部作答（或用户已点“完成本轮”并留下主动跳过的 -1）
+  // 但尚未收到服务端“completed”确认（离线作答、结算请求中断、刷新打断等）
+  // → 补发一次最终结算，避免服务端 in_progress 残留导致“开始出题”被 409 锁死；
+  // 服务端按增量结算，重复发送幂等。
   let _lastEnsureAt = 0
   function ensureActiveSetCompleted() {
     if (!user.isOnline || !user.token) return
@@ -198,7 +199,8 @@ export const useQuizStore = defineStore('quiz', () => {
     if (!as || !as.questions || !as.questions.length) return
     if (as._ref && as._ref._serverCompleted) return
     const answered = (as.userAnswers || []).filter((a) => a !== undefined && a !== null && a !== -1).length
-    if (answered < as.questions.length) return
+    const finalizedWithSkips = !!(as._ref && as._ref._finalized)
+    if (answered < as.questions.length && !finalizedWithSkips) return
     syncAnswerToServerFinal()
   }
 

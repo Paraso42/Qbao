@@ -83,11 +83,14 @@ export const useDataStore = defineStore('data', () => {
 
   // —— K1 轮次守卫与可操作轮次（v3.34.1 round5） ——
   // 章节存在任意一轮有未作答（undefined/null/-1 均视为未作答）→ 不允许出题。
+  // 例外：用户已点“完成本轮”并结算的轮次（_finalized）里，-1 是主动跳过的终结态，
+  // 本轮到服务端为 completed，不能再当未完成把“开始出题”/“开始答题”入口锁死。
   // 口径与服务端 in_progress 会话语义一致（任何未完成会话都会 409 拦截），
   // 并修复本地多轮合并后“守卫看最后一轮、入口看当前轮”的错位。
   function hasUnfinishedQuizSet(ch) {
     if (!ch || !Array.isArray(ch.quizSets) || ch.quizSets.length === 0) return false
     return ch.quizSets.some((s) => s && Array.isArray(s.questions) && s.questions.length > 0 &&
+      !s._finalized &&
       (s.userAnswers || []).some((a) => a === undefined || a === null || a === -1))
   }
 
@@ -98,6 +101,7 @@ export const useDataStore = defineStore('data', () => {
     for (let i = ch.quizSets.length - 1; i >= 0; i--) {
       const s = ch.quizSets[i]
       if (s && Array.isArray(s.questions) && s.questions.length > 0 &&
+        !s._finalized &&
         (s.userAnswers || []).some((a) => a === undefined || a === null || a === -1)) return s
     }
     const last = ch.quizSets[ch.quizSets.length - 1]
