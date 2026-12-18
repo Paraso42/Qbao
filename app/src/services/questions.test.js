@@ -21,6 +21,23 @@ describe('questions', () => {
     expect(s.subjCount).toBe(1)
   })
 
+  it('calcStats 不把 null/-1（未答、跳过）算成已答或答错', () => {
+    const as = {
+      questions: [
+        { type: 'single', answer: 0 },
+        { type: 'judge', answer: 1 },
+        { type: 'term' },
+        { type: 'short' }
+      ],
+      userAnswers: [null, -1, undefined, -1]
+    }
+    const s = calcStats(as)
+    expect(s.answered).toBe(0)
+    expect(s.objCorrect).toBe(0)
+    expect(s.wrongCount).toBe(0)
+    expect(s.subjCount).toBe(0)
+  })
+
   it('getQuestionId 由章节与题干哈希组成且稳定', () => {
     const a = getQuestionId('ch_1', { question: '1+1=?', type: 'single' })
     const b = getQuestionId('ch_1', { question: '1+1=?', type: 'judge' })

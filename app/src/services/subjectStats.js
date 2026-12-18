@@ -125,18 +125,29 @@ export function isSubjectRecord(rec, chapterIds) {
   return Array.isArray(chapterIds) && chapterIds.indexOf(rec.chapterId) >= 0
 }
 
+// 历史记录统计：对错仅统计已作答的客观题；主观题单独计数，未答/跳过不冒充答错
+export function recordObjectiveStats(rec) {
+  const qs = (rec && rec.questions) || []
+  let correct = 0, wrong = 0, subj = 0, skipped = 0
+  qs.forEach((q) => {
+    if (!q) return
+    const ua = q.userAnswer
+    const real = ua !== undefined && ua !== null && ua !== -1
+    if (!isObjType(q.type)) {
+      if (real) subj++
+      return
+    }
+    if (!real) { skipped++; return }
+    if (q.isCorrect === true) correct++
+    else wrong++
+  })
+  const answered = correct + wrong
+  return { correct, wrong, subj, skipped, answered, rate: answered > 0 ? Math.round((correct / answered) * 100) : null }
+}
+
 // 客观题实答准确率（排除 -1 跳过；跳过/未答不参与）
 export function recordObjRate(rec) {
-  const qs = (rec && rec.questions) || []
-  let correct = 0, tot = 0
-  qs.forEach((q) => {
-    if (!q || !isObjType(q.type)) return
-    const ua = q.userAnswer
-    if (ua === undefined || ua === null || ua === -1) return
-    tot++
-    if (q.isCorrect === true) correct++
-  })
-  return tot > 0 ? Math.round((correct / tot) * 100) : null
+  return recordObjectiveStats(rec).rate
 }
 
 export function hasObjQuestion(rec) {
@@ -264,7 +275,7 @@ export function trendInsight(points) {
 
 export default {
   buildChapterStats, buildSubjectOverview,
-  recordTs, isSubjectRecord, recordObjRate, hasObjQuestion,
+  recordTs, isSubjectRecord, recordObjectiveStats, recordObjRate, hasObjQuestion,
   recentRounds, lastRoundDelta, lastRecord, lastNDays, weekDelta, studyStreak,
   weakTags, trendSlope, trendInsight, ACCURACY_TARGET
 }

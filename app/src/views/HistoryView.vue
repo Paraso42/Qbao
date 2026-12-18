@@ -23,9 +23,10 @@
         <div class="hs-session-head" @click="toggle(item.record.id)">
           <span class="hs-date"><Icon name="clock" :size="13" /> {{ item.record.date }}</span>
           <span class="hs-stats tabular-nums">
-            <span class="hs-ok">答对 {{ item.record.correct || 0 }}</span>
-            <span class="hs-bad">答错 {{ item.record.wrong || 0 }}</span>
-            <span class="hs-rate">正确率 {{ item.record.rate || 0 }}%</span>
+            <span class="hs-ok">答对 {{ item.stats.correct }}</span>
+            <span class="hs-bad">答错 {{ item.stats.wrong }}</span>
+            <span v-if="item.stats.subj" class="hs-subj">主观 {{ item.stats.subj }}</span>
+            <span class="hs-rate">正确率 {{ item.stats.rate === null ? '—' : item.stats.rate + '%' }}</span>
           </span>
           <span class="hs-caret"><Icon name="chevron-down" :size="14" :class="{ rotated: expanded.has(item.record.id) }" /></span>
         </div>
@@ -58,6 +59,7 @@ import { useDataStore } from '../stores/data'
 import { useSubjectStore } from '../stores/subjects'
 import { useUiStore } from '../stores/ui'
 import { renderMarkdown } from '../services/utils'
+import { recordObjectiveStats } from '../services/subjectStats'
 import Icon from '../components/ui/Icon.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 
@@ -89,7 +91,7 @@ const records = computed(() => {
     .filter((r) => r.chapterId === selectedChId.value)
     .slice()
     .reverse()
-    .map((record) => ({ record }))
+    .map((record) => ({ record, stats: recordObjectiveStats(record) }))
 })
 
 function toggle(id) {
@@ -146,6 +148,7 @@ function sessionQuestions(record) {
 .hs-ok { color: var(--color-success); }
 .hs-bad { color: var(--color-danger); }
 .hs-rate { color: var(--text-secondary); }
+.hs-subj { color: var(--text-muted); }
 .hs-caret { color: var(--text-muted); display: flex; transition: transform var(--transition-fast); }
 .hs-caret .icon.rotated { transform: rotate(180deg); }
 .hs-session-body { border-top: 1px solid var(--border-light); padding: var(--space-sm) var(--space-md) var(--space-md); background: var(--surface-panel); }

@@ -477,7 +477,8 @@ export const useQuizStore = defineStore('quiz', () => {
   function finalizeUnanswered(as) {
     if (!as || !as.questions || !as.userAnswers) return
     for (let i = 0; i < as.questions.length; i++) {
-      if (as.userAnswers[i] === undefined) as.userAnswers[i] = -1
+      const a = as.userAnswers[i]
+      if (a === undefined || a === null) as.userAnswers[i] = -1
     }
   }
 

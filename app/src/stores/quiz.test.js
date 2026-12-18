@@ -193,6 +193,16 @@ describe('quiz store 核心流转 (P1.4)', () => {
     expect(data.state.history[0].questions[2].userAnswer).toBe(-1)
   })
 
+  it('endExam：null 的未答答案也统一结算为 -1', () => {
+    const { quiz, data } = setup(seedState())
+    quiz.startSession()
+    const set = data.state.chapters.c1.quizSets[0]
+    set.userAnswers[1] = null
+    quiz.endExam()
+    expect(set.userAnswers[1]).toBe(-1)
+    expect(data.state.history[0].questions[1].userAnswer).toBe(-1)
+  })
+
   it('resetQuiz：清空本轮答案并回到第一题', () => {
     const { quiz, data } = setup(seedState())
     const as = data.getActiveSet()

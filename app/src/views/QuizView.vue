@@ -63,8 +63,7 @@
         <!-- 操作栏 -->
         <div class="quiz-actions">
           <template v-if="!hasAnswer">
-            <button v-if="isObj" class="btn btn-primary" @click="submit">提交答案</button>
-            <button v-else class="btn btn-primary" @click="submit">提交答案</button>
+            <button v-if="!isObj" class="btn btn-primary" @click="submit">提交答案</button>
             <button v-if="isObj" class="btn btn-danger" @click="quiz.markDontKnow">我不会</button>
           </template>
           <template v-else>
@@ -75,6 +74,7 @@
           <button class="btn btn-ghost btn-small qa-share" @click="shareCurrent" title="分享当前题目给好友"><Icon name="share" :size="14" /> 分享</button>
           <button v-if="as.isExam" class="btn btn-danger" @click="quiz.endExam">结束</button>
         </div>
+        <p v-if="shortcutHint" class="quiz-hint">{{ shortcutHint }}</p>
       </div>
     </div>
 
@@ -162,6 +162,28 @@ const setName = computed(() => (as.value ? as.value.setName : ''))
 const quizFontSize = computed(() => (data.state.settings && data.state.settings.quizFontSize) || 17)
 const stats = computed(() => quiz.stats)
 const rate = computed(() => (stats.value.objTotal > 0 ? Math.round((stats.value.objCorrect / stats.value.objTotal) * 100) : 0))
+const shortcutHint = computed(() => {
+  const s = as.value
+  if (!s || !s.questions || !s.questions.length) return ''
+  const keys = []
+  if (!hasAnswer.value) {
+    if (isObj.value) {
+      const n = Math.min(4, (q.value && q.value.options && q.value.options.length) || 0)
+      if (n > 0) {
+        const digits = n === 1 ? '1' : '1–' + n
+        const letters = n === 1 ? 'A' : 'A–' + String.fromCharCode(64 + n)
+        keys.push(digits + ' / ' + letters + ' 选择答案')
+      }
+    } else {
+      keys.push('Enter 提交答案', 'Shift+Enter 换行')
+    }
+  } else {
+    keys.push('←/→ 切换题目')
+    const last = idx.value >= s.questions.length - 1
+    keys.push('Enter ' + (last ? (s.isExam ? '查看报告' : '完成本轮') : '下一题'))
+  }
+  return keys.length ? '快捷键：' + keys.join(' · ') : ''
+})
 
 const questionHtml = computed(() => (q.value ? renderMarkdown(q.value.question) : ''))
 function optionHtml(i) { return q.value && q.value.options ? renderMarkdown(q.value.options[i]) : '' }
@@ -171,7 +193,7 @@ function optionClass(i) {
   const cls = []
   if (hasAnswer.value) {
     if (i === currentAnswer.value) cls.push(currentAnswer.value === q.value.answer ? 'correct' : 'wrong')
-    if (i === q.value.answer) cls.push('correct')
+    else if (i === q.value.answer) cls.push('correct')
     cls.push('disabled')
   } else if (currentAnswer.value === i) {
     cls.push('selected')
@@ -311,9 +333,14 @@ watch(
 // 键盘快捷键（同 legacy setupQuizKeyboard）
 function onKeydown(e) {
   if (!quiz.session.modalOpen || quiz.session.view !== 'quiz') return
-  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return
+  // 分享等二级弹窗叠在答题层上时，答题快捷键不能从背后触发选择/切题
+  if (ui.quizShare.open) return
+  const target = e.target
+  if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.isContentEditable)) return
   // v3.36：IME 组合期（中文输入法候选/拼音）不响应方向键与回车快捷键
   if (e.isComposing || e.keyCode === 229) return
+  // Enter 在按钮/链接上应只激活该控件，避免按钮动作与全局“提交/下一题”双触发
+  if (e.key === 'Enter' && target && typeof target.closest === 'function' && target.closest('button, a, [role="button"]')) return
   const s = as.value
   if (!s) return
   const qq = q.value
@@ -435,6 +462,7 @@ watch(() => quiz.session.modalOpen, (open) => {
   border-top: 1px solid var(--border-light);
   z-index: 1;
 }
+.quiz-hint { margin: 8px 0 0; text-align: center; font-size: var(--fs-xs); color: var(--text-muted); }
 
 .report-shell { display: flex; flex-direction: column; }
 .rp-title { margin-bottom: var(--space-md); }
@@ -480,6 +508,7 @@ watch(() => quiz.session.modalOpen, (open) => {
   .quiz-actions .btn { flex: 1; }
   .quiz-actions .qa-share { flex: 0 0 auto; margin-left: auto; align-self: center; }
   .quiz-legend { font-size: 12px; }
+  .quiz-hint { display: none; }
   .lg-dot { width: 14px; height: 14px; }
   /* 题号点横滑（替代换行堆叠），单点尺寸加大 */
   .quiz-nav { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }

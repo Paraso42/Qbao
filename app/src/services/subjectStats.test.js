@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   buildChapterStats, buildSubjectOverview,
-  recordTs, isSubjectRecord, recordObjRate,
+  recordTs, isSubjectRecord, recordObjectiveStats, recordObjRate,
   recentRounds, lastRoundDelta, lastRecord, lastNDays, weekDelta, studyStreak,
   weakTags, trendSlope, trendInsight, ACCURACY_TARGET
 } from './subjectStats'
@@ -229,6 +229,18 @@ describe('subjectStats 时间维度派生', () => {
     expect(recordObjRate({ questions: rA2() })).toBe(50)
     expect(recordObjRate({ questions: [withAnswer(qA, -1, false), withAnswer(qB, 0, false)] })).toBe(0)
     expect(recordObjRate({ questions: rSubj() })).toBe(null)
+  })
+
+  it('recordObjectiveStats：对错/主观/未答分开计数，未答不冒充答错', () => {
+    const stats = recordObjectiveStats({ questions: [
+      withAnswer(qA, 0, true),
+      withAnswer(qB, 0, false),
+      withAnswer(qB, -1, false),
+      withAnswer(qS, '我的答案', true),
+      withAnswer(qA, null, false)
+    ] })
+    expect(stats).toEqual({ correct: 1, wrong: 1, subj: 1, skipped: 2, answered: 2, rate: 50 })
+    expect(recordObjectiveStats({ questions: rSubj() })).toEqual({ correct: 0, wrong: 0, subj: 1, skipped: 0, answered: 0, rate: null })
   })
 
   it('lastRoundDelta：最后两条客观记录之差；不足两条 → null', () => {

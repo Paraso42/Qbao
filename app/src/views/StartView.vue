@@ -16,7 +16,7 @@
     </div>
 
     <div v-if="hasSubject && ch" class="stat-cards">
-      <div class="stat-card"><div class="stat-num tabular-nums">{{ rate }}<span class="stat-unit">%</span></div><div class="stat-label">章节正确率</div></div>
+      <div class="stat-card"><div class="stat-num tabular-nums">{{ rate === null ? '—' : rate }}<span v-if="rate !== null" class="stat-unit">%</span></div><div class="stat-label">章节正确率</div></div>
       <div class="stat-card"><div class="stat-num tabular-nums">{{ count }}</div><div class="stat-label">章节题量</div></div>
     </div>
 
@@ -91,6 +91,7 @@ import { useUserStore } from '../stores/user'
 import { usePointsStore } from '../stores/points'
 import { generatePromptText } from '../services/strategy'
 import { chapterQuestionTotal } from '../services/chapterStats'
+import { buildChapterStats } from '../services/subjectStats'
 import { derivePrimaryAction } from '../services/startActions'
 import ChapterStrategyCard from '../components/features/strategy/ChapterStrategyCard.vue'
 import AiMaterialsSection from '../components/features/ai/AiMaterialsSection.vue'
@@ -112,21 +113,9 @@ const strategy = computed(() => (ch.value ? data.getChStrategy(ch.value.id) : nu
 
 // 题量口径：有轮次（quizSets）时按各轮题数之和（题库按轮次展示），旧章节回退题库数组
 const count = computed(() => chapterQuestionTotal(ch.value))
-const answered = computed(() => {
-  if (!ch.value || !ch.value.userAnswers) return 0
-  return ch.value.userAnswers.filter((a) => a !== undefined && a !== null && a !== -1).length
-})
-const wrong = computed(() => {
-  if (!ch.value || !ch.value.userAnswers) return 0
-  let w = 0
-  ch.value.userAnswers.forEach((a, i) => {
-    if (a === undefined || a === null) return
-    const q = ch.value.questions[i]
-    if (q && q.answer !== undefined && a !== q.answer) w++
-  })
-  return w
-})
-const rate = computed(() => (answered.value > 0 ? Math.round((answered.value - wrong.value) / answered.value * 100) : 0))
+// 与科目总览/答题历史同口径：只统计已作答的客观题，不再把主观题与数字答案比较误判为错题
+const chStats = computed(() => buildChapterStats(ch.value))
+const rate = computed(() => chStats.value.rate)
 
 // 可操作轮次 = 最新一轮未完成（否则最后一轮）：与 K1 出题守卫（hasUnfinishedQuizSet）
 // 指向同一轮，杜绝“最后一轮未完成被拦出题，却没有任何答题入口”的死锁

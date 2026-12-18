@@ -25,16 +25,17 @@ export function calcStats(as) {
   let total = as.questions.length, answered = 0, objCorrect = 0, objTotal = 0, wrongCount = 0, subjCount = 0
   as.questions.forEach((q, i) => {
     const ans = as.userAnswers && as.userAnswers[i]
-    if (ans !== undefined && ans !== -1) answered++
+    const real = ans !== undefined && ans !== null && ans !== -1
+    if (real) answered++
     if (isObjType(q.type)) {
       objTotal++
-      if (ans !== undefined && ans !== -1) {
+      if (real) {
         const ci = getCi(q, ans)
         if (ci === true) objCorrect++
         else if (ci === false) wrongCount++
       }
     } else {
-      if (ans !== undefined && ans !== -1) subjCount++
+      if (real) subjCount++
     }
   })
   return { total, answered, objCorrect, objTotal, wrongCount, subjCount }
