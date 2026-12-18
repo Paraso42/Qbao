@@ -23,6 +23,13 @@ function validRev(v) {
   return (typeof v === 'number' && Number.isInteger(v) && v > 0) ? v : null;
 }
 
+// 409 响应里的 current 快照：无行时与 GET /data 的虚拟 rev=1 保持一致，
+// 避免并发首写失败后客户端拿到 current=null 无法判断如何重试。
+function dataSnapshot(row) {
+  if (!row) return { state_json: {}, synced_at: null, rev: 1 };
+  return { state_json: row.state_json, synced_at: row.synced_at, rev: row.rev };
+}
+
 module.exports = function (app) {
   // GET /api/v1/data
   app.get('/api/v1/data', requireAuth, asyncHandler(async (req, res) => {
@@ -45,22 +52,34 @@ module.exports = function (app) {
       const state_json = sanitizeStateJson(req.body.state_json);
     const clientRev = validRev(rev);
     if (clientRev) {
-      // 乐观锁路径：原子条件更新
+      if (clientRev === 1) {
+        // rev=1 同时覆盖「从未写过」和「已存在 rev=1」两种情况。用一条 upsert
+        // 原子完成：无行则插入；有行且仍是 rev=1 才更新；其他版本不匹配。
+        // 旧实现在 UPDATE 未命中后按 ON CONFLICT DO NOTHING 插入并直接返回
+        // rev=1，并发首写时会把「没写进去」错误地报成成功。
+        const upsert = await pool.query(
+          `INSERT INTO user_data (user_id, state_json, rev)
+           VALUES ($1, $2, 1)
+           ON CONFLICT (user_id) DO UPDATE
+             SET state_json = EXCLUDED.state_json,
+                 rev = user_data.rev + 1,
+                 synced_at = NOW()
+             WHERE user_data.rev = 1
+           RETURNING rev`,
+          [req.userId, state_json]
+        );
+        if (upsert.rows.length) return res.json({ ok: true, rev: upsert.rows[0].rev });
+        const cur = await getRow(req.userId);
+        throw new ApiError(409, '数据版本冲突', { current: dataSnapshot(cur) });
+      }
+      // rev>1：必须已存在匹配行，原子条件更新
       const upd = await pool.query(
         'UPDATE user_data SET state_json = $2, rev = rev + 1, synced_at = NOW() WHERE user_id = $1 AND rev = $3 RETURNING rev',
         [req.userId, state_json, clientRev]
       );
       if (upd.rows.length) return res.json({ ok: true, rev: upd.rows[0].rev });
       const cur = await getRow(req.userId);
-      if (!cur) {
-        // 首写：按客户端预期 rev=1 插入
-        await pool.query(
-          'INSERT INTO user_data (user_id, state_json, rev) VALUES ($1, $2, 1) ON CONFLICT (user_id) DO NOTHING',
-          [req.userId, state_json]
-        );
-        return res.json({ ok: true, rev: 1 });
-      }
-      throw new ApiError(409, '数据版本冲突', { current: { state_json: cur.state_json, synced_at: cur.synced_at, rev: cur.rev } });
+      throw new ApiError(409, '数据版本冲突', { current: dataSnapshot(cur) });
     }
     // T13: 无 rev 保护 — 仅允许首写（服务器无行）；已有行 → 409，要求客户端升级/带 rev 重试。
     // 用 INSERT ... ON CONFLICT DO NOTHING 原子判定：成功即首写；冲突说明已有数据。
@@ -71,7 +90,7 @@ module.exports = function (app) {
     if (ins.rows.length) return res.json({ ok: true, rev: ins.rows[0].rev });
     const cur = await getRow(req.userId);
     throw new ApiError(409, '数据版本冲突：客户端未携带 rev（版本过旧），请升级后重试', {
-      current: { state_json: cur.state_json, synced_at: cur.synced_at, rev: cur.rev },
+      current: dataSnapshot(cur),
     });
   }));
 
@@ -80,21 +99,28 @@ module.exports = function (app) {
       var safeData = null;
     const { section, data, rev } = req.body;
       safeData = section === 'aiConfig' ? sanitizeAiConfigObject(data) : data;
+    const clientRev = validRev(rev);
     const row = await getRow(req.userId);
     if (!row) {
+      // 虚拟版本 rev=1：客户端明确带了其他版本说明它看到的是另一份数据，直接冲突。
+      if (clientRev && clientRev !== 1) {
+        throw new ApiError(409, '数据版本冲突', { current: dataSnapshot(null) });
+      }
       // 首写：构造只有该 section 的状态
       const st = {}; st[section] = safeData;
       const r = await pool.query(
         'INSERT INTO user_data (user_id, state_json, rev) VALUES ($1, $2, 1) ON CONFLICT (user_id) DO NOTHING RETURNING rev',
         [req.userId, st]
       );
-      const newRev = r.rows.length ? r.rows[0].rev : 1;
-      return res.json({ ok: true, rev: newRev });
+      if (r.rows.length) return res.json({ ok: true, rev: r.rows[0].rev });
+      // 并发首写失败：另一请求已插入。不能像旧实现那样假报 rev=1 成功，
+      // 必须返回当前快照让客户端刷新后重试。
+      const cur = await getRow(req.userId);
+      throw new ApiError(409, '数据版本冲突', { current: dataSnapshot(cur) });
     }
     // 客户端显式带 rev 且与当前不符 → 提前 409
-    const clientRev = validRev(rev);
     if (clientRev && clientRev !== row.rev) {
-      throw new ApiError(409, '数据版本冲突', { current: { state_json: row.state_json, synced_at: row.synced_at, rev: row.rev } });
+      throw new ApiError(409, '数据版本冲突', { current: dataSnapshot(row) });
     }
     const state = row.state_json || {};
     state[section] = { ...(state[section] || {}), ...safeData };
@@ -105,6 +131,6 @@ module.exports = function (app) {
     );
     if (upd.rows.length) return res.json({ ok: true, rev: upd.rows[0].rev });
     const cur = await getRow(req.userId);
-    throw new ApiError(409, '数据版本冲突', { current: { state_json: cur.state_json, synced_at: cur.synced_at, rev: cur.rev } });
+    throw new ApiError(409, '数据版本冲突', { current: dataSnapshot(cur) });
   }));
 };
