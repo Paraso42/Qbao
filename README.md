@@ -95,7 +95,7 @@ cd desktop && npm ci && npm run dev                # Electron 窗口
 
 ## 质量与发布
 
-- **测试**：server 318 + app 309 + scripts 6 + desktop 7 = **640 例**（2026-12-18 本地全量实跑复核，全部通过；CI 待推送后复核）
+- **测试**：server 319 + app 309 + scripts 6 + desktop 7 = **641 例**（2026-12-18 本地全量实跑复核，全部通过；CI 待推送后复核）
 - **CI（6 个 job）**：gitleaks 全历史密钥扫描 · 公开脱敏护栏（服务器 IP / 私钥名 / 部署根 / AppID 硬拦截）· 后端语法检查 + npm audit + Vitest + ESLint · 前端构建门禁 + 产物冒烟（singlefile + CSP）· 发布工具 node:test · 桌面端更新工具 node:test
 - **发布纪律**：本地提交 → 部署 → 用户验收「测试通过」→ push + tag（版本与三端断言）→ Release 构建 → 公网逐字节核验（见 [docs/DEVELOPMENT_FLOW.md](docs/DEVELOPMENT_FLOW.md)）
 - 完整版本历史见 [CHANGELOG.md](CHANGELOG.md) 与 [Releases](https://github.com/Paraso42/Qbao/releases)

@@ -12,20 +12,11 @@
 const { normalizeQuestions, applyTypeQuota } = require('./aiQuestionParser');
 const { validateQuestionSet } = require('./aiQuestionValidator');
 const { runAiSelfCheck } = require('./aiSelfCheck');
-const { aiQuestionSchema } = require('../lib/aiQuestionSchema');
+const { responseFormatFor } = require('../lib/aiResponseFormat');
 const { buildAiMessages } = require('../lib/aiImages');
+const { DEFAULT_SYSTEM_PROMPT, DEEPSEEK_JSON_HINT } = require('./aiQuestionContext');
 
 const TOPUP_MAX_ATTEMPTS = 2;
-
-const TOPUP_SYSTEM_PROMPT = [
-  '你是一个出题助手。请根据提供的资料生成考试题目。',
-  '只输出纯JSON数组，不要包含代码块标记或解释。',
-  '每道题包含：id、type(single/judge/term/short)、question、options(数组)、answer(数字下标)、tag、strategy(error/review/new)、explanation。',
-  '单选题 4 个选项且 answer 为 0-3；判断题 options 为 ["正确","错误"] 且 answer 为 0 或 1；名词解释和简答题不需要 options/answer。',
-  '不得输出与资料示例或此前已出题目雷同的题，同知识点请变换问法、场景或数值。',
-  '输出顺序：单选题 → 判断题 → 名词解释 → 简答题。',
-  '数学公式使用 $...$ 或 $...$ 包裹。',
-].join('\n');
 
 function hasShortfall(s) {
   return !!(s && (s.single > 0 || s.judge > 0 || s.term > 0 || s.short > 0));
@@ -55,15 +46,16 @@ async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText
     ...(reasoning || {}),
   };
   if (signal) opts.signal = signal;
-  if (provider.supportsJsonSchema && provider.supportsJsonSchema(model)) {
-    opts.response_format = { type: 'json_schema', json_schema: { name: 'questions', schema: aiQuestionSchema } };
-  } else if (provider.name === 'deepseek') {
-    opts.response_format = { type: 'json_object' };
-  }
+  const format = responseFormatFor({ provider, providerName: provider.name, model });
+  if (format) opts.response_format = format;
 
   let current = questions.slice();
   let remain = { ...shortfall };
   let attempts = 0;
+  const systemPrompt = DEFAULT_SYSTEM_PROMPT + (provider.name === 'deepseek' ? DEEPSEEK_JSON_HINT : '');
+  const outputInstruction = provider.name === 'deepseek'
+    ? '只输出符合系统提示的 JSON 对象，不要包含代码块标记或解释。'
+    : '只输出纯JSON数组，不要包含代码块标记或解释。';
   for (; attempts < TOPUP_MAX_ATTEMPTS && hasShortfall(remain); attempts++) {
     if (signal && signal.aborted) break;
     const need = shortfallLabels(remain).join('、');
@@ -75,10 +67,10 @@ async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText
       '',
       '本次只需要生成以下题型：' + need,
       '新题目不得与以下已生成题目重复：' + existing.slice(0, 40).join(' / ').slice(0, 1500),
-      '只输出纯JSON数组，不要包含代码块标记或解释。',
+      outputInstruction,
     ].join('\n');
 
-    const messages = buildAiMessages(TOPUP_SYSTEM_PROMPT, userText, images);
+    const messages = buildAiMessages(systemPrompt, userText, images);
 
     try {
       const completion = await provider.chatCompletions(apiKey, model, messages, opts);

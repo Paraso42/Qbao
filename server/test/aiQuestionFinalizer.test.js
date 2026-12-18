@@ -103,4 +103,28 @@ describe('aiQuestionFinalizer 数量保障 (round6)', () => {
     expect(out.typeShortfall).toEqual({ single: 0, judge: 0, term: 0, short: 0 });
     expect(out.questions.some((x) => x.question === '补出的名词解释')).toBe(true);
   });
+
+  it('DeepSeek 补题使用统一提示词，并带 json_object 与对象包装要求', async () => {
+    const raw = build({ single: 5, judge: 5, term: 2, short: 2 }); // 缺 1 名词解释
+    const topUpQ = q('补出的名词解释', 'term', 999);
+    let seen = null;
+    const provider = {
+      name: 'deepseek',
+      supportsJsonSchema: () => false,
+      async chatCompletions(apiKey, model, messages, options) {
+        seen = { messages, options };
+        return { choices: [{ message: { content: JSON.stringify([topUpQ]) } }] };
+      },
+    };
+
+    const out = await finalizeAiQuestions(Object.assign({}, BASE, {
+      selfCheck: false, provider, rawQuestions: raw, typeCounts: TC,
+    }));
+
+    expect(out.questions).toHaveLength(15);
+    expect(seen.options.response_format).toEqual({ type: 'json_object' });
+    expect(seen.messages[0].content).toContain('{"questions": [...]}');
+    expect(seen.messages[0].content).toContain('覆盖上文的数组要求');
+    expect(seen.messages[1].content).toContain('只输出符合系统提示的 JSON 对象');
+  });
 });

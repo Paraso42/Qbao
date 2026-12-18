@@ -446,7 +446,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 | R12 | 全部 multer 错误一律映射 422 且直接回显英文枚举（`File too large`／`LIMIT_FILE_COUNT`）：单文件超 20MB 被报成「参数错误」，用户看不懂也无法自查 | 按 `err.code` 分流：体积类 → **413**（中文文案），其余 → 422；业务侧 `ApiError` 文案原样透出 |
 | R13 | Provider 适配器把 `fetch` 与 `JSON.parse` 放在同一 try：**HTTP 200 + 非 JSON** 响应体（模型拒答文案／WAF 拦截页）直接抛出，两条生成链路写在 `chatCompletions` 之后的「纠正性重试（≤2 次）」**永远不可达**；且重试用尽后 0 题仍被标成 `completed`，客户端提示「已导入 0 题」 | 适配器解析失败改为返回**合成 completion**（保留原始文本），使重试分支可达；worker 出口新增「0 题 → `failed`」守卫。新增 `aiGenerateFlow.e2e.test.js`（4 例）锁定请求形态与三种终态 |
 | R14 | 「AI 自动判定（自检）」提示词缺反向约束，模型对**正确**题目间歇性直接返回 `[]`（实测 `completion_tokens=2`、约 1s，等于未执行审核；线上 6 次真实自检出现 4 次），自检调用被白白消耗且「模型没干活」与「审核后删光」共用同一句文案 | 提示词补「没有问题的题目必须原样保留」；`runAiSelfCheck` 识别「0 题且 tokens < 20」的空转结果并补显式指令重试（最多 3 次尝试），返回体新增 `retried`/`unengaged`；finalizer 对空转给出「自检未生效」专属文案与警告。新增 `aiSelfCheck.retry.test.js`（6 例）与 finalizer 空转用例 |
-| R15 | 直连 `/ai/generate` 与后台任务两条出题链各自维护提示词、JSON 解析、纠错重试与响应格式，行为漂移；流式早停/最终解析/兜底/重试路径漏记成功审计与计费，0 题仍记成功，任务链路缺少 `response_format` | 抽取 `aiQuestionContext.js` / `aiQuestionRequest.js` / `aiResponseFormat.js`，两条链路共用；流式所有终态统一走成功出口，0 题不记成功不扣费；直连非流式 0 题返回 502；任务链路补齐结构化输出。新增共享层、直连与流式回归用例 |
+| R15 | 直连 `/ai/generate` 与后台任务两条出题链各自维护提示词、JSON 解析、纠错重试与响应格式，行为漂移；补题又另维护一份提示词；流式早停/最终解析/兜底/重试路径漏记成功审计与计费，0 题仍记成功，任务链路缺少 `response_format` | 抽取 `aiQuestionContext.js` / `aiQuestionRequest.js` / `aiResponseFormat.js`，两条链路与补题共用；补题 DeepSeek 补上对象包装提示；流式所有终态统一走成功出口，0 题不记成功不扣费；直连非流式 0 题返回 502；任务链路补齐结构化输出。新增共享层、补题、直连与流式回归用例 |
 | R16 | `PUT /data` rev=1 与 `PATCH /data/section` 首写存在「先读后写」竞态：并发首写可能覆盖、假报 rev=1 成功，409 的 current 在无行时无统一形态 | `PUT` rev=1 改为一条原子 upsert（无行插入、rev=1 更新、其他版本不命中）；rev>1 无行直接 409；`PATCH` 首写失败统一 409 并返回当前快照；无行时 current 固定为虚拟 rev=1。新增首写、版本不匹配与并发冲突回归用例 |
 | R17 | 本地 AI 并发队列满与上游 429 在直连路由被兜成 500，客户端只看到「服务器内部错误」并继续重试，叠压已满队列 | 直连路由将队列满映射为 429（`code` + `retryable:false`）、上游 429 映射为 429（`retryable:true`）；前端 `fetchWithRetry` 读取 `retryable:false` 后停止重试；新增服务端与前端回归用例 |
 
@@ -492,5 +492,5 @@ T10 beforeunload keepalive、T11 AI 任务自动续跑、T12 持久化配额治�
   server 277 例 / 45 文件、app 264 例 / 27 文件。
 - 2026-12-18：**游戏空间整体下线**——移除前端游戏门户与入口、games/marble API、弹猪乐钱包与对局、狼人杀联机服务（`party/werewolf`）、
   积分兑换规则与 QA 门禁、相关测试与部署入口；许可证改回 MIT；smoke-stage 改为纯只读巡检。
-- 2026-12-18：**AI 出题链路收口与并发限流加固**——直连与任务链共用上下文/请求/响应格式层（R15）；队列满与上游 429 在直连路由返回可识别 429，前端不再对 `retryable:false` 叠压重试（R17）。DoD 基线刷新为 server 318 例 / 54 文件、app 309 例 / 29 文件。
+- 2026-12-18：**AI 出题链路收口与并发限流加固**——直连与任务链共用上下文/请求/响应格式层（R15）；补题共用默认提示词与响应格式，DeepSeek 补题同步要求对象包装；队列满与上游 429 在直连路由返回可识别 429，前端不再对 `retryable:false` 叠压重试（R17）。DoD 基线刷新为 server 319 例 / 54 文件、app 309 例 / 29 文件。
 - 2026-12-18：**数据同步并发首写加固**（R16）——`PUT` rev=1 原子 upsert、`PATCH` 首写冲突统一 409；DoD 基线同上。

@@ -23,7 +23,7 @@ const DEFAULT_SYSTEM_PROMPT = [
   '8. 不得与资料中的示例或此前已出题目雷同；同知识点请变换问法、场景或数值',
 ].join('\n');
 
-const DEEPSEEK_JSON_HINT = '\n\n输出格式：必须输出一个合法的JSON对象 {"questions": [...]}，不要输出纯数组或其他格式。';
+const DEEPSEEK_JSON_HINT = '\n\n输出格式（覆盖上文的数组要求）：当前供应商只支持 json_object，必须输出一个合法的JSON对象 {"questions": [...]}，不要输出纯数组或其他格式。';
 
 async function buildQuestionContext({
   userId,
