@@ -2,22 +2,29 @@
 <template>
   <section>
     <div class="start-hero">
-      <div class="hero-mark">Q</div>
-      <h1 class="hero-title">Qbao</h1>
-      <p class="hero-sub">按章节刷题 · AI 智能出题 · 大考卷</p>
-      <div v-if="hasSubject && ch" class="hero-actions">
-        <button class="btn btn-secondary btn-small" @click="ui.showScreen('history')"><Icon name="clock" :size="14" /> 答题历史</button>
-        <button class="btn btn-ghost btn-small" @click="ui.openImport"><Icon name="upload" :size="14" /> 导入题目</button>
+      <div class="hero-main">
+        <div class="hero-brand">
+          <div class="hero-mark" aria-hidden="true">Q</div>
+          <div class="hero-copy">
+            <p class="hero-kicker">学习工作台</p>
+            <h1 class="hero-title">Qbao</h1>
+            <p class="hero-sub">按章节刷题 · AI 智能出题 · 大考卷</p>
+          </div>
+        </div>
+        <div v-if="hasSubject && ch" class="hero-actions">
+          <button class="btn btn-secondary btn-small" @click="ui.showScreen('history')"><Icon name="clock" :size="14" /> 答题历史</button>
+          <button class="btn btn-ghost btn-small" @click="ui.openImport"><Icon name="upload" :size="14" /> 导入题目</button>
+        </div>
+        <div class="hero-actions" v-else-if="!hasSubject">
+          <button class="btn btn-primary" @click="createFirstSubject"><Icon name="plus" :size="15" /> 新建科目</button>
+          <button class="btn btn-secondary" @click="ui.openImport"><Icon name="upload" :size="15" /> 导入题目</button>
+        </div>
       </div>
-      <div class="hero-actions" v-else-if="!hasSubject">
-        <button class="btn btn-primary" @click="createFirstSubject"><Icon name="plus" :size="15" /> 新建科目</button>
-        <button class="btn btn-secondary" @click="ui.openImport"><Icon name="upload" :size="15" /> 导入题目</button>
-      </div>
-    </div>
 
-    <div v-if="hasSubject && ch" class="stat-cards">
-      <div class="stat-card"><div class="stat-num tabular-nums">{{ rate === null ? '—' : rate }}<span v-if="rate !== null" class="stat-unit">%</span></div><div class="stat-label">章节正确率</div></div>
-      <div class="stat-card"><div class="stat-num tabular-nums">{{ count }}</div><div class="stat-label">章节题量</div></div>
+      <div v-if="hasSubject && ch" class="stat-cards">
+        <div class="stat-card"><div class="stat-num tabular-nums">{{ rate === null ? '—' : rate }}<span v-if="rate !== null" class="stat-unit">%</span></div><div class="stat-label">章节正确率</div></div>
+        <div class="stat-card"><div class="stat-num tabular-nums">{{ count }}</div><div class="stat-label">章节题量</div></div>
+      </div>
     </div>
 
     <div v-if="!hasSubject" class="card guide-card">
@@ -39,9 +46,13 @@
       <!-- 章节工作台：单一主按钮槽位（开始出题 ↔ 开始答题，按状态机同位置切换） -->
       <div class="card quick-card">
         <div class="quick-head">
-          <div>
-            <h3 class="quick-title">{{ ch.name }}</h3>
-            <p class="quick-info">{{ quickInfo }}</p>
+          <div class="quick-heading">
+            <span class="quick-icon" aria-hidden="true"><Icon name="book" :size="18" /></span>
+            <div>
+              <span class="quick-eyebrow">当前章节</span>
+              <h3 class="quick-title">{{ ch.name }}</h3>
+              <p class="quick-info">{{ quickInfo }}</p>
+            </div>
           </div>
         </div>
         <div class="wb-cta-row">
@@ -250,38 +261,83 @@ async function copyPrompt() {
 </script>
 
 <style scoped>
-.start-hero { text-align: center; padding: var(--space-3xl) 20px var(--space-lg); }
+.start-hero {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 28px;
+  margin-bottom: var(--space-lg);
+  padding: 28px 30px;
+  border: 1px solid rgba(65, 118, 230, 0.14);
+  border-radius: 20px;
+  background:
+    radial-gradient(720px 320px at 94% 0%, rgba(112, 162, 250, 0.22), transparent 62%),
+    linear-gradient(135deg, #FFFFFF 0%, #F5F9FF 58%, #EAF2FF 100%);
+  box-shadow: 0 12px 34px rgba(65, 118, 230, 0.08);
+  overflow: hidden;
+}
+.hero-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 18px;
+  flex: 1;
+  min-width: 0;
+}
+.hero-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .hero-mark {
   width: 48px; height: 48px;
-  margin: 0 auto var(--space-md);
   display: flex; align-items: center; justify-content: center;
-  font-size: 24px; font-weight: 700; color: #fff;
-  border-radius: var(--radius-xl);
+  font-size: 24px; font-weight: 800; color: #fff;
+  letter-spacing: -0.04em;
+  border-radius: 14px;
   background: var(--gradient-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: 0 10px 24px rgba(65, 118, 230, 0.24);
+  flex-shrink: 0;
 }
-.hero-title { font-size: var(--fs-2xl); margin-bottom: var(--space-xs); }
-.hero-sub { color: var(--text-muted); font-size: var(--fs-sm); margin-bottom: var(--space-lg); }
-.hero-actions { display: flex; justify-content: center; gap: var(--space-sm); flex-wrap: wrap; }
+.hero-copy { min-width: 0; }
+.hero-kicker { font-size: 11px; font-weight: 600; letter-spacing: 0.1em; color: var(--color-primary); margin-bottom: 2px; }
+.hero-title { font-size: clamp(26px, 3vw, 34px); margin: 0; letter-spacing: -0.03em; line-height: 1.15; }
+.hero-sub { color: var(--text-muted); font-size: var(--fs-sm); margin: 6px 0 0; }
+.hero-actions { display: flex; justify-content: flex-start; gap: var(--space-sm); flex-wrap: wrap; }
 .stat-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: var(--space-md);
-  margin: var(--space-md) 0;
+  grid-template-columns: repeat(2, minmax(130px, 1fr));
+  gap: 12px;
+  align-content: center;
+  flex: 0 0 330px;
+  margin: 0;
   text-align: left;
 }
 .stat-card {
-  background: var(--surface-card);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-card);
-  padding: var(--space-lg);
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: 0 8px 22px rgba(40, 80, 160, 0.08);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
 }
-.stat-card:hover { border-color: var(--color-primary); box-shadow: var(--shadow-sm); }
-.stat-num { font-size: var(--fs-2xl); font-weight: 700; letter-spacing: -0.5px; line-height: 1.3; }
-.stat-unit { font-size: var(--fs-base); font-weight: 600; color: var(--text-muted); margin-left: 1px; }
-.stat-label { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 4px; }
-.guide-card { margin-top: var(--space-lg); }
+.stat-card:hover { border-color: rgba(65, 118, 230, 0.35); box-shadow: 0 10px 24px rgba(40, 80, 160, 0.12); }
+.stat-num { font-size: 30px; font-weight: 750; letter-spacing: -0.5px; line-height: 1.15; }
+.stat-unit { font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); margin-left: 1px; }
+.stat-label { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 5px; }
+.guide-card { margin-top: 0; }
+html.dark-mode .start-hero {
+  background:
+    radial-gradient(720px 320px at 94% 0%, rgba(103, 158, 254, 0.16), transparent 62%),
+    linear-gradient(135deg, #1A1C22 0%, #1C2434 58%, #1B2940 100%);
+  border-color: rgba(103, 158, 254, 0.16);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+}
+html.dark-mode .stat-card {
+  background: rgba(27, 29, 35, 0.74);
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+}
+html.dark-mode .stat-card:hover { border-color: rgba(103, 158, 254, 0.35); }
 .ai-warn {
   display: flex;
   align-items: center;
@@ -297,10 +353,31 @@ async function copyPrompt() {
 .ai-warn span { flex: 1; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-warn-link { color: var(--color-warning); font-weight: 500; flex-shrink: 0; }
 .ai-warn-link:hover { text-decoration: underline; }
-.quick-card { margin-top: var(--space-lg); }
+.quick-card {
+  background: linear-gradient(135deg, #FFFFFF 0%, #FBFDFF 52%, #F3F8FF 100%);
+  border-color: rgba(65, 118, 230, 0.12);
+}
+html.dark-mode .quick-card {
+  background: linear-gradient(135deg, #1B1D23 0%, #1A2231 100%);
+  border-color: rgba(103, 158, 254, 0.14);
+}
 .quick-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap; }
-.quick-title { margin: 0; }
-.quick-info { color: var(--text-muted); font-size: var(--fs-sm); margin-top: 2px; }
+.quick-heading { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.quick-icon {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+html.dark-mode .quick-icon { background: rgba(103, 158, 254, 0.15); }
+.quick-eyebrow { display: block; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; color: var(--text-muted); margin-bottom: 2px; }
+.quick-title { margin: 0; font-size: var(--fs-xl); letter-spacing: -0.01em; }
+.quick-info { color: var(--text-muted); font-size: var(--fs-sm); margin-top: 3px; }
 .trad-hint { color: var(--text-muted); font-size: var(--fs-xs); margin-bottom: var(--space-sm); }
 .prompt-box {
   background: var(--surface-panel);
@@ -319,36 +396,57 @@ async function copyPrompt() {
 }
 .trad-actions { display: flex; gap: var(--space-sm); flex-wrap: wrap; }
 .quota-hint { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: var(--space-sm); }
-/* 主操作单槽位：全宽主按钮 + 原因行 */
+/* 主操作单槽位：桌面按钮与原因并排，手机全宽 */
 .wb-cta-row {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  margin-top: var(--space-md);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: var(--space-xl);
 }
 .wb-cta {
-  min-height: 44px;
+  min-height: 46px;
   justify-content: center;
-  width: 100%;
+  width: auto;
+  min-width: 220px;
+  padding: 10px 24px;
   font-size: var(--fs-md);
+  font-weight: 600;
 }
 .wb-cta:disabled { cursor: not-allowed; }
 .wb-cta-reason {
+  flex: 1 1 240px;
   font-size: var(--fs-xs);
   color: var(--text-muted);
   line-height: 1.5;
 }
+@media (max-width: 1100px) {
+  .start-hero { flex-direction: column; gap: 20px; }
+  .stat-cards { flex: none; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 768px) {
-  .start-hero { padding-top: var(--space-2xl); }
-  .stat-cards { grid-template-columns: 1fr; gap: var(--space-sm); }
+  .start-hero { padding: 22px; }
+  .wb-cta-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .wb-cta { width: 100%; }
+  .wb-cta-reason { flex: auto; }
 }
 /* 窄屏（≤480）：hero 紧凑 + 统计双列小卡 */
 @media (max-width: 480px) {
-  .start-hero { padding: var(--space-xl) 8px var(--space-md); }
-  .hero-mark { width: 40px; height: 40px; font-size: 20px; margin-bottom: var(--space-sm); }
-  .hero-title { font-size: 22px; }
+  .start-hero { padding: 18px; border-radius: 18px; gap: 16px; }
+  .hero-main { gap: 14px; }
+  .hero-brand { gap: 10px; }
+  .hero-mark { width: 40px; height: 40px; font-size: 20px; border-radius: 12px; }
+  .hero-kicker { font-size: 10px; }
+  .hero-title { font-size: 24px; }
   .hero-sub { font-size: var(--fs-xs); }
-  .stat-cards { grid-template-columns: repeat(2, 1fr); }
+  .hero-actions { width: 100%; }
+  .hero-actions .btn { flex: 1 1 auto; }
+  .stat-cards { gap: 8px; }
+  .stat-card { padding: 12px 13px; border-radius: 14px; }
+  .stat-num { font-size: 24px; }
+  .stat-label { font-size: 11px; }
+  .quick-heading { gap: 10px; }
+  .quick-icon { width: 36px; height: 36px; border-radius: 10px; }
+  .quick-title { font-size: var(--fs-lg); }
 }
 </style>

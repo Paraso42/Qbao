@@ -2,6 +2,7 @@
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
 html, body { height: 100%; }
+html { color-scheme: light; }
 
 body {
   font-family: var(--font-family);
@@ -11,6 +12,7 @@ body {
   line-height: var(--lh-normal);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
 

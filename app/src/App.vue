@@ -73,11 +73,23 @@ onMounted(() => {
 #app-body { display: flex; flex: 1; overflow: hidden; }
 #main {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  padding: var(--space-3xl);
+  padding: clamp(22px, 3vw, 40px) clamp(22px, 3vw, 40px) 52px;
   max-width: var(--main-max-width);
   margin: 0 auto;
   width: 100%;
   font-size: var(--main-font-size, 16px);
+  background: var(--main-bg);
+  scrollbar-gutter: stable;
+}
+@media (max-width: 900px) {
+  #main { padding: var(--space-xl) var(--space-lg) calc(var(--space-2xl) + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 768px) {
+  #main { padding: var(--space-lg) var(--space-md) calc(var(--space-2xl) + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  #main { padding: var(--space-md) var(--space-md) calc(var(--space-xl) + env(safe-area-inset-bottom)); }
 }
 </style>

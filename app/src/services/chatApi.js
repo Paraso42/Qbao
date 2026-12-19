@@ -4,7 +4,7 @@
 // revoke / update-quiz / search，全部基于 fetchWithAuth。
 // /chat/upload 使用 FormData 'file' 字段；错误统一 readApiError。
 // ============================================================
-import { fetchWithAuth, readApiError, readApiErrorSafe, effectiveToken, getToken, clearStoredAuth } from './api'
+import { fetchWithAuth, readApiError, readApiErrorSafe, effectiveToken, getToken, clearStoredAuth, fireAuthStale } from './api'
 import { API_BASE } from '../core/env'
 
 // —— 会话 ——
@@ -109,7 +109,12 @@ export function uploadFile(file, opts) {
     }
     xhr.onload = async () => {
       if (xhr.status === 401) {
-        if (!tok || tok === getToken()) clearStoredAuth()
+        if (!tok || tok === getToken()) {
+          clearStoredAuth()
+          if (tok) fireAuthStale()
+        } else {
+          fireAuthStale()
+        }
         reject(new Error('登录已过期，请重新登录'))
         return
       }

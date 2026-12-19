@@ -155,11 +155,14 @@ describe('apiFetch / apiHandle / readApiErrorSafe (P2.3)', () => {
     await expect(mod.apiFetch('/x')).rejects.toThrow(/无法连接服务器/)
   })
 
-  it('apiFetch：401 清除登录态并返回 null（与 fetchWithAuth 一致）', async () => {
+  it('apiFetch：401 清除登录态并请求重建到门禁', async () => {
+    let staleFired = 0
+    mod.setAuthStaleHook(() => { staleFired++ })
     const res = await mod.apiFetch('/unauth')
     expect(res).toBeNull()
     expect(mod.getToken()).toBeNull()
     expect(storage.getItem('qbao_user')).toBeNull()
+    expect(staleFired).toBe(1)
   })
 
   it('apiHandle：非 2xx 抛后端 error；成功解析 json；空响应容错 {}', async () => {
@@ -231,13 +234,16 @@ describe('v3.37.1 会话令牌钉扎与 401 语境守卫', () => {
     delete globalThis.fetch
   })
 
-  it('401 且钉扎 == 活读（本页即登录上下文）→ 正常清理登出', async () => {
+  it('401 且钉扎 == 活读（本页即登录上下文）→ 清理登出并请求重建到门禁', async () => {
+    let staleFired = 0
+    mod.setAuthStaleHook(() => { staleFired++ })
     globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({}) })
     mod.pinToken('LIVE_TOK')
     const res = await mod.fetchWithAuth('/data')
     expect(res).toBeNull()
     expect(storage.getItem('qbao_user')).toBeNull()
     expect(storage.getItem('qbao_token')).toBeNull()
+    expect(staleFired).toBe(1)
     delete globalThis.fetch
   })
 })

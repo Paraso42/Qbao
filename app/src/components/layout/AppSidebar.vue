@@ -1,49 +1,47 @@
-<!-- 侧栏：科目树 + 导航区 + 账号区（DeepSeek 官方侧栏体系） -->
+<!-- 侧栏：科目树 + 导航区 + 账号区（操作收进行尾菜单，避免覆盖内容） -->
 <template>
   <aside id="sidebar" :class="{ 'mobile-open': ui.sidebarOpen }">
     <div id="sidebar-header">
       <h2>科目</h2>
-      <button class="btn btn-ghost btn-small" @click="addSubject"><Icon name="plus" :size="13" /> 科目</button>
+      <button class="side-add-btn" type="button" @click="addSubject"><Icon name="plus" :size="13" /> 科目</button>
     </div>
 
-    <div id="sidebar-body">
+    <div id="sidebar-body" @scroll.passive="closeRowMenu">
       <EmptyState v-if="subjects.list.length === 0" icon="book" title="暂无科目" hint="点击「+ 科目」开始" />
       <div v-else class="subject-list">
-        <div v-for="(s, sidx) in subjects.list" :key="s.id" class="subject-group" :class="{ collapsed: s.collapsed }">
+        <div v-for="s in subjects.list" :key="s.id" class="subject-group" :class="{ collapsed: s.collapsed }">
           <div class="subject-header" :class="{ active: s.id === data.state.currentSubjectId }" @click="toggleExpand(s.id)">
             <span class="subj-arrow" aria-hidden="true">
               <Icon name="chevron-down" :size="13" :class="{ rotated: s.collapsed }" />
             </span>
             <span class="subj-name">{{ s.name }}</span>
-            <span class="subj-count tabular-nums" title="查看科目总览" @click.stop="openDash(s.id)">{{ s.chapterIds.length }}</span>
-            <span class="subj-actions" @click.stop>
-              <button class="subj-btn" title="科目总览" @click="openDash(s.id)"><Icon name="chart" :size="13" /></button>
-              <button class="subj-btn" :disabled="sidx === 0" title="置顶" @click="subjects.moveToTop(s.id)"><Icon name="arrow-up" :size="13" /></button>
-              <button class="subj-btn" title="重命名" @click="renameSubject(s)"><Icon name="edit" :size="13" /></button>
-              <button class="subj-btn del" title="删除" @click="deleteSubject(s)"><Icon name="trash" :size="13" /></button>
-            </span>
+            <button class="subj-count tabular-nums" type="button" title="查看科目总览" @click.stop="openDash(s.id)">{{ s.chapterIds.length }}</button>
+            <button class="row-menu-btn" :class="{ open: isMenuOpen('subject', s.id) }" type="button"
+              aria-label="科目操作" aria-haspopup="menu" :aria-expanded="isMenuOpen('subject', s.id)"
+              @click.stop="toggleRowMenu('subject', s.id, $event)" @dblclick.stop>
+              <Icon name="more" :size="16" />
+            </button>
           </div>
 
           <div v-if="!s.collapsed" class="chapter-list">
-            <div v-for="(cid, cidx) in s.chapterIds" :key="cid">
+            <div v-for="cid in s.chapterIds" :key="cid">
               <div v-if="data.state.chapters[cid]" class="chapter-item" :class="{ active: cid === data.state.currentChapterId }" @click="selectChapter(cid)" @dblclick="renameChapter(cid)">
                 <div class="chapter-info">
                   <span class="chapter-name">{{ data.state.chapters[cid].name }}</span>
                   <span class="chapter-count tabular-nums">{{ chapterAnswered(cid) }}/{{ chapterTotal(cid) }} 题</span>
                   <span class="chapter-bar"><span class="chapter-bar-fill" :style="{ width: chapterPct(cid) + '%' }"></span></span>
                 </div>
-                <span class="ch-actions" @click.stop>
-                  <button class="ch-btn" :disabled="cidx === 0" title="置顶" @click="subjects.moveChapterToTop(s.id, cid)"><Icon name="arrow-up" :size="12" /></button>
-                  <button class="ch-btn" title="重命名" @click="renameChapter(cid)"><Icon name="edit" :size="12" /></button>
-                  <button class="ch-btn del" title="删除" @click="deleteChapter(cid)"><Icon name="trash" :size="12" /></button>
-                </span>
+                <button class="row-menu-btn" :class="{ open: isMenuOpen('chapter', cid) }" type="button"
+                  aria-label="章节操作" aria-haspopup="menu" :aria-expanded="isMenuOpen('chapter', cid)"
+                  @click.stop="toggleRowMenu('chapter', cid, $event)" @dblclick.stop>
+                  <Icon name="more" :size="16" />
+                </button>
               </div>
             </div>
-            <button class="btn-add-chapter" @click="addChapter(s.id)"><Icon name="plus" :size="11" /> 新建章节</button>
+            <button class="btn-add-chapter" type="button" @click="addChapter(s.id)"><Icon name="plus" :size="11" /> 新建章节</button>
           </div>
         </div>
       </div>
-
     </div>
 
     <div id="sidebar-footer">
@@ -52,6 +50,10 @@
         <span v-if="aiRunning > 0" class="ai-row-badge run">{{ aiRunning }}</span>
         <span class="ai-row-switch" @click.stop><Toggle :model-value="data.state.aiEnabled" @change="toggleAi" /></span>
       </div>
+      <button class="side-link feedback-row" type="button" aria-label="客服反馈" aria-haspopup="dialog" :aria-expanded="issues.panelOpen" @click.stop="openFeedback">
+        <span class="ai-label"><Icon name="chat" :size="14" /> 客服反馈</span>
+        <span v-if="issues.unreadCount > 0" class="side-unread-badge">{{ issues.unreadCount > 99 ? '99+' : issues.unreadCount }}</span>
+      </button>
       <div class="user-row" @click="ui.openUserCenter">
         <span class="user-avatar">
           <img v-if="avatarUrl" :src="avatarUrl" :alt="user.shortName" @error="avatarUrl = ''" />
@@ -62,16 +64,38 @@
     </div>
   </aside>
   <div class="sidebar-overlay" :class="{ active: ui.sidebarOpen }" @click="ui.toggleSidebar"></div>
+
+  <Teleport to="body">
+    <Transition name="row-menu">
+      <div v-if="rowMenu" ref="menuRef" class="row-menu" :style="{ top: rowMenu.y + 'px', left: rowMenu.x + 'px' }" role="menu" @click.stop>
+        <div class="row-menu-title">{{ rowMenu.name }}</div>
+        <template v-if="rowMenu.type === 'subject'">
+          <button class="row-menu-item" type="button" role="menuitem" @click="runMenuAction('dash')"><Icon name="chart" :size="14" /> 科目总览</button>
+          <button class="row-menu-item" type="button" role="menuitem" :disabled="!rowMenu.canTop" @click="runMenuAction('top')"><Icon name="arrow-up" :size="14" /> 置顶</button>
+          <button class="row-menu-item" type="button" role="menuitem" @click="runMenuAction('rename')"><Icon name="edit" :size="14" /> 重命名</button>
+          <div class="row-menu-sep"></div>
+          <button class="row-menu-item danger" type="button" role="menuitem" @click="runMenuAction('delete')"><Icon name="trash" :size="14" /> 删除科目</button>
+        </template>
+        <template v-else>
+          <button class="row-menu-item" type="button" role="menuitem" :disabled="!rowMenu.canTop" @click="runMenuAction('top')"><Icon name="arrow-up" :size="14" /> 置顶</button>
+          <button class="row-menu-item" type="button" role="menuitem" @click="runMenuAction('rename')"><Icon name="edit" :size="14" /> 重命名</button>
+          <div class="row-menu-sep"></div>
+          <button class="row-menu-item danger" type="button" role="menuitem" @click="runMenuAction('delete')"><Icon name="trash" :size="14" /> 删除章节</button>
+        </template>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useUiStore } from '../../stores/ui'
 import { useDataStore } from '../../stores/data'
 import { useSubjectStore } from '../../stores/subjects'
 import { useUserStore } from '../../stores/user'
 import { useQuizStore } from '../../stores/quiz'
 import { useAiStore } from '../../stores/ai'
+import { useIssuesStore } from '../../stores/issues'
 import Icon from '../ui/Icon.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import Toggle from '../ui/Toggle.vue'
@@ -84,6 +108,7 @@ const subjects = useSubjectStore()
 const user = useUserStore()
 const quiz = useQuizStore()
 const ai = useAiStore()
+const issues = useIssuesStore()
 
 const avatarUrl = ref(resolveMediaUrl((user.user && (user.user.avatarUrl || user.user.avatar)) || ''))
 watch(() => (user.user && (user.user.avatarUrl || user.user.avatar)) || '', (v) => { avatarUrl.value = resolveMediaUrl(v) })
@@ -146,6 +171,7 @@ async function deleteChapter(cid) {
 }
 
 function openDash(id) {
+  closeRowMenu()
   subjects.select(id)
   ui.showScreen('subject-dash')
 }
@@ -153,6 +179,7 @@ function toggleExpand(id) {
   subjects.toggleCollapse(id)
 }
 function selectChapter(cid) {
+  closeRowMenu()
   subjects.switchChapter(cid)
   ui.showScreen('start')
   quiz.restoreQuizFromServer(false)
@@ -160,14 +187,121 @@ function selectChapter(cid) {
 
 function onAiRowClick() {
   if (!data.state.aiEnabled) return
+  openAiQueue()
+}
+function openAiQueue() {
+  closeRowMenu()
   ai.openQueueDialog()
 }
-
 function toggleAi(v) {
+  closeRowMenu()
   data.state.aiEnabled = v
   data.saveState()
   ui.toast(v ? 'AI 出题已开启' : 'AI 出题已关闭', 'info')
 }
+function openFeedback() {
+  closeRowMenu()
+  ui.closeSidebar()
+  if (issues.panelOpen) issues.closePanel()
+  else issues.openPanel()
+}
+
+// 行尾操作菜单：用固定定位弹出，避免在侧栏内被裁切，也不会再覆盖行文字。
+const rowMenu = ref(null)
+const menuRef = ref(null)
+
+function isMenuOpen(type, id) {
+  return !!rowMenu.value && rowMenu.value.type === type && rowMenu.value.id === id
+}
+function closeRowMenu() {
+  rowMenu.value = null
+}
+async function toggleRowMenu(type, id, event) {
+  if (isMenuOpen(type, id)) {
+    closeRowMenu()
+    return
+  }
+  const rect = event.currentTarget.getBoundingClientRect()
+  if (type === 'subject') {
+    const idx = subjects.list.findIndex((s) => s.id === id)
+    if (idx < 0) return
+    rowMenu.value = {
+      type, id, name: subjects.list[idx].name, canTop: idx > 0,
+      x: Math.max(8, rect.right - 200), y: Math.round(rect.bottom + 6)
+    }
+  } else {
+    let subjectId = null
+    let chapter = null
+    let cidx = -1
+    for (const s of subjects.list) {
+      const i = s.chapterIds.indexOf(id)
+      if (i !== -1) {
+        subjectId = s.id
+        chapter = data.state.chapters[id]
+        cidx = i
+        break
+      }
+    }
+    if (!chapter) return
+    rowMenu.value = {
+      type, id, subjectId, name: chapter.name, canTop: cidx > 0,
+      x: Math.max(8, rect.right - 200), y: Math.round(rect.bottom + 6)
+    }
+  }
+  await nextTick()
+  const el = menuRef.value
+  if (el && rowMenu.value) {
+    const width = el.offsetWidth
+    const height = el.offsetHeight
+    let x = rect.right - width
+    let y = rect.bottom + 6
+    if (y + height > window.innerHeight - 8) y = rect.top - height - 6
+    rowMenu.value.x = Math.round(Math.min(Math.max(8, x), window.innerWidth - width - 8))
+    rowMenu.value.y = Math.round(Math.max(8, y))
+  }
+}
+function runMenuAction(action) {
+  const menu = rowMenu.value
+  if (!menu) return
+  closeRowMenu()
+  if (menu.type === 'subject') {
+    const s = data.state.subjects[menu.id]
+    if (!s) return
+    if (action === 'dash') openDash(menu.id)
+    else if (action === 'top') subjects.moveToTop(menu.id)
+    else if (action === 'rename') renameSubject(s)
+    else if (action === 'delete') deleteSubject(s)
+  } else {
+    if (action === 'top') subjects.moveChapterToTop(menu.subjectId, menu.id)
+    else if (action === 'rename') renameChapter(menu.id)
+    else if (action === 'delete') deleteChapter(menu.id)
+  }
+}
+
+function onDocumentClick(e) {
+  if (!rowMenu.value) return
+  if (menuRef.value && menuRef.value.contains(e.target)) return
+  closeRowMenu()
+}
+function onKeydown(e) {
+  if (e.key === 'Escape') closeRowMenu()
+}
+function onResize() {
+  closeRowMenu()
+}
+watch(() => ui.sidebarOpen, (open) => {
+  if (!open) closeRowMenu()
+})
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick)
+  document.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onResize)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocumentClick)
+  document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onResize)
+})
 </script>
 
 <style scoped>
@@ -185,121 +319,162 @@ function toggleAi(v) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-md) var(--space-lg);
+  padding: 16px 14px 12px 16px;
   border-bottom: 1px solid var(--border-light);
+  flex-shrink: 0;
 }
-#sidebar-header h2 { font-size: var(--fs-md); font-weight: 600; }
-#sidebar-body { flex: 1; overflow-y: auto; padding: var(--space-sm) var(--space-sm) var(--space-lg); }
+#sidebar-header h2 { font-size: var(--fs-md); font-weight: 650; letter-spacing: -0.01em; }
+.side-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.side-add-btn:hover { background: var(--color-primary); color: #fff; }
+#sidebar-body {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 8px 16px;
+}
 .subject-list { display: flex; flex-direction: column; gap: 2px; }
-.subject-group { border-radius: var(--radius-md); }
+.subject-group { border-radius: var(--radius-lg); }
+.subject-group + .subject-group {
+  margin-top: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-light);
+}
 .subject-header {
   position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  padding: 8px 10px;
+  min-height: 42px;
+  padding: 8px 6px 8px 8px;
   border-radius: var(--radius-md);
   cursor: pointer;
   color: var(--text-secondary);
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .subject-header:hover { background: var(--surface-hover); color: var(--text-primary); }
-.subject-header.active { background: var(--sidebar-active); color: var(--text-primary); }
+.subject-header.active { background: var(--surface-hover); color: var(--text-primary); }
+.subject-header.active .subj-arrow { color: var(--color-primary); }
+.subject-header.active .subj-name { font-weight: 600; }
 .subj-arrow { display: flex; color: var(--text-muted); transition: transform var(--transition-fast); }
 .subj-arrow .icon.rotated { transform: rotate(-90deg); }
 .subj-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .subj-count {
-  font-size: var(--fs-xs); color: var(--text-muted);
-  background: var(--surface-hover); border-radius: var(--radius-full);
-  padding: 0 7px; line-height: 17px; cursor: pointer; flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--surface-card);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 20px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 .subj-count:hover { color: var(--color-primary); background: var(--color-primary-light); }
-/* 悬停操作按钮绝对定位覆盖右侧，不产生任何布局位移 */
-.subj-actions {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: none;
-  gap: 2px;
-  background: inherit;
-  padding-left: 10px;
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-}
-.subject-header:hover .subj-actions { display: inline-flex; }
-.subj-btn, .ch-btn {
-  width: 26px; height: 26px;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-sm);
+.row-menu-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 8px;
   color: var(--text-muted);
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
-.subj-btn:hover, .ch-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
-.subj-btn.del:hover, .ch-btn.del:hover { color: var(--color-danger); background: var(--color-danger-light); }
-.subj-btn:disabled, .ch-btn:disabled { opacity: 0.3; cursor: default; }
-.chapter-list { padding-left: var(--space-lg); display: flex; flex-direction: column; gap: 2px; }
+.row-menu-btn:hover, .row-menu-btn.open { background: var(--surface-card); color: var(--text-primary); }
+.chapter-list {
+  margin: 4px 2px 3px 15px;
+  padding: 4px 0 2px 9px;
+  border-left: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
 .chapter-item {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 40px;
-  padding: 8px 10px;
+  min-height: 44px;
+  padding: 8px 6px 8px 10px;
   border-radius: var(--radius-md);
   cursor: pointer;
   color: var(--text-secondary);
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .chapter-item:hover { background: var(--surface-hover); color: var(--text-primary); }
-.chapter-item.active { background: var(--sidebar-active); color: var(--text-primary); }
-.chapter-item.active .chapter-name { color: var(--color-primary); font-weight: 500; }
+.chapter-item.active {
+  background: var(--sidebar-active);
+  color: var(--text-primary);
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
+.chapter-item.active .chapter-name { color: var(--color-primary); font-weight: 600; }
 .chapter-info { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 3px; }
 .chapter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chapter-count { font-size: 11px; color: var(--text-muted); }
-.chapter-bar { height: 2px; background: var(--surface-hover); border-radius: var(--radius-full); overflow: hidden; }
-.chapter-bar-fill { display: block; height: 100%; background: var(--color-primary); opacity: 0.55; border-radius: var(--radius-full); transition: width 0.4s ease; }
-.ch-actions {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: none;
-  gap: 2px;
-  flex-shrink: 0;
-  background: inherit;
-  padding-left: 10px;
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-}
-.chapter-item:hover .ch-actions { display: inline-flex; }
+.chapter-bar { height: 3px; background: var(--surface-card); border-radius: var(--radius-full); overflow: hidden; }
+.chapter-bar-fill { display: block; height: 100%; background: var(--color-primary); opacity: 0.8; border-radius: var(--radius-full); transition: width 0.4s ease; }
 .btn-add-chapter {
   width: 100%;
+  min-height: 34px;
+  margin-top: 2px;
   padding: 8px 10px;
+  border: 1px dashed var(--border-default);
   border-radius: var(--radius-md);
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: var(--fs-xs);
   text-align: left;
   display: flex;
   align-items: center;
   gap: 5px;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
-.btn-add-chapter:hover { background: var(--surface-hover); color: var(--color-primary); }
+.btn-add-chapter:hover { background: var(--color-primary-light); border-color: var(--color-primary); color: var(--color-primary); }
 
-#sidebar-footer { border-top: 1px solid var(--border-light); padding: var(--space-md) var(--space-sm) calc(var(--space-md) + env(safe-area-inset-bottom)); }
-.ai-row {
+#sidebar-footer {
+  border-top: 1px solid var(--border-light);
+  padding: 10px 8px calc(12px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.ai-row, .side-link {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: var(--space-sm);
-  padding: 8px 10px;
+  width: 100%;
+  padding: 9px 10px;
   border-radius: var(--radius-md);
+  text-align: left;
   cursor: default;
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .ai-row.ai-row-open { cursor: pointer; }
-.ai-row.ai-row-open:hover { background: var(--surface-hover); }
-.ai-label { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-secondary); flex: 1; }
-.ai-row-badge {
+.ai-row.ai-row-open:hover, .side-link:hover { background: var(--surface-hover); }
+.ai-label { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text-secondary); flex: 1; min-width: 0; }
+.side-link { color: var(--text-secondary); cursor: pointer; }
+.side-link .ai-label { flex: 1; }
+.ai-row-badge, .side-unread-badge {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -315,18 +490,20 @@ function toggleAi(v) {
 .user-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
+  margin-top: 6px;
+  padding: 10px 10px 6px;
+  border-top: 1px solid var(--border-light);
+  border-radius: 0;
   cursor: pointer;
   text-align: left;
 }
-.user-row:hover { background: var(--surface-hover); }
+.user-row:hover { background: var(--surface-hover); border-radius: var(--radius-md); }
 .user-row.login-cta { color: var(--color-primary); }
 .user-row.login-cta:hover { background: var(--color-primary-light); }
 .user-avatar {
-  width: 28px; height: 28px;
+  width: 30px; height: 30px;
   border-radius: 50%;
   background: var(--gradient-primary);
   color: #fff;
@@ -340,12 +517,54 @@ function toggleAi(v) {
 .user-name { font-size: var(--fs-sm); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 @keyframes pulse { 50% { opacity: 0.4; } }
 
+/* 行尾操作菜单 */
+.row-menu {
+  position: fixed;
+  width: 200px;
+  padding: 6px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  z-index: 9600;
+  transform-origin: top right;
+}
+.row-menu-title {
+  padding: 5px 9px 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  text-align: left;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.row-menu-item:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-primary); }
+.row-menu-item:disabled { opacity: 0.35; cursor: default; }
+.row-menu-item.danger { color: var(--color-danger); }
+.row-menu-item.danger:hover:not(:disabled) { background: var(--color-danger-light); color: var(--color-danger); }
+.row-menu-sep { height: 1px; margin: 5px 4px; background: var(--border-light); }
+.row-menu-enter-active, .row-menu-leave-active { transition: opacity 0.12s ease, transform 0.12s ease; }
+.row-menu-enter-from, .row-menu-leave-to { opacity: 0; transform: translateY(-4px) scale(0.98); }
+
 .sidebar-overlay { display: none; }
 @media (max-width: 900px) {
   #sidebar {
     position: fixed;
     left: 0;
     top: var(--topbar-height);
+    width: min(86vw, 320px);
     height: calc(100dvh - var(--topbar-height));
     z-index: var(--z-sidebar);
     transform: translateX(-100%);
@@ -364,8 +583,16 @@ function toggleAi(v) {
     transition: opacity 0.3s ease;
   }
   .sidebar-overlay.active { opacity: 1; pointer-events: auto; }
-  .subj-actions, .ch-actions { position: static; transform: none; display: inline-flex; padding-left: 0; }
-  .subj-count { display: none; }
-  .subj-btn, .ch-btn { width: 30px; height: 30px; }
+  .row-menu-item { min-height: 40px; }
+}
+@media (max-width: 480px) {
+  #sidebar-header { padding: 14px 12px 10px 14px; }
+  #sidebar-body { padding: 8px 6px 14px; }
+  .side-add-btn { height: 30px; }
+  .subject-header { min-height: 44px; }
+  .chapter-item { min-height: 46px; }
+  .row-menu-btn { width: 32px; height: 32px; }
+  .row-menu-item { min-height: 42px; padding: 10px 9px; }
+  .btn-add-chapter { min-height: 40px; }
 }
 </style>

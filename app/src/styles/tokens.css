@@ -1,33 +1,35 @@
 /* ============================================================
-   Qbao Design Tokens v5 — 对齐 DeepSeek 官方 --dsw-* 色板
-   参考：deepseek-ai/deepseek-harness packages/client/ui-theme design-platform.css
+   Qbao Design Tokens v6 — 清透蓝白 · 轻量学习工作台
+   保留 DeepSeek 蓝的品牌连续性，新增柔和画布、分层卡片与更大的圆角体系。
    ============================================================ */
 :root {
   /* === Primary（DeepSeek Blue 官方色阶） === */
   --color-primary: #4176E6;
   --color-primary-hover: #679EFE;
   --color-primary-active: #4868B2;
-  --color-primary-light: #EDF3FE;
-  --color-primary-focus: rgba(65, 118, 230, 0.28);
-  --gradient-primary: linear-gradient(135deg, #4176E6 0%, #679EFE 100%);
+  --color-primary-light: #EEF4FF;
+  --color-primary-focus: rgba(65, 118, 230, 0.24);
+  --gradient-primary: linear-gradient(135deg, #3F73E4 0%, #70A2FA 100%);
 
-  /* === Neutrals（亮色：官方 neutral-bluish 系） === */
-  --surface-bg: #FFFFFF;
+  /* === Neutrals（亮色：柔和蓝灰画布 / 纯白内容层） === */
+  --surface-bg: #F4F6FA;
   --surface-card: #FFFFFF;
-  --surface-hover: #F1F3F5;
+  --surface-hover: #F1F4F9;
   --surface-raised: #FFFFFF;
-  --surface-panel: #F9FAFB;
+  --surface-panel: #F8FAFD;
+  --topbar-bg: rgba(255, 255, 255, 0.92);
+  --main-bg: radial-gradient(1100px 440px at 50% -180px, rgba(65, 118, 230, 0.10), transparent 72%), var(--surface-bg);
 
-  /* === Border（alpha 黑，克制） === */
-  --border-light: rgba(0, 0, 0, 0.06);
-  --border-default: rgba(0, 0, 0, 0.12);
-  --border-strong: rgba(0, 0, 0, 0.16);
+  /* === Border（蓝灰 alpha，克制但可辨） === */
+  --border-light: rgba(15, 23, 42, 0.07);
+  --border-default: rgba(15, 23, 42, 0.11);
+  --border-strong: rgba(15, 23, 42, 0.18);
 
   /* === Text（亮色） === */
-  --text-primary: #0F1115;
-  --text-secondary: #61666B;
-  --text-muted: #818588;
-  --text-faint: #ADB2B8;
+  --text-primary: #161B25;
+  --text-secondary: #566071;
+  --text-muted: #747E8E;
+  --text-faint: #A4ADBB;
   --text-inverse: #FFFFFF;
 
   /* === Semantic（官方语义色） === */
@@ -46,25 +48,25 @@
   --status-muted: #ADB2B8;
   --status-queued: #F59E0B;
 
-  /* === Sidebar（官方侧栏体系） === */
-  --sidebar-bg: #F9FAFB;
-  --sidebar-active: #EBEEF2;
-  --sidebar-accent: #E4EDFD;
+  /* === Sidebar（轻量导航层） === */
+  --sidebar-bg: #FBFCFE;
+  --sidebar-active: #ECF3FF;
+  --sidebar-accent: #E0EBFE;
 
-  /* === Radius（4-6-8-12 体系） === */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
+  /* === Radius（6-10-12-16 体系，更柔和的现代界面） === */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-full: 9999px;
-  --radius-btn: 6px;
-  --radius-card: 8px;
-  --radius-modal: 12px;
+  --radius-btn: 10px;
+  --radius-card: 14px;
+  --radius-modal: 18px;
 
-  /* === Shadows（轻、克制） === */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.06);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.1);
+  /* === Shadows（分层但含蓄） === */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
   --shadow-glow: 0 0 0 3px var(--color-primary-focus);
 
   /* === Motion === */
@@ -88,9 +90,9 @@
   --lh-relaxed: 1.8;
 
   /* === Layout === */
-  --topbar-height: 52px;
-  --sidebar-width: 264px;
-  --main-max-width: 960px;
+  --topbar-height: 56px;
+  --sidebar-width: 280px;
+  --main-max-width: 1120px;
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 12px;
@@ -128,11 +130,13 @@ html.dark-mode {
   --color-primary-light: rgba(103, 158, 254, 0.16);
   --color-primary-focus: rgba(103, 158, 254, 0.35);
 
-  --surface-bg: #151517;
-  --surface-card: #232324;
-  --surface-hover: #2C2C2E;
-  --surface-raised: #2C2C2E;
-  --surface-panel: #1B1B1C;
+  --surface-bg: #0F1115;
+  --surface-card: #1B1D23;
+  --surface-hover: #262A33;
+  --surface-raised: #242831;
+  --surface-panel: #15181E;
+  --topbar-bg: rgba(20, 23, 29, 0.92);
+  --main-bg: radial-gradient(1100px 440px at 50% -180px, rgba(103, 158, 254, 0.10), transparent 72%), var(--surface-bg);
 
   --border-light: rgba(255, 255, 255, 0.06);
   --border-default: rgba(255, 255, 255, 0.12);
@@ -148,11 +152,11 @@ html.dark-mode {
   --color-danger-light: rgba(239, 68, 68, 0.14);
   --color-warning-light: rgba(245, 158, 11, 0.14);
 
-  --sidebar-bg: #1B1B1C;
-  --sidebar-active: #232324;
-  --sidebar-accent: #34415B;
+  --sidebar-bg: #13151A;
+  --sidebar-active: rgba(103, 158, 254, 0.14);
+  --sidebar-accent: #2D3E5A;
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.6), 0 4px 14px rgba(0, 0, 0, 0.4);
 }

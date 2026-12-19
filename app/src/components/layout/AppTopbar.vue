@@ -2,9 +2,11 @@
 <template>
   <header id="topbar">
     <button class="tb-icon-btn" aria-label="菜单" @click="ui.toggleSidebar"><Icon name="menu" :size="20" /></button>
-    <span class="tb-brand">Qbao</span>
+    <span class="tb-brand" role="img" aria-label="Qbao">
+      <span class="tb-brand-mark" aria-hidden="true">Q</span>
+      <span class="tb-wordmark">Qbao</span>
+    </span>
     <NoticeBar />
-    <div class="tb-spacer"></div>
 
     <span class="tb-pill" :class="syncClass" :title="sync.label">
       <span class="tb-pill-dot"></span><span class="tb-label">{{ syncShort }}</span>
@@ -69,42 +71,62 @@ function onChatClick() {
 <style scoped>
 #topbar {
   height: var(--topbar-height);
-  background: var(--surface-card);
+  background: var(--topbar-bg);
   border-bottom: 1px solid var(--border-light);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.02);
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
-  padding: 0 var(--space-lg);
+  gap: 10px;
+  padding: 0 20px;
   flex-shrink: 0;
   font-size: var(--topbar-font-size, 14px);
 }
 .tb-icon-btn {
   display: none;
-  width: 40px; height: 40px;
+  width: 38px; height: 38px;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
-.tb-icon-btn:hover { background: var(--surface-hover); }
+.tb-icon-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
 .tb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  line-height: 1;
+}
+.tb-brand-mark {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--gradient-primary);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  box-shadow: 0 6px 14px rgba(65, 118, 230, 0.26);
+}
+.tb-wordmark {
   font-size: var(--fs-lg);
   font-weight: 700;
-  letter-spacing: -0.3px;
-  background: var(--gradient-primary);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
-.tb-spacer { flex: 1; }
 .tb-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
+  padding: 4px 10px;
   border-radius: var(--radius-full);
   font-size: var(--fs-xs);
   color: var(--text-muted);
   background: var(--surface-hover);
   cursor: default;
+  flex-shrink: 0;
 }
 .tb-pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--status-muted); }
 .tb-pill.online .tb-pill-dot { background: var(--status-ok); }
@@ -113,17 +135,19 @@ function onChatClick() {
 .tb-item {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 6px 10px;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
   transition: background var(--transition-fast), color var(--transition-fast);
   white-space: nowrap;
   position: relative;
+  flex-shrink: 0;
 }
 .tb-item:hover { background: var(--surface-hover); color: var(--text-primary); }
 .tb-avatar {
-  width: 26px; height: 26px;
+  width: 28px; height: 28px;
   border-radius: 50%;
   background: var(--gradient-primary);
   color: #fff;
@@ -160,12 +184,24 @@ function onChatClick() {
   font-weight: 500;
 }
 .tb-ai:hover { background: var(--color-primary); color: #fff; }
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   .tb-icon-btn { display: inline-flex; align-items: center; justify-content: center; }
+}
+@media (max-width: 768px) {
+  #topbar { padding: 0 16px; }
   .tb-pill { display: none; }
-  .tb-item { padding: 8px; min-width: 40px; justify-content: center; }
+  .tb-item { padding: 8px; min-width: 40px; }
   .tb-label { display: none; }
   .tb-ai { padding: 6px 10px; }
   .tb-ai .tb-label { display: inline; }
+}
+@media (max-width: 600px) {
+  #topbar { padding: 0 12px; gap: 8px; }
+  .tb-wordmark { display: none; }
+  .tb-brand-mark { width: 30px; height: 30px; border-radius: 9px; font-size: 17px; }
+  .tb-icon-btn { width: 36px; height: 36px; }
+  .tb-item { width: 36px; height: 36px; min-width: 36px; padding: 0; }
+  .tb-avatar { width: 26px; height: 26px; }
+  .tb-ai { padding: 5px 8px; }
 }
 </style>

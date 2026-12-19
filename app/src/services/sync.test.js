@@ -265,6 +265,24 @@ describe('mergeStates', () => {
     expect(m.history.map((h) => h.id)).toEqual(['h1', 'h9', 'h2'])
   })
 
+  it('subjectOrder 与科目实体一起取并集，云端/本地独有科目都不被隐藏', () => {
+    const local = {
+      subjects: { s2: { id: 's2', name: '本地科目', chapterIds: [] } },
+      subjectOrder: ['s2'],
+    }
+    const cloud = {
+      subjects: {
+        s1: { id: 's1', name: '云端科目', chapterIds: [] },
+        s2: { id: 's2', name: '旧名', chapterIds: [] },
+      },
+      subjectOrder: ['s1', 'ghost'],
+    }
+    const m = mergeStates(local, cloud).state
+    expect(m.subjects.s1).toBeTruthy()
+    expect(m.subjectOrder).toEqual(['s2', 's1'])
+    expect(m.subjectOrder).toEqual(expect.arrayContaining(Object.keys(m.subjects)))
+  })
+
   it('章节级并集：多端并发出题不丢失任何一端题目', () => {
     const qA = { id: 1, question: 'A题目', type: 'single', options: ['a', 'b', 'c', 'd'], answer: 0, tag: 'x', strategy: 'new', explanation: '' }
     const qB = { id: 1, question: 'B题目', type: 'single', options: ['a', 'b', 'c', 'd'], answer: 1, tag: 'x', strategy: 'new', explanation: '' }

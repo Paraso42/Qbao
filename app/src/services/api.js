@@ -119,6 +119,10 @@ export async function fetchWithAuth(path, options = {}) {
     // 若档案已被其他标签页换到别的账号，绝不清理（会把别人登出），而是触发整页重建
     if (!tok || tok === getToken()) {
       clearStoredAuth()
+      // 本页就是登录上下文时，清掉本地凭证后立刻整页重建到门禁。
+      // 之前只清存储、Pinia 的 isOnline 仍是 true，会带着业务界面和本地数据
+      // 停留到下一次 401 才跳登录，未登录用户有一段可操作窗口。
+      if (tok) fireAuthStale()
     } else {
       fireAuthStale()
     }
@@ -213,8 +217,12 @@ export async function apiFetch(path, opts = {}) {
     // 与 fetchWithAuth 相同语义：只有「本页即登录上下文」（钉扎令牌 == 档案活读令牌）
     // 才清登出；否则触发整页重建，绝不清掉其它标签页的登录态。
     const t = effectiveToken()
-    if (!t || t === getToken()) clearStoredAuth()
-    else fireAuthStale()
+    if (!t || t === getToken()) {
+      clearStoredAuth()
+      if (t) fireAuthStale()
+    } else {
+      fireAuthStale()
+    }
     return null
   }
   return res

@@ -193,14 +193,17 @@ module.exports = function (app) {
   app.get('/api/v1/chat/users/search', validate({ query: chatUserSearchQuerySchema }), requireAuth, asyncHandler(async (req, res) => {
     const q = (req.query.q || '').trim();
     if (!q) return res.json({ users: [] });
+    // 用户输入里的 %/_ 必须按字面匹配。此前直接拼进 LIKE 模式，
+    // 搜一个 % 就能枚举全站用户；用 ! 作转义符避免反斜杠的方言差异。
+    const escapedQ = q.replace(/[!%_]/g, '!$&');
 
     const result = await pool.query(
       `SELECT id, username, display_name, avatar_url, last_seen_at
        FROM users
-       WHERE id != $1 AND (username ILIKE $2 OR display_name ILIKE $2)
-       ORDER BY CASE WHEN username ILIKE $2 THEN 0 ELSE 1 END, username
+       WHERE id != $1 AND (username ILIKE $2 ESCAPE '!' OR display_name ILIKE $2 ESCAPE '!')
+       ORDER BY CASE WHEN username ILIKE $2 ESCAPE '!' THEN 0 ELSE 1 END, username
        LIMIT 20`,
-      [req.userId, '%' + q + '%']
+      [req.userId, '%' + escapedQ + '%']
     );
     res.json({ users: result.rows });
   }));
@@ -316,24 +319,31 @@ module.exports = function (app) {
       );
       if (rel.rows.length === 0) throw new ApiError(404, '好友关系不存在');
 
+      // 找出双方都在、且恰好只有这两人的全部直聊（历史竞态可能留下多个）。
+      // 旧逻辑只移除主动删除方的成员记录，对方会留下一个只有自己的“幽灵会话”
+      // 并继续收发消息，和“聊天记录将被移除”的提示也不一致。
       const roomResult = await client.query(
-        `SELECT crm.room_id
-         FROM chat_room_members crm
-         JOIN chat_rooms cr ON crm.room_id = cr.id
-         WHERE cr.type = 'direct' AND crm.user_id IN ($1, $2)
-         GROUP BY crm.room_id
-         HAVING COUNT(*) = 2`,
+        `SELECT cr.id AS room_id
+         FROM chat_rooms cr
+         JOIN chat_room_members crm ON crm.room_id = cr.id
+         WHERE cr.type = 'direct'
+         GROUP BY cr.id
+         HAVING COUNT(*) = 2
+            AND COUNT(*) FILTER (WHERE crm.user_id IN ($1, $2)) = 2`,
         [req.userId, req.params.friendId]
       );
 
-      await client.query('DELETE FROM friendships WHERE id = $1', [rel.rows[0].id]);
+      // 一并清掉这对用户之间的历史申请/好友行，避免并发遗留的重复行继续生效。
+      await client.query(
+        'DELETE FROM friendships WHERE (user_id = $1 AND friend_id = $2) OR (user_id = $2 AND friend_id = $1)',
+        [req.userId, req.params.friendId]
+      );
       if (roomResult.rows.length > 0) {
-        const roomId = roomResult.rows[0].room_id;
+        // 会话删除经外键级联清掉成员与消息，不再留下单人直聊。
         await client.query(
-          "INSERT INTO chat_messages (room_id, user_id, content, msg_type) VALUES ($1, $2, '好友关系已解除', 'text')",
-          [roomId, req.userId]
+          'DELETE FROM chat_rooms WHERE id = ANY($1::int[])',
+          [roomResult.rows.map((row) => row.room_id)]
         );
-        await client.query('DELETE FROM chat_room_members WHERE room_id = $1 AND user_id = $2', [roomId, req.userId]);
       }
       await client.query('COMMIT');
       res.json({ deleted: true });
@@ -506,13 +516,42 @@ module.exports = function (app) {
     const userResult = await pool.query('SELECT display_name FROM users WHERE id = $1', [req.userId]);
     const inviterName = userResult.rows[0] ? userResult.rows[0].display_name : '用户';
 
+    const targetIds = Array.from(new Set(req.body.userIds)).filter((uid) => uid !== req.userId);
+    if (targetIds.length === 0) return res.json({ added: 0 });
+
+    // 已在群里的成员直接跳过（即使后来解除好友，也不影响其群成员身份）；
+    // 真正要新加入的人必须是邀请人的好友。此前这里只检查了存在性，
+    // 任意群成员都能凭 user id 把陌生人/不存在用户塞进群聊，且后者会触发 500。
+    const existingResult = await pool.query(
+      'SELECT user_id FROM chat_room_members WHERE room_id = $1 AND user_id = ANY($2::int[])',
+      [req.params.roomId, targetIds]
+    );
+    const existingIds = new Set(existingResult.rows.map((row) => row.user_id));
+    const inviteIds = targetIds.filter((uid) => !existingIds.has(uid));
+
+    let invitedNames = new Map();
+    if (inviteIds.length > 0) {
+      const friendResult = await pool.query(
+        `SELECT u.id, u.display_name
+         FROM users u
+         JOIN friendships f ON f.status = 'accepted'
+           AND ((f.user_id = $1 AND f.friend_id = u.id) OR (f.friend_id = $1 AND f.user_id = u.id))
+         WHERE u.id = ANY($2::int[])`,
+        [req.userId, inviteIds]
+      );
+      invitedNames = new Map(friendResult.rows.map((row) => [row.id, row.display_name]));
+      if (inviteIds.some((uid) => !invitedNames.has(uid))) {
+        throw new ApiError(422, '只能邀请好友加入群聊');
+      }
+    }
+
     const addedNames = [];
-    for (const uid of req.body.userIds) {
-      const exists = await pool.query('SELECT 1 FROM chat_room_members WHERE room_id = $1 AND user_id = $2', [req.params.roomId, uid]);
-      if (exists.rows.length > 0) continue;
-      await pool.query('INSERT INTO chat_room_members (room_id, user_id) VALUES ($1, $2)', [req.params.roomId, uid]);
-      const nameResult = await pool.query('SELECT display_name FROM users WHERE id = $1', [uid]);
-      addedNames.push(nameResult.rows[0] ? nameResult.rows[0].display_name : ('用户#' + uid));
+    for (const uid of inviteIds) {
+      const inserted = await pool.query(
+        'INSERT INTO chat_room_members (room_id, user_id) VALUES ($1, $2) ON CONFLICT (room_id, user_id) DO NOTHING RETURNING user_id',
+        [req.params.roomId, uid]
+      );
+      if (inserted.rowCount > 0) addedNames.push(invitedNames.get(uid) || ('用户#' + uid));
     }
 
     if (addedNames.length > 0) {

@@ -222,6 +222,22 @@ export function mergeStates(localState, cloudState) {
     })
     m.subjects = c
   }
+  // subjectOrder：和 subjects 一样取并集。之前只合并了科目实体、没补顺序数组，
+  // 云端独有科目会变成“有记录但不在侧栏顺序里”的孤儿，界面直接看不到。
+  {
+    const mergedIds = new Set(Object.keys(m.subjects || {}))
+    const order = []
+    const push = (id) => {
+      if (mergedIds.has(id) && !order.includes(id)) order.push(id)
+    }
+    const candidates = [
+      ...(Array.isArray(L.subjectOrder) ? L.subjectOrder : []),
+      ...(Array.isArray(m.subjectOrder) ? m.subjectOrder : []),
+      ...mergedIds,
+    ]
+    candidates.forEach(push)
+    m.subjectOrder = order
+  }
   // chapterMaterials：资料元数据并集（云端在前、本地补漏，按章节内 id 去重）（T9）
   if (L.chapterMaterials || m.chapterMaterials) {
     m.chapterMaterials = mergeChapterMaterials(L.chapterMaterials, m.chapterMaterials)
