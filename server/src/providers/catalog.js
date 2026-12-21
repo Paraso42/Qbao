@@ -8,14 +8,18 @@
 const AI_PROVIDER_CATALOG = {
   ecnu: {
     id: 'ecnu',
-    name: 'ECNU (华师大)',
+    name: 'ChatECNU（华师大）',
+    description: '华东师范大学官方模型服务。个人项目不接入学校 OA，使用学校开放平台的 API Key 即可调用。',
     apiStyle: 'openai-compatible',
     authStyle: 'bearer',
     baseUrl: 'https://chat.ecnu.edu.cn/open/api/v1',
     supportsCustomBaseUrl: false,
-    // 2026-12：ChatECNU 当前对话模型收敛为 ecnu-max（DeepSeek Flash 系列旗舰）
-    // 与 ecnu-plus（Qwen 系列通用模型）。官方均支持图像理解、结构化输出与思考模式；
-    // ecnu-max 当前为 512K 输入 / 256K 输出，ecnu-plus 为 256K 输入 / 128K 输出。
+    keyHelpUrl: 'https://aiconsole.ecnu.edu.cn/#/api-key',
+    docsUrl: 'https://developer.ecnu.edu.cn/vitepress/llm/model.html',
+    // 2026-12-21 核对官方开发者文档：当前对话模型收敛为 ecnu-max
+    // （DeepSeek-V4.1-Flash-1214）与 ecnu-plus（Qwen4-35B-A3B）。
+    // 两者均支持图像理解、结构化输出与思考模式，上下文 512K / 输出上限 256K。
+    // 思考强度：max 为 low/high/max，plus 为 low/high/xhigh。
     // 历史名称 ecnu-turbo 仍作为 ecnu-plus 的兼容别名保留，避免旧配置失效。
     capabilities: {
       streaming: true,
@@ -29,24 +33,10 @@ const AI_PROVIDER_CATALOG = {
     defaults: { temperature: 0.7, maxTokens: 4096 },
     models: [
       {
-        id: 'ecnu-plus',
-        name: 'ecnu-plus（通用）',
-        description: 'Qwen 系列通用模型，兼顾效果、成本与响应速度',
-        streaming: true,
-        jsonSchema: true,
-        jsonObject: true,
-        vision: true,
-        thinking: true,
-        reasoningEfforts: ['low', 'medium', 'xhigh'],
-        defaultReasoningEffort: 'medium',
-        context: 262144,
-        maxOutput: 131072,
-        concurrency: 5,
-      },
-      {
         id: 'ecnu-max',
-        name: 'ecnu-max（旗舰）',
-        description: 'DeepSeek Flash 系列旗舰模型，适合高质量复杂任务',
+        name: 'ecnu-max（旗舰 · 推荐）',
+        description: 'DeepSeek Flash 系列（DeepSeek-V4.1-Flash-1214），能力更强，适合复杂资料与高质量出题；额度消耗高于 ecnu-plus',
+        recommended: true,
         streaming: true,
         jsonSchema: true,
         jsonObject: true,
@@ -59,19 +49,35 @@ const AI_PROVIDER_CATALOG = {
         concurrency: 3,
       },
       {
-        id: 'ecnu-turbo',
-        name: 'ecnu-turbo（旧别名）',
-        description: 'ecnu-plus 的历史兼容别名',
-        aliasOf: 'ecnu-plus',
+        id: 'ecnu-plus',
+        name: 'ecnu-plus（通用 · 更省额度）',
+        description: 'Qwen 系列模型（Qwen4-35B-A3B），响应快、额度消耗更省，适合日常出题',
         streaming: true,
         jsonSchema: true,
         jsonObject: true,
         vision: true,
         thinking: true,
-        reasoningEfforts: ['low', 'medium', 'xhigh'],
-        defaultReasoningEffort: 'medium',
-        context: 262144,
-        maxOutput: 131072,
+        reasoningEfforts: ['low', 'high', 'xhigh'],
+        defaultReasoningEffort: 'high',
+        context: 524288,
+        maxOutput: 262144,
+        concurrency: 5,
+      },
+      {
+        id: 'ecnu-turbo',
+        name: 'ecnu-turbo（旧版兼容）',
+        description: 'ecnu-plus 的历史兼容别名，仅保留给旧配置',
+        aliasOf: 'ecnu-plus',
+        legacy: true,
+        streaming: true,
+        jsonSchema: true,
+        jsonObject: true,
+        vision: true,
+        thinking: true,
+        reasoningEfforts: ['low', 'high', 'xhigh'],
+        defaultReasoningEffort: 'high',
+        context: 524288,
+        maxOutput: 262144,
         concurrency: 5,
       },
     ],
@@ -161,10 +167,13 @@ function getAllProviderCatalogEntries() {
   return Object.values(AI_PROVIDER_CATALOG).map((provider) => ({
     id: provider.id,
     name: provider.name,
+    description: provider.description || '',
     apiStyle: provider.apiStyle,
     authStyle: provider.authStyle,
     baseUrl: provider.baseUrl,
     supportsCustomBaseUrl: provider.supportsCustomBaseUrl,
+    keyHelpUrl: provider.keyHelpUrl || '',
+    docsUrl: provider.docsUrl || '',
     capabilities: { ...provider.capabilities },
     defaults: { ...provider.defaults },
     models: provider.models.map((model) => ({ ...model })),

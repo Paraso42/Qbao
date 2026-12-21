@@ -35,6 +35,33 @@
       </EmptyState>
     </div>
 
+    <!-- 新手引导放在章节判断之外：全新用户还没有科目/章节时（AI 已默认开启），
+         也能第一时间看到「AI 出题还差 API Key」，而不是先猜设置在哪里。 -->
+    <div v-if="aiEnabled && (aiKeyMissing || aiKeyInvalid)" class="card chat-setup-card" :class="{ 'chat-setup-card-invalid': aiKeyInvalid }">
+      <div class="chat-setup-main">
+        <span class="chat-setup-icon" aria-hidden="true"><Icon :name="aiKeyInvalid ? 'warning' : 'sparkle'" :size="20" /></span>
+        <div class="chat-setup-copy">
+          <span class="chat-setup-eyebrow">AI 出题 · 还差一步</span>
+          <h3>{{ aiKeyInvalid ? 'API Key 需要更新' : (isChatEcnProvider ? '配置你的 ChatECNU API Key' : '填写 AI API Key') }}</h3>
+          <p v-if="aiKeyInvalid">{{ ai.keyCheck.message || '当前 API Key 无法使用，请重新检查或替换。' }}</p>
+          <p v-else-if="isChatEcnProvider">Qbao 是个人项目，没有接入学校 OA，不能像 EduWork 一样一键配置。到学校开放平台复制一次自己的 API Key 即可开始；Qbao 不会索取或保存你的学校账号密码。</p>
+          <p v-else>当前使用 {{ providerName }}。请先到设置中填写对应的 API Key，再回来开始出题。</p>
+          <ol v-if="isChatEcnProvider" class="chat-setup-steps">
+            <li>打开学校开放平台</li>
+            <li>复制 API Key</li>
+            <li>回到 Qbao 粘贴并测试</li>
+          </ol>
+        </div>
+      </div>
+      <div class="chat-setup-actions">
+        <button class="btn btn-primary btn-small" @click="openKeyGuide">
+          <Icon :name="isChatEcnProvider ? 'sparkle' : 'settings'" :size="14" />
+          {{ isChatEcnProvider ? (aiKeyInvalid ? '重新配置 ChatECNU' : '配置 ChatECNU') : '前往设置' }}
+        </button>
+        <a v-if="isChatEcnProvider" class="chat-setup-link" :href="CHAT_ECNU.keyUrl" target="_blank" rel="noopener noreferrer">先获取 API Key</a>
+      </div>
+    </div>
+
     <template v-if="ch">
       <!-- AI 服务不可用：持久化警告条（一次性事件才用 toast） -->
       <div v-if="aiEnabled && ai.providersError" class="ai-warn">
@@ -57,8 +84,8 @@
         </div>
         <div class="quick-action">
           <div class="wb-cta-row">
-            <button class="btn btn-primary wb-cta" :disabled="!primaryAction.enabled" @click="onPrimaryAction">
-              <Icon :name="primaryAction.icon" :size="15" /> {{ primaryAction.label }}
+            <button class="btn btn-primary wb-cta" :disabled="!primaryAction.enabled || checkingKey" @click="onPrimaryAction">
+              <Icon :name="checkingKey ? 'refresh' : primaryAction.icon" :size="15" :class="{ 'setup-spinning': checkingKey }" /> {{ checkingKey ? '检查 API Key…' : primaryAction.label }}
             </button>
             <p v-if="primaryAction.reason" class="wb-cta-reason">{{ primaryAction.reason }}</p>
           </div>
@@ -94,7 +121,7 @@
 </template>
 
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useDataStore } from '../stores/data'
 import { useSubjectStore } from '../stores/subjects'
 import { useUiStore } from '../stores/ui'
@@ -103,6 +130,7 @@ import { useAiStore } from '../stores/ai'
 import { useUserStore } from '../stores/user'
 import { usePointsStore } from '../stores/points'
 import { generatePromptText } from '../services/strategy'
+import { CHAT_ECNU } from '../services/chatecnu'
 import { chapterQuestionTotal } from '../services/chapterStats'
 import { buildChapterStats } from '../services/subjectStats'
 import { derivePrimaryAction } from '../services/startActions'
@@ -123,6 +151,17 @@ const hasSubject = computed(() => subjects.list.length > 0)
 const ch = computed(() => data.getCh())
 const aiEnabled = computed(() => data.state.aiEnabled === true)
 const strategy = computed(() => (ch.value ? data.getChStrategy(ch.value.id) : null))
+const currentProviderId = computed(() => (ai.aiConfig && ai.aiConfig.provider) || 'ecnu')
+const isChatEcnProvider = computed(() => currentProviderId.value === 'ecnu')
+const providerName = computed(() => {
+  const p = ai.getProvider(currentProviderId.value)
+  return (p && p.name) || currentProviderId.value
+})
+// 出题前预检的响应式状态。hasKeyForProvider 会读 keyRevision，保存 Key 后立即刷新。
+const aiKeyMissing = computed(() => aiEnabled.value && !ai.hasKeyForProvider(currentProviderId.value))
+const aiKeyInvalid = computed(() => aiEnabled.value && ai.keyCheck &&
+  ai.keyCheck.provider === currentProviderId.value && ai.keyCheck.state === 'invalid')
+const checkingKey = ref(false)
 
 // 题量口径：有轮次（quizSets）时按各轮题数之和（题库按轮次展示），旧章节回退题库数组
 const count = computed(() => chapterQuestionTotal(ch.value))
@@ -187,6 +226,17 @@ function onPrimaryAction() {
   generate()
 }
 
+function openKeyGuide() {
+  if (isChatEcnProvider.value) {
+    ui.openAiSetup({
+      reason: 'card',
+      message: aiKeyInvalid.value && ai.keyCheck ? ai.keyCheck.message : '',
+    })
+  } else {
+    ui.openSettings('aiconfig')
+  }
+}
+
 // 查看报告入口移除后，答完轮次由本监视器后台补发最终结算（幂等）：
 // 原“查看报告”承担“服务端 in_progress 残留会锁死开始出题”的兜底，现自动触发
 watch(setFinished, (v) => {
@@ -237,9 +287,26 @@ watch(
   () => { points.loadQuota(); points.refreshBalance() }
 )
 
-function generate() {
-  if (!ch.value || !strategy.value) return
-  ai.enqueueGenerate(ch.value.id, { ...strategy.value.typeCounts })
+async function generate() {
+  if (!ch.value || !strategy.value || checkingKey.value) return
+  checkingKey.value = true
+  try {
+    // 空白/失效 Key 在任务入队前拦住：给出可操作的引导，避免被上游 401
+    // 或本地 apiFetch 误判成「登录已过期」。
+    const check = await ai.validateKeyForGeneration()
+    if (!check.ok) {
+      if (currentProviderId.value === 'ecnu') {
+        ui.openAiSetup({ reason: 'start', message: check.message })
+      } else {
+        ui.toast(check.message || '请先在设置中检查 AI API Key', 'err', 6000)
+        ui.openSettings('aiconfig')
+      }
+      return
+    }
+    ai.enqueueGenerate(ch.value.id, { ...strategy.value.typeCounts })
+  } finally {
+    checkingKey.value = false
+  }
 }
 
 const promptText = computed(() => (ch.value ? generatePromptText(data.state, ch.value.id) : ''))
@@ -355,6 +422,37 @@ html.dark-mode .stat-card:hover { border-color: rgba(103, 158, 254, 0.35); }
 .ai-warn span { flex: 1; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-warn-link { color: var(--color-warning); font-weight: 500; flex-shrink: 0; }
 .ai-warn-link:hover { text-decoration: underline; }
+.chat-setup-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  background: linear-gradient(135deg, #F8FBFF 0%, #EEF5FF 100%);
+  border-color: rgba(65, 118, 230, 0.24);
+}
+html.dark-mode .chat-setup-card {
+  background: linear-gradient(135deg, #1A202B 0%, #1B283D 100%);
+  border-color: rgba(103, 158, 254, 0.28);
+}
+.chat-setup-card-invalid { border-color: rgba(245, 158, 11, 0.38); background: linear-gradient(135deg, #FFFDF7 0%, #FFF7E8 100%); }
+html.dark-mode .chat-setup-card-invalid { background: linear-gradient(135deg, #252119 0%, #2D271B 100%); border-color: rgba(245, 158, 11, 0.35); }
+.chat-setup-main { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.chat-setup-icon { width: 38px; height: 38px; flex: 0 0 38px; display: inline-flex; align-items: center; justify-content: center; border-radius: 11px; background: var(--color-primary-light); color: var(--color-primary); }
+.chat-setup-card-invalid .chat-setup-icon { background: rgba(245, 158, 11, 0.14); color: var(--color-warning); }
+.chat-setup-copy { min-width: 0; }
+.chat-setup-eyebrow { display: block; margin-bottom: 2px; color: var(--color-primary); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+.chat-setup-card-invalid .chat-setup-eyebrow { color: var(--color-warning); }
+.chat-setup-copy h3 { margin: 0 0 4px; font-size: var(--fs-lg); }
+.chat-setup-copy p { margin: 0; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.65; overflow-wrap: anywhere; }
+.chat-setup-steps { display: flex; flex-wrap: wrap; gap: 5px 14px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--text-muted); font-size: var(--fs-xs); }
+.chat-setup-steps li { display: inline-flex; align-items: center; gap: 5px; }
+.chat-setup-steps li::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: var(--color-primary); opacity: .7; }
+.chat-setup-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+.chat-setup-actions .btn { white-space: nowrap; text-decoration: none; }
+.chat-setup-link { color: var(--color-primary); font-size: var(--fs-xs); }
+.chat-setup-link:hover { text-decoration: underline; }
+.setup-spinning { animation: setup-spin 1s linear infinite; }
+@keyframes setup-spin { to { transform: rotate(360deg); } }
 .quick-card {
   display: flex;
   align-items: center;
@@ -441,6 +539,8 @@ html.dark-mode .quick-icon { background: rgba(103, 158, 254, 0.15); }
 }
 @media (max-width: 768px) {
   .start-hero { padding: 22px; }
+  .chat-setup-card { flex-direction: column; align-items: stretch; gap: 12px; }
+  .chat-setup-actions { flex-direction: row; align-items: center; flex-wrap: wrap; }
   .quick-card { flex-direction: column; align-items: stretch; gap: 16px; }
   .quick-action { align-items: stretch; }
   .quick-action .wb-cta { width: 100%; }

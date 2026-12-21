@@ -197,7 +197,22 @@ function toggleAi(v) {
   closeRowMenu()
   data.state.aiEnabled = v
   data.saveState()
-  ui.toast(v ? 'AI 出题已开启' : 'AI 出题已关闭', 'info')
+  if (!v) {
+    ui.toast('AI 出题已关闭', 'info')
+    return
+  }
+  const provider = (data.state.aiConfig && data.state.aiConfig.provider) || 'ecnu'
+  if (!ai.hasKeyForProvider(provider)) {
+    if (provider === 'ecnu') {
+      ui.toast('AI 出题已开启，还差一步：配置学校 API Key', 'info')
+      ui.openAiSetup({ reason: 'toggle' })
+    } else {
+      ui.toast('AI 出题已开启；请先在设置中填写 API Key', 'info', 5000)
+      ui.openSettings('aiconfig')
+    }
+    return
+  }
+  ui.toast('AI 出题已开启', 'info')
 }
 function openFeedback() {
   closeRowMenu()

@@ -20,7 +20,9 @@ function parseAiHeaders(req) {
   const headers = parsed.data;
   const apiKey = headers['x-ai-api-key'];
   if (!apiKey) {
-    throw new ApiError(401, '缺少 AI API Key，请在设置中配置');
+    // 应用配置缺失，不是 Qbao 登录失效；必须与 requireAuth 的 401 区分，
+    // 否则前端会把 AI Key 问题误判成登录过期并清掉登录态。
+    throw new ApiError(422, '缺少 AI API Key，请在设置中配置');
   }
   const model = headers['x-ai-model'] || '';
   const providerName = headers['x-ai-provider'] || getProviderByModel(model) || 'ecnu';

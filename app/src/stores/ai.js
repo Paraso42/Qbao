@@ -9,11 +9,11 @@ import { useUserStore } from './user'
 import { useUiStore } from './ui'
 import { useQuizStore } from './quiz'
 import {
-  fetchProvidersList, aiTest,
+  fetchProvidersList, aiTest, aiCheckEcnKey,
   createAiServerTask, getAiServerTask, listAiServerTasks, cancelAiServerTask,
 } from '../services/aiApi'
 import { getQuestionId } from '../services/questions'
-import { getAiApiKey, setAiApiKey, removeAiApiKey, hasAnyAiApiKey } from '../services/aiKeys'
+import { getAiApiKey, setAiApiKey, removeAiApiKey, hasAnyAiApiKey, normalizeAiApiKeyInput } from '../services/aiKeys'
 import { generatePromptText } from '../services/strategy'
 import { formatFileSize, sleep } from '../services/utils'
 // v3.32 (P2.1)：生成核心与历史统计拆分到独立服务模块，store 只保留编排
@@ -32,6 +32,11 @@ export const useAiStore = defineStore('ai', () => {
   const providersLoaded = ref(false)
   const runnerActive = ref(false)
   const abortController = ref(null)
+  // 密钥保存在 aiKeys 的同步存储里（非 Pinia 响应式）；用版本号把保存/清除动作
+  // 传播到依赖它的界面，保证引导卡片能在保存 Key 后立即消失。
+  const keyRevision = ref(0)
+  // 最近一次密钥检查的瞬时结果，仅用于出题前反馈，不落库、不参与同步。
+  const keyCheck = ref({ state: 'idle', provider: '', message: '', checkedAt: 0 })
   // v3.32 (P2.1)：服务端任务列表/轮询/导入由独立 controller 提供
   const {
     serverTasks, serverTasksLoading, queueDialogOpen,
@@ -120,7 +125,7 @@ export const useAiStore = defineStore('ai', () => {
   function defaultModelFor(providerId) {
     const p = getProvider(providerId)
     if (p && p.models && p.models.length > 0) return p.models[0].id
-    return 'ecnu-plus'
+    return 'ecnu-max'
   }
   function rememberModel(providerId, modelId) {
     if (!data.state.aiConfig.modelByProvider) data.state.aiConfig.modelByProvider = {}
@@ -141,6 +146,68 @@ export const useAiStore = defineStore('ai', () => {
   }
 
   // —— AI 配置保存/测试 ——
+  function hasKeyForProvider(providerId) {
+    keyRevision.value // 建立响应式依赖：saveAiConfig / clearApiKey 会递增
+    return !!getAiApiKey(providerId || aiConfig.value.provider || 'ecnu')
+  }
+
+  function providerLabel(providerId) {
+    if (!providerId || providerId === 'ecnu') return 'ChatECNU'
+    const provider = getProvider(providerId)
+    return (provider && provider.name) || providerId
+  }
+
+  function keyFailure(code, message) {
+    const err = new Error(message)
+    err.code = code
+    return err
+  }
+
+  // 校验 API Key；不消耗出题额度。apiKey 参数用于「先测试、确认有效后再保存」的引导流程，
+  // 不传则读取当前 provider 已保存的密钥。
+  async function checkKey({ provider, model, apiKey } = {}) {
+    const providerId = provider || aiConfig.value.provider || 'ecnu'
+    const rawKey = apiKey === undefined ? getAiApiKey(providerId) : apiKey
+    const key = normalizeAiApiKeyInput(rawKey)
+    const providerName = providerLabel(providerId)
+    const fail = (code, message) => {
+      keyCheck.value = { state: code === 'AI_KEY_MISSING' ? 'missing' : 'invalid', provider: providerId, message, checkedAt: Date.now() }
+      throw keyFailure(code, message)
+    }
+    if (!key) {
+      fail('AI_KEY_MISSING', '还没有填写 ' + providerName + ' API Key。' + (providerId === 'ecnu' ? '请按引导从学校开放平台获取自己的 API Key，再粘贴保存。' : '请到「设置 → AI 配置」填写。'))
+    }
+    if (key.length < 10) {
+      fail('AI_KEY_INVALID', '这个 API Key 太短，可能没有复制完整。请回到学校开放平台重新复制完整的 Key。')
+    }
+    // 当前只为学校模型提供不消耗额度的远端预检；其它服务商先做本地完整性检查，
+    // 真正的有效性在首次「测试连接」或生成时由服务端判定。
+    if (providerId !== 'ecnu') {
+      keyCheck.value = { state: 'unverified', provider: providerId, message: '', checkedAt: Date.now() }
+      return { ok: true, provider: providerId, verified: false }
+    }
+    keyCheck.value = { state: 'checking', provider: providerId, message: '', checkedAt: Date.now() }
+    try {
+      const res = await aiCheckEcnKey({ apiKey: key, provider: providerId, model: model || effectiveModel() })
+      keyCheck.value = { state: 'valid', provider: providerId, message: '', checkedAt: Date.now() }
+      return { ...res, ok: true, provider: providerId, verified: true }
+    } catch (e) {
+      const message = (e && e.message) || 'API Key 校验失败，请稍后再试'
+      keyCheck.value = { state: 'invalid', provider: providerId, message, checkedAt: Date.now() }
+      throw keyFailure('AI_KEY_INVALID', message)
+    }
+  }
+
+  // 出题前预检：返回结构化结果给界面决定是否弹出引导，避免后端/上游的 401 被误当登录过期。
+  async function validateKeyForGeneration() {
+    try {
+      await checkKey()
+      return { ok: true, provider: aiConfig.value.provider || 'ecnu' }
+    } catch (e) {
+      return { ok: false, code: e.code || 'AI_KEY_INVALID', message: e.message || '请检查 API Key 配置' }
+    }
+  }
+
   function saveAiConfig({ provider, model, apiKey, systemPrompt, selfCheck, useServerQueue, taskInterval, thinking, reasoningEffort }) {
     const ac = data.state.aiConfig
     if (!ac) data.state.aiConfig = {}
@@ -162,12 +229,16 @@ export const useAiStore = defineStore('ai', () => {
     if (typeof reasoningEffort === 'string') cfg.reasoningEffort = reasoningEffort
     // v3.30.1：流式输出暂时停用（见 executeTask 注释）；不再强制开启
     // cfg.streamMode = true
+    keyRevision.value += 1
+    keyCheck.value = { state: 'idle', provider: '', message: '', checkedAt: 0 }
     data.saveState()
   }
 
   function clearApiKey(providerId) {
     removeAiApiKey(providerId)
     data.state.aiConfig.apiKeySet = hasAnyAiApiKey()
+    keyRevision.value += 1
+    keyCheck.value = { state: 'idle', provider: '', message: '', checkedAt: 0 }
     data.saveState()
   }
 
@@ -575,9 +646,10 @@ export const useAiStore = defineStore('ai', () => {
   return {
     providers, providersLoaded, providersError, runnerActive, abortController,
     queueDialogOpen, serverTasks, serverTasksLoading,
-    aiConfig,
+    aiConfig, keyRevision, keyCheck,
     getChapterMaterials, saveChapterMaterials,
     ensureProviders, getProvider, defaultModelFor, rememberModel, recalledModel, effectiveModel,
+    hasKeyForProvider, checkKey, validateKeyForGeneration,
     saveAiConfig, clearApiKey, testConnection,
     enqueueGenerate, cancelTask, cancelAll, hasTaskForChapter, resumeQueuedTasks, reconcileQueue, pruneTaskQueue,
     refreshServerTasks, importServerTaskResult, cancelServerTask,

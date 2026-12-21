@@ -139,22 +139,30 @@ function desktopStore() {
   return {}
 }
 
+// 新手常见粘贴错误：把「Bearer sk-...」整段粘进来、前后带空格或换行。
+// 只去掉明确的认证前缀和首尾空白，不改动密钥本体；真正是否有效交给服务端预检。
+export function normalizeAiApiKeyInput(raw) {
+  return String(raw || '').trim().replace(/^Bearer\s+/i, '').trim()
+}
+
 // —— 公共 API（get/set/remove/has） ——
 export function getAiApiKey(provider) {
   const p = String(provider || '').trim()
   if (!p) return ''
   const desk = desktopStore()
   if (desk !== null) {
-    return typeof desk[p] === 'string' ? desk[p] : ''
+    return typeof desk[p] === 'string' ? normalizeAiApiKeyInput(desk[p]) : ''
   }
   const store = loadAiKeyStore()
-  return typeof store[p] === 'string' ? store[p] : ''
+  // 读取时同样归一化：历史版本可能保存过「Bearer sk-...」或首尾空白，
+  // 不能让预检用清洗后的 Key 成功、实际生成却仍发旧格式。
+  return typeof store[p] === 'string' ? normalizeAiApiKeyInput(store[p]) : ''
 }
 
 export function setAiApiKey(provider, key) {
   const p = String(provider || '').trim()
   if (!p) return false
-  const value = String(key || '').trim()
+  const value = normalizeAiApiKeyInput(key)
   const uid = currentUid()
   if (IS_DESKTOP) {
     if (!_desktopMem || _desktopMem.uid !== uid) _desktopMem = { uid, store: desktopStore() || {} }

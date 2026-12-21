@@ -7,6 +7,15 @@
         <p v-if="IS_DESKTOP" class="ai-help-note">桌面端：密钥由系统安全存储（Windows DPAPI / safeStorage）加密落盘，应用内不保留明文。</p>
         <p v-else class="ai-help-note">网页端：密钥仅以混淆形式保存在本地浏览器，无法达到系统级加密强度，请勿在公共设备保存密钥。</p>
 
+        <div v-if="providerId === 'ecnu'" class="ecnu-onboard">
+          <div class="ecnu-onboard-copy">
+            <strong>第一次使用学校模型？</strong>
+            <p>Qbao 是个人项目，没有接入学校 OA，不能像 EduWork 一样一键配置。请到学校开放平台复制自己的 API Key，再粘贴到下方。</p>
+            <p>步骤：打开开放平台 → 复制 API Key → 粘贴到「API 密钥」→ 保存并测试连接。</p>
+          </div>
+          <a class="btn btn-secondary btn-small" :href="CHAT_ECNU.keyUrl" target="_blank" rel="noopener noreferrer">获取 API Key</a>
+        </div>
+
         <div class="settings-row">
           <label>提供商</label>
           <select v-model="providerId" class="select" @change="onProviderChange">
@@ -93,11 +102,13 @@
       <div class="settings-section">
         <h4>使用说明</h4>
         <div class="ai-help">
-          <p>1. 选择 AI 提供商（ECNU / DeepSeek / OpenAI / Gemini）</p>
-          <p>2. 在对应平台获取 API 密钥并粘贴保存</p>
-          <p>3. 选择合适的模型</p>
-          <p>4. 在章节页面点击「AI 生成」即可上传资料并自动生成题目</p>
-          <p class="ai-help-note">密钥仅保存在本机{{ IS_DESKTOP ? '（系统加密存储）' : '（浏览器混淆存储）' }}，AI 请求经后端代理转发，密钥不上传服务器。</p>
+          <p>1. 学校用户默认选择 ChatECNU（华师大）；一般推荐 ecnu-max（能力更强），ecnu-plus 更快、更省额度</p>
+          <p>2. 打开学校开放平台，登录后生成或复制自己的 API Key，粘贴到上方「API 密钥」</p>
+          <p>3. 保存后点击「测试连接」，确认密钥可用</p>
+          <p>4. 回到章节页面，上传复习资料并点击「开始出题」</p>
+          <p class="ai-help-note">Qbao 是个人项目，未接入学校 OA，不会索取或保存你的学校账号密码。</p>
+          <p class="ai-help-note">密钥仅保存在本机{{ IS_DESKTOP ? '（系统加密存储）' : '（浏览器混淆存储）' }}，不写入数据库、不随数据同步；测试或生成时会随请求头临时发送到 Qbao 后端，再转发给所选服务商。</p>
+          <p class="ai-help-note"><a :href="CHAT_ECNU.authDocsUrl" target="_blank" rel="noopener noreferrer">查看学校 API Key 说明</a> · <a :href="CHAT_ECNU.docsUrl" target="_blank" rel="noopener noreferrer">查看 ChatECNU 模型说明</a></p>
         </div>
       </div>
     </div>
@@ -112,6 +123,7 @@ import { useDataStore } from '../../../stores/data'
 import { useUiStore } from '../../../stores/ui'
 import { IS_DESKTOP } from '../../../core/env'
 import { getAiApiKey } from '../../../services/aiKeys'
+import { CHAT_ECNU } from '../../../services/chatecnu'
 import Icon from '../../ui/Icon.vue'
 import Toggle from '../../ui/Toggle.vue'
 
@@ -131,7 +143,11 @@ const testing = ref(false)
 const thinkingLevel = ref('off')
 
 const currentProvider = computed(() => ai.getProvider(providerId.value))
-const currentModels = computed(() => (currentProvider.value && currentProvider.value.models) || [])
+// 旧别名仍保留在目录中兼容旧配置，但不再作为新用户的可选项；只有当前已选中时才显示。
+const currentModels = computed(() => {
+  const models = (currentProvider.value && currentProvider.value.models) || []
+  return models.filter((m) => !m.legacy || m.id === modelId.value)
+})
 const currentModel = computed(() => currentModels.value.find((m) => m.id === modelId.value) || null)
 const reasoningEfforts = computed(() => {
   const m = currentModel.value
@@ -285,6 +301,14 @@ defineExpose({ loadForm })
 .row-desc { flex: 1; font-size: var(--fs-sm); color: var(--text-secondary); }
 .row-desc em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
 .ai-desc { color: var(--text-secondary); font-size: var(--fs-sm); margin-bottom: var(--space-sm); }
+.ecnu-onboard { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); margin: var(--space-md) 0; padding: var(--space-md); border: 1px solid rgba(65, 118, 230, 0.18); border-radius: var(--radius-md); background: rgba(65, 118, 230, 0.06); }
+.ecnu-onboard-copy { min-width: 0; }
+.ecnu-onboard-copy strong { display: block; margin-bottom: 4px; color: var(--text-primary); font-size: var(--fs-sm); }
+.ecnu-onboard-copy p { margin: 0 0 4px; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.65; }
+.ecnu-onboard > .btn { flex-shrink: 0; text-decoration: none; }
+@media (max-width: 640px) {
+  .ecnu-onboard { flex-direction: column; }
+}
 .ai-provider-meta { margin: var(--space-sm) 0; }
 .ai-model-meta { margin: 0 0 var(--space-sm); padding: var(--space-sm) var(--space-md); border: 1px solid var(--border-light); border-radius: var(--radius-md); background: var(--surface-hover); }
 .ai-model-desc { margin: 0 0 6px; font-size: var(--fs-xs); color: var(--text-secondary); }

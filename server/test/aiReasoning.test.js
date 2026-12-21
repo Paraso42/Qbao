@@ -11,12 +11,12 @@ const { getProviderConfig, getModelConfig } = require('../src/providers');
 describe('ChatECNU 思考模式与模型能力', () => {
   it('ecnu-plus / ecnu-max 的上下文、输出、图像与思考能力与官方文档一致', () => {
     const plus = getModelConfig('ecnu', 'ecnu-plus');
-    expect(plus.context).toBe(262144);
-    expect(plus.maxOutput).toBe(131072);
+    expect(plus.context).toBe(524288);
+    expect(plus.maxOutput).toBe(262144);
     expect(plus.vision).toBe(true);
     expect(plus.thinking).toBe(true);
-    expect(plus.reasoningEfforts).toEqual(['low', 'medium', 'xhigh']);
-    expect(plus.defaultReasoningEffort).toBe('medium');
+    expect(plus.reasoningEfforts).toEqual(['low', 'high', 'xhigh']);
+    expect(plus.defaultReasoningEffort).toBe('high');
     expect(plus.concurrency).toBe(5);
 
     const max = getModelConfig('ecnu', 'ecnu-max');
@@ -49,7 +49,7 @@ describe('ChatECNU 思考模式与模型能力', () => {
     const plus = resolveAiTarget('ecnu', 'ecnu-plus');
     expect(resolveReasoningOptions({ enabled: true }, plus)).toEqual({
       thinking: true,
-      reasoning_effort: 'medium',
+      reasoning_effort: 'high',
     });
     expect(resolveReasoningOptions({ enabled: true, effort: 'xhigh' }, plus)).toEqual({
       thinking: true,
@@ -62,6 +62,8 @@ describe('ChatECNU 思考模式与模型能力', () => {
       reasoning_effort: 'max',
     });
     expect(() => resolveReasoningOptions({ enabled: true, effort: 'medium' }, max))
+      .toThrow(/不支持思考强度/);
+    expect(() => resolveReasoningOptions({ enabled: true, effort: 'medium' }, plus))
       .toThrow(/不支持思考强度/);
   });
 

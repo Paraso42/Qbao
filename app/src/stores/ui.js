@@ -9,6 +9,7 @@ export const useUiStore = defineStore('ui', {
     activeScreen: 'start',
     settingsOpen: false,
     settingsTab: 'personalize',
+    aiSetup: { open: false, reason: '', message: '' },
     userCenterOpen: false,
     importOpen: false,
     toasts: [],
@@ -23,6 +24,14 @@ export const useUiStore = defineStore('ui', {
     openSettings(tab) { this.settingsOpen = true; this.settingsTab = tab || 'personalize' },
     closeSettings() { this.settingsOpen = false },
     setSettingsTab(tab) { this.settingsTab = tab },
+    openAiSetup(payload = {}) {
+      this.aiSetup = {
+        open: true,
+        reason: (payload && payload.reason) || 'guide',
+        message: (payload && payload.message) || ''
+      }
+    },
+    closeAiSetup() { this.aiSetup = { open: false, reason: '', message: '' } },
     openUserCenter() { this.userCenterOpen = true },
     closeUserCenter() { this.userCenterOpen = false },
     openImport() { this.importOpen = true },

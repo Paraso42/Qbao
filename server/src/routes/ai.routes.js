@@ -23,6 +23,7 @@ const { POOL_ALLOWED_EXTS, AI_UPLOAD_MAX_TOTAL_BYTES } = require('../config/file
 const { assertImagesSupported } = require('../lib/aiImages');
 const { responseFormatFor } = require('../lib/aiResponseFormat');
 const { AiQueueError } = require('../lib/aiConcurrencyGate');
+const { upstreamStatus, upstreamMessage, upstreamClientStatus } = require('../lib/aiErrors');
 const pointsService = require('../services/pointsService');
 const aiQuestionParser = require('../services/aiQuestionParser');
 
@@ -48,16 +49,9 @@ async function recordGenerationSuccess(userId, model, quotaAt) {
 
 // v3.33.1：上游瞬时故障（401/429/5xx/网络错，如 ECNU 网关"获取第三方元数据失败"）
 // 自动重试一次并给出友好提示；测试连接与讲解共用。
-function upstreamStatus(e) {
-  const m = String((e && e.message) || '')
-  const st = parseInt((m.match(/^(\d{3})/) || [])[1] || '0', 10)
-  return st
-}
-function friendlyUpstreamError(e) {
-  const raw = String((e && e.message) || '未知错误')
-  if (/元数据/.test(raw)) return '上游网关暂时不可用（第三方模型元数据获取失败），请稍后重试或换用其他模型'
-  if (/401|Unauthorized/.test(raw)) return 'API 密钥校验失败（401），请检查密钥是否正确'
-  return raw
+// 具体错误文案与状态映射集中在 lib/aiErrors.js，任务队列与直连路径保持同一口径。
+function friendlyUpstreamError(e, providerName) {
+  return upstreamMessage(e, providerName);
 }
 
 // 并发闸门/上游限流要返回可识别的 429，而不是被兜成 500：
@@ -234,6 +228,72 @@ module.exports = function (app) {
     res.json({ providers, models: allModels });
   }));
 
+  // ChatECNU API Key 预检：只读取官方 /models，不生成题目、不消耗出题额度。
+  // 前端在「开始出题」前调用，用于把空白/失效 Key 在入队之前挡住并给出修复指引。
+  app.post('/api/v1/ai/ecnu/check-key', requireAuth, asyncHandler(async (req, res) => {
+    const parsed = parseAiHeaders(req);
+    if (parsed.providerName !== 'ecnu') {
+      throw new ApiError(422, '当前仅支持校验 ChatECNU 的 API Key');
+    }
+    const target = resolveAiTarget(parsed.providerName, parsed.model);
+    const endpoint = String(target.providerConfig.baseUrl || '').replace(/\/+$/, '') + '/models';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+          'Authorization': 'Bearer ' + parsed.apiKey,
+          'Accept': 'application/json',
+          // 与对话适配器一致：ECNU WAF 复用连接时偶发 CONNECT_TIMEOUT
+          'Connection': 'close',
+        },
+        signal: controller.signal,
+      });
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        throw new ApiError(504, '校验 ChatECNU API Key 超时，请稍后重试');
+      }
+      throw new ApiError(502, '无法连接 ChatECNU 校验 API Key，请检查网络后重试');
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const text = await response.text();
+    if (!response.ok) {
+      const upstreamErr = new Error(response.status + ' ' + (response.statusText || '') + ': ' + String(text || '').slice(0, 200));
+      upstreamErr.status = response.status;
+      upstreamErr.upstream = true;
+      throw new ApiError(
+        upstreamClientStatus(upstreamErr),
+        upstreamMessage(upstreamErr, 'ecnu')
+      );
+    }
+
+    let modelIds = [];
+    try {
+      const data = JSON.parse(text);
+      modelIds = (data && Array.isArray(data.data) ? data.data : [])
+        .map((m) => (m && typeof m.id === 'string' ? m.id : ''))
+        .filter(Boolean);
+    } catch (_) {
+      // /models 正常应返回 JSON；返回 HTML 多是被网关拦截，不应把密钥误判为有效或无效。
+      throw new ApiError(502, 'ChatECNU 返回了无法识别的模型列表，请稍后重试');
+    }
+
+    res.json({
+      ok: true,
+      provider: 'ecnu',
+      keyValid: true,
+      model: target.model,
+      modelAvailable: modelIds.length ? modelIds.includes(target.model) : null,
+      models: modelIds.slice(0, 50),
+      checkedAt: new Date().toISOString(),
+    });
+  }));
+
   // T15: 统一错误层 — 积分不足→400、multer 类型白名单→422、其余→通用 500（不泄内部细节）
   app.post('/api/v1/ai/upload', requireAuth, upload.array('files', 10), asyncHandler(async (req, res) => {
     // 积分配额：每日免费解析次数内不扣分；超出后按次预扣（失败不阻塞上传主流程）
@@ -291,6 +351,7 @@ module.exports = function (app) {
       const model = target.model;
         req.aiModel = model;
       const providerName = target.providerConfig.id;
+      req.aiProviderName = providerName;
       const reasoningOpts = resolveReasoningOptions(req.body.reasoning, target);
       const imageUrls = Array.isArray(req.body.imageUrls) ? req.body.imageUrls : [];
       assertImagesSupported(target, imageUrls);
@@ -315,7 +376,9 @@ module.exports = function (app) {
       // 再补一条 error —— 单次失败请求产生两条审计噪音，污染 ai_request_log
       // 的统计口径。这里统一移到校验之后（校验失败只剩 catch 的一条 error）。
       if (!apiKey || apiKey.length < 10) {
-        return res.status(401).json({ error: '缺少 AI API Key，请在设置中配置' });
+        // 422：AI Key 缺失是应用配置问题，不是 Qbao 登录过期。
+        // 若继续返回 401，前端 apiFetch 会把用户踢回登录页，无法看到真正的修复指引。
+        return res.status(422).json({ error: '缺少 AI API Key，请在设置中配置' });
       }
 
       // round6 同章节互斥：直连路径也在 ai_generation_locks 登记（任务路径
@@ -561,6 +624,15 @@ module.exports = function (app) {
         if (rateLimited && !res.headersSent) {
           return res.status(rateLimited.status).json(rateLimited.body);
         }
+        // 上游 401/403 是 API Key/权限配置问题：落成 422 并给出可操作的修复提示。
+        // 不把上游 401 透传给前端，避免 apiFetch 误判为 Qbao 登录失效。
+        const us = upstreamStatus(e);
+        if ((us === 401 || us === 403) && !res.headersSent) {
+          return res.status(upstreamClientStatus(e)).json({
+            error: upstreamMessage(e, req.aiProviderName || 'ecnu'),
+            code: 'AI_KEY_OR_PERMISSION',
+          });
+        }
         console.error('AI generate error:', e.message, 'statusCode:', e ? e.status : undefined, 'code:', e ? e.code : undefined);
         if (!res.headersSent) return res.status(500).json({ error: '服务器内部错误' });
         console.error('AI generate error after headers sent:', e.message);
@@ -595,7 +667,7 @@ module.exports = function (app) {
         { temperature: 0, max_tokens: Math.min(16, Number(target.modelConfig.maxOutput) || 16), ...reasoningOpts }
       );
         } catch (e) {
-          throw new ApiError(502, 'AI 连接测试失败：' + friendlyUpstreamError(e));
+          throw new ApiError(502, 'AI 连接测试失败：' + friendlyUpstreamError(e, target.providerConfig.id));
         }
 
       const content = completion && completion.choices && completion.choices[0]

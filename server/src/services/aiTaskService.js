@@ -17,6 +17,7 @@ const {
   calculateMaxTokens,
 } = require('../lib/aiRequest');
 const { ApiError } = require('../lib/errorHandler');
+const { upstreamMessage } = require('../lib/aiErrors');
 const { finalizeAiQuestions } = require('./aiQuestionFinalizer');
 const { buildQuestionContext } = require('./aiQuestionContext');
 const { requestNonStreamQuestions } = require('./aiQuestionRequest');
@@ -386,7 +387,9 @@ async function processNextAiTask() {
         taskSecrets.delete(task.id);
         return true;
       }
-      await failTask(task.id, e.message);
+      // 队列任务在后台失败时，用户只会看到 task.error。上游 401/403 等
+      // 必须转成能指导操作的文案，而不是把裸 HTTP 错误塞回界面。
+      await failTask(task.id, upstreamMessage(e, secret.providerName));
     } finally {
       runningAborters.delete(task.id);
       // round6：任务进入终态（完成/失败/取消）→ 释放同章节生成锁

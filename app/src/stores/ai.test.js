@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 vi.mock('../services/aiApi', () => ({
   fetchProvidersList: vi.fn(async () => []),
   aiTest: vi.fn(async () => ({ ok: true })),
+  aiCheckEcnKey: vi.fn(async () => ({ ok: true })),
   aiUploadFiles: vi.fn(),
   aiStreamGenerate: vi.fn(),
   createAiServerTask: vi.fn(),
@@ -18,6 +19,7 @@ import { useDataStore } from './data'
 import { useUserStore } from './user'
 import { useUiStore } from './ui'
 import { getAiApiKey } from '../services/aiKeys'
+import { aiCheckEcnKey } from '../services/aiApi'
 
 function makeLocalStorageStub(seed = {}) {
   const map = new Map(Object.entries(seed))
@@ -155,11 +157,46 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
     await expect(ai.testConnection()).rejects.toThrow('请先保存 API 密钥')
   })
 
+  it('出题前预检：没有 Key → 明确返回 AI_KEY_MISSING，不把空 Key 发给后端', async () => {
+    const { ai } = setupStores()
+    const data = useDataStore()
+    data.state.aiConfig.provider = 'ecnu'
+    const res = await ai.validateKeyForGeneration()
+    expect(res.ok).toBe(false)
+    expect(res.code).toBe('AI_KEY_MISSING')
+    expect(res.message).toContain('ChatECNU API Key')
+    expect(aiCheckEcnKey).not.toHaveBeenCalled()
+    expect(ai.keyCheck.state).toBe('missing')
+  })
+
+  it('出题前预检：无效 Key → 不消耗出题额度，返回服务端修复文案', async () => {
+    const { ai } = setupStores()
+    const data = useDataStore()
+    data.state.aiConfig.provider = 'ecnu'
+    ai.saveAiConfig({ provider: 'ecnu', model: 'ecnu-plus', apiKey: 'sk-test-key-1234567890' })
+    aiCheckEcnKey.mockRejectedValueOnce(new Error('ChatECNU API Key 无效或已过期（401）'))
+    const res = await ai.validateKeyForGeneration()
+    expect(res.ok).toBe(false)
+    expect(res.code).toBe('AI_KEY_INVALID')
+    expect(res.message).toContain('API Key 无效')
+    expect(ai.keyCheck.state).toBe('invalid')
+    expect(aiCheckEcnKey).toHaveBeenCalledWith({ apiKey: 'sk-test-key-1234567890', provider: 'ecnu', model: 'ecnu-plus' })
+  })
+
+  it('保存 Key 后 hasKeyForProvider 立即刷新（不依赖重新加载页面）', () => {
+    const { ai } = setupStores()
+    expect(ai.hasKeyForProvider('ecnu')).toBe(false)
+    ai.saveAiConfig({ provider: 'ecnu', apiKey: 'sk-test-key-1234567890' })
+    expect(ai.hasKeyForProvider('ecnu')).toBe(true)
+    ai.clearApiKey('ecnu')
+    expect(ai.hasKeyForProvider('ecnu')).toBe(false)
+  })
+
   it('rememberModel/recalledModel 按 provider 记忆模型', () => {
     const { ai } = setupStores()
     const data = useDataStore()
     data.state.aiConfig.modelByProvider = undefined
-    expect(ai.recalledModel('ecnu')).toBe('ecnu-plus') // 默认回退
+    expect(ai.recalledModel('ecnu')).toBe('ecnu-max') // 默认回退（一般推荐 max）
     ai.rememberModel('gemini', 'gemini-2.0-flash')
     expect(ai.recalledModel('gemini')).toBe('gemini-2.0-flash')
   })

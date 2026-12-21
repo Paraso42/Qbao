@@ -40,17 +40,17 @@ function installPool() {
   return db;
 }
 
-function installUpstream({ content }) {
+function installUpstream({ content, status = 200, raw = null }) {
   const calls = [];
   const orig = global.fetch;
   global.fetch = async (url, opts) => {
     const body = JSON.parse((opts && opts.body) || '{}');
     calls.push({ url: String(url), body });
     return {
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      text: async () => JSON.stringify({
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: status === 200 ? 'OK' : 'Unauthorized',
+      text: async () => raw !== null ? raw : JSON.stringify({
         id: 'chatcmpl-direct',
         object: 'chat.completion',
         model: body.model,
@@ -179,6 +179,23 @@ describe('AI 出题直连路径', () => {
     expect(res.body.retryable).toBe(false);
     expect(res.body.error).toContain('并发请求已满');
     expect(db.logs.some((l) => l.status === 'ok')).toBe(false);
+  });
+
+  it('上游 401 → 422（AI Key 配置错误），不误报为 Qbao 登录过期', async () => {
+    upstream = installUpstream({ status: 401, raw: '{"detail":"invalid api key"}' });
+
+    const res = await request(app)
+      .post('/api/v1/ai/generate')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
+
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('AI_KEY_OR_PERMISSION');
+    expect(res.body.error).toContain('ChatECNU API Key 无效或已过期');
+    expect(res.body.error).not.toContain('登录已过期');
   });
 
   it('上游 429 → 429 且 retryable=true，供客户端退避重试', async () => {

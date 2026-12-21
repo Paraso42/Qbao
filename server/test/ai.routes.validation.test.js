@@ -33,7 +33,7 @@ describe('AI 路由参数与 Provider 校验', () => {
     expect(res.status).toBe(422);
   });
 
-  it('缺少 AI API Key → 401', async () => {
+  it('缺少 AI API Key → 422（应用配置错误，不触发 Qbao 登录态失效）', async () => {
     const res = await request(app)
       .post('/api/v1/ai/generate')
       .set('Authorization', 'Bearer ' + token)
@@ -41,7 +41,7 @@ describe('AI 路由参数与 Provider 校验', () => {
       .set('x-ai-model', 'ecnu-plus')
       .send({ textContent: '资料', typeCounts: { single: 1 } });
 
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(422);
     expect(res.body.error).toContain('AI API Key');
   });
 
@@ -109,7 +109,7 @@ describe('AI 路由参数与 Provider 校验', () => {
   });
 
   // —— P0-6：审计行只在参数校验通过后写入 ——
-  it('缺少 AI API Key → 401 且不写 ai_request_log（P0-6 审计噪音回归）', async () => {
+  it('缺少 AI API Key → 422 且不写 ai_request_log（P0-6 审计噪音回归）', async () => {
     const seen = [];
     installFakePool([
       [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
@@ -122,7 +122,7 @@ describe('AI 路由参数与 Provider 校验', () => {
       .set('x-ai-model', 'ecnu-plus')
       .send({ textContent: '资料', typeCounts: { single: 1 } });
 
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(422);
     // 旧实现：先写 started 再校验 Key，401 时 catch 又因 req.aiModel 已赋值补写 error，
     // 单次失败请求在 ai_request_log 留下两条噪音。修复后 0 条。
     expect(seen).toEqual([]);

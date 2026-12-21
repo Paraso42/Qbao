@@ -22,6 +22,7 @@
 
       <!-- 全局弹层 -->
       <SettingsModal />
+      <AiSetupDialog />
       <AiTaskQueueDialog />
       <QuizView />
       <ImportDialog />
@@ -49,6 +50,7 @@ import SubjectDashView from './views/SubjectDashView.vue'
 import QuizView from './views/QuizView.vue'
 import LoginGate from './components/features/auth/LoginGate.vue'
 import SettingsModal from './components/features/settings/SettingsModal.vue'
+import AiSetupDialog from './components/features/ai/AiSetupDialog.vue'
 import AiTaskQueueDialog from './components/features/ai/AiTaskQueueDialog.vue'
 import ImportDialog from './components/features/quiz/ImportDialog.vue'
 import ChatModal from './components/features/chat/ChatModal.vue'

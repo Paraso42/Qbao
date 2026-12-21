@@ -7,9 +7,12 @@ import { apiFetch, fetchWithAuth, readApiErrorSafe } from './api'
 export const AI_PROVIDER_FALLBACK = [
   {
     id: 'ecnu',
-    name: 'ECNU (华师大)',
+    name: 'ChatECNU（华师大）',
+    description: '华东师范大学官方模型服务。个人项目不接入学校 OA，使用学校开放平台的 API Key 即可调用。',
     baseUrl: 'https://chat.ecnu.edu.cn/open/api/v1',
     supportsCustomBaseUrl: false,
+    keyHelpUrl: 'https://aiconsole.ecnu.edu.cn/#/api-key',
+    docsUrl: 'https://developer.ecnu.edu.cn/vitepress/llm/model.html',
     capabilities: {
       streaming: true, jsonSchema: true, jsonObject: true, vision: true, thinking: true,
       maxContext: 524288, maxOutput: 262144
@@ -17,20 +20,24 @@ export const AI_PROVIDER_FALLBACK = [
     defaults: { temperature: 0.7, maxTokens: 4096 },
     models: [
       {
-        id: 'ecnu-plus', name: 'ecnu-plus（通用）', streaming: true, jsonSchema: true, jsonObject: true,
-        vision: true, thinking: true, reasoningEfforts: ['low', 'medium', 'xhigh'], defaultReasoningEffort: 'medium',
-        context: 262144, maxOutput: 131072, concurrency: 5
-      },
-      {
-        id: 'ecnu-max', name: 'ecnu-max（旗舰）', streaming: true, jsonSchema: true, jsonObject: true,
+        id: 'ecnu-max', name: 'ecnu-max（旗舰 · 推荐）', description: 'DeepSeek Flash 系列（DeepSeek-V4.1-Flash-1214），能力更强，适合复杂资料与高质量出题；额度消耗高于 ecnu-plus',
+        recommended: true,
+        streaming: true, jsonSchema: true, jsonObject: true,
         vision: true, thinking: true, reasoningEfforts: ['low', 'high', 'max'], defaultReasoningEffort: 'high',
         context: 524288, maxOutput: 262144, concurrency: 3
       },
       {
-        id: 'ecnu-turbo', name: 'ecnu-turbo（旧别名）', aliasOf: 'ecnu-plus', streaming: true, jsonSchema: true,
+        id: 'ecnu-plus', name: 'ecnu-plus（通用 · 更省额度）', description: 'Qwen 系列模型（Qwen4-35B-A3B），响应快、额度消耗更省，适合日常出题',
+        streaming: true, jsonSchema: true, jsonObject: true,
+        vision: true, thinking: true, reasoningEfforts: ['low', 'high', 'xhigh'], defaultReasoningEffort: 'high',
+        context: 524288, maxOutput: 262144, concurrency: 5
+      },
+      {
+        id: 'ecnu-turbo', name: 'ecnu-turbo（旧版兼容）', description: 'ecnu-plus 的历史兼容别名，仅保留给旧配置',
+        aliasOf: 'ecnu-plus', legacy: true, streaming: true, jsonSchema: true,
         jsonObject: true, vision: true, thinking: true,
-        reasoningEfforts: ['low', 'medium', 'xhigh'], defaultReasoningEffort: 'medium',
-        context: 262144, maxOutput: 131072, concurrency: 5
+        reasoningEfforts: ['low', 'high', 'xhigh'], defaultReasoningEffort: 'high',
+        context: 524288, maxOutput: 262144, concurrency: 5
       }
     ]
   },
@@ -50,6 +57,16 @@ export async function fetchProvidersList() {
     console.warn('Failed to fetch AI providers:', e)
   }
   return AI_PROVIDER_FALLBACK
+}
+
+// ChatECNU API Key 预检（不消耗出题额度，只读取 /models）
+export async function aiCheckEcnKey({ apiKey, provider = 'ecnu', model }) {
+  const res = await apiFetch('/ai/ecnu/check-key', {
+    method: 'POST',
+    headers: aiHeaders({ apiKey, provider, model }),
+  })
+  if (!res || !res.ok) throw new Error(await readApiErrorSafe(res, 'API Key 校验失败'))
+  return res.json()
 }
 
 // 最小化连接测试（POST /ai/test）

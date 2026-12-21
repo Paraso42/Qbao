@@ -8,7 +8,7 @@
 ![Backend](https://img.shields.io/badge/Backend-Node.js%2FExpress-339933)
 ![DB](https://img.shields.io/badge/DB-PostgreSQL-4169E1)
 ![Desktop](https://img.shields.io/badge/Desktop-Electron%2036-47848F)
-![Release](https://img.shields.io/badge/Release-v3.37.8-2ea44f)
+![Release](https://img.shields.io/badge/Release-v3.37.10-2ea44f)
 
 ## 项目简介
 
@@ -32,11 +32,12 @@ Qbao 解决学习中最常见的问题：**资料很多、题源很少、练完�
 
 ### 🤖 AI 能力
 
-- 多 Provider：DeepSeek / OpenAI 兼容 / Gemini / ECNU
+- 多 Provider：ChatECNU（华师大，默认） / DeepSeek / OpenAI 兼容 / Gemini
 - 上传 PDF / Word / PPT / 文本 / 图片自动出题（选择 / 判断 / 名词解释 / 简答），LaTeX / KaTeX 公式渲染
 - ChatECNU 主力适配：ecnu-max / ecnu-plus 思考强度、图像理解、按模型并发上限与 429 排队重试
 - 服务端任务队列后台生成：断点续做、失败自动标记、并发生成锁
 - 严格 JSON 校验、题型补全与 AI 二次自检；AI Key 用户自管、服务端不落库，成功才计费
+- 第一次使用学校模型？请看 [ChatECNU 接入与新手引导](docs/CHATECNU.md)
 
 ### 🔄 数据与同步
 
@@ -175,7 +176,7 @@ Vue 3 + Vite + Pinia 前端（singlefile 产物，网页 / Electron 双形态共
 
 ## 平台支持与致谢
 
-本项目的 AI 能力（资料→题目生成、服务端出题任务队列、AI 二次自检、多模态视觉设计评审）默认且深度适配**华东师范大学人工智能公共服务平台（ChatECNU，`https://chat.ecnu.edu.cn/open/api/v1`，ecnu-plus / ecnu-max / ecnu-turbo）**；项目自身的开发过程——代码编写与重构、测试用例补全、线上故障定位、文档与发布工具打磨——同样依托该平台的大模型完成。谨此致谢：
+本项目的 AI 能力（资料→题目生成、服务端出题任务队列、AI 二次自检、多模态视觉设计评审）默认且深度适配**华东师范大学人工智能公共服务平台（ChatECNU，`https://chat.ecnu.edu.cn/open/api/v1`，ecnu-max（一般推荐）/ ecnu-plus（更省额度）；ecnu-turbo 为兼容别名）**；学校用户的获取方式与隐私边界见 [ChatECNU 接入与新手引导](docs/CHATECNU.md)。项目自身的开发过程——代码编写与重构、测试用例补全、线上故障定位、文档与发布工具打磨——同样依托该平台的大模型完成。谨此致谢：
 
 > 本研究工作得到华东师范大学人工智能公共服务平台（ChatECNU）支持。
 >

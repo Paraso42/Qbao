@@ -515,14 +515,14 @@ describe('persistence.migrateState AI 配置默认值', () => {
   beforeEach(() => { globalThis.localStorage = makeLocalStorageStub() })
   afterEach(() => { delete globalThis.localStorage })
 
-  it('华师大默认模型默认开启思考、强度为中，服务端队列固定开启', async () => {
+  it('华师大默认模型默认开启思考、强度为高，服务端队列固定开启', async () => {
     vi.resetModules()
     const m = await import('./persistence')
     const s = m.migrateState({})
     expect(s.aiConfig.provider).toBe('ecnu')
-    expect(s.aiConfig.model).toBe('ecnu-plus')
+    expect(s.aiConfig.model).toBe('ecnu-max')
     expect(s.aiConfig.thinking).toBe(true)
-    expect(s.aiConfig.reasoningEffort).toBe('medium')
+    expect(s.aiConfig.reasoningEffort).toBe('high')
     expect(s.aiConfig.useServerQueue).toBe(true)
   })
 
@@ -531,6 +531,23 @@ describe('persistence.migrateState AI 配置默认值', () => {
     const m = await import('./persistence')
     const s = m.migrateState({ aiConfig: { provider: 'ecnu', model: 'ecnu-max' } })
     expect(s.aiConfig.reasoningEffort).toBe('high')
+  })
+
+  it('已废弃的华师大 medium 强度迁移为 high；其它服务商的 medium 不被改动', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    const s = m.migrateState({ aiConfig: { provider: 'ecnu', model: 'ecnu-plus', reasoningEffort: 'medium', reasoningDefaultsVersion: 1 } })
+    expect(s.aiConfig.model).toBe('ecnu-plus') // 已有用户已保存的模型选择不强制改写
+    expect(s.aiConfig.reasoningEffort).toBe('high')
+    const other = m.migrateState({ aiConfig: { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'medium', reasoningDefaultsVersion: 1 } })
+    expect(other.aiConfig.reasoningEffort).toBe('medium')
+  })
+
+  it('新用户默认开启 AI 出题；已有明确关闭值不被覆盖', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    expect(m.migrateState({}).aiEnabled).toBe(true)
+    expect(m.migrateState({ aiEnabled: false }).aiEnabled).toBe(false)
   })
 
   it('已有明确强度不被首轮迁移覆盖；服务端队列即使旧值为 false 也强制开启', async () => {

@@ -47,6 +47,16 @@ describe('aiKeys web 形态（IS_DESKTOP=false）', () => {
     expect(mod.hasAnyAiApiKey()).toBe(false)
   })
 
+  it('粘贴 Bearer 或首尾空白时自动规整，不把认证前缀存成密钥本体', () => {
+    expect(mod.normalizeAiApiKeyInput('  Bearer sk-web-key-123  ')).toBe('sk-web-key-123')
+    expect(mod.normalizeAiApiKeyInput('sk-web-key-123')).toBe('sk-web-key-123')
+  })
+
+  it('历史 Key 带 Bearer 前缀时，读取即规整，避免预检成功但生成请求失效', () => {
+    mod.saveAiKeyStore({ ecnu: '  Bearer sk-legacy-web-key  ' })
+    expect(mod.getAiApiKey('ecnu')).toBe('sk-legacy-web-key')
+  })
+
   it('账号隔离：登录后读写账号专属键', () => {
     storage.setItem('qbao_user', JSON.stringify({ id: 'u9' }))
     mod.setAiApiKey('deepseek', 'sk-u9')

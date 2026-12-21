@@ -622,21 +622,26 @@ export function migrateState(s) {
   if (!s.aiConfig) s.aiConfig = {}
   if (typeof s.aiConfig.systemPrompt !== 'string') s.aiConfig.systemPrompt = ''
   if (!s.aiConfig.provider) s.aiConfig.provider = 'ecnu'
-  if (!s.aiConfig.model) s.aiConfig.model = 'ecnu-plus'
+  if (!s.aiConfig.model) s.aiConfig.model = 'ecnu-max'
   // 服务端任务队列已固定开启，不再作为可选项暴露。
   s.aiConfig.useServerQueue = true
   if (typeof s.aiConfig.thinking !== 'boolean') s.aiConfig.thinking = false
   if (typeof s.aiConfig.reasoningEffort !== 'string') s.aiConfig.reasoningEffort = ''
-  // 华师大模型默认开启思考，默认强度为「中」（ecnu-max 的模型默认强度为 high）。
+  // 华师大模型默认开启思考，默认强度为「高」（ecnu-plus / ecnu-max 当前官方均支持 high）。
   // 只迁移一次，之后用户主动关闭的设定会被保留。
   if (!s.aiConfig.reasoningDefaultsVersion) {
     if (s.aiConfig.provider === 'ecnu') {
       if (!s.aiConfig.reasoningEffort) {
-        s.aiConfig.reasoningEffort = s.aiConfig.model === 'ecnu-max' ? 'high' : 'medium'
+        s.aiConfig.reasoningEffort = 'high'
       }
       s.aiConfig.thinking = true
     }
     s.aiConfig.reasoningDefaultsVersion = 1
+  }
+  // 2026-12 官方目录调整：ecnu-plus 不再接受 medium，历史默认「中」统一迁移为 high。
+  // 仅对华师大 provider 生效，其它服务商的 medium 仍保留。
+  if (s.aiConfig.provider === 'ecnu' && s.aiConfig.reasoningEffort === 'medium') {
+    s.aiConfig.reasoningEffort = 'high'
   }
   if (!s.aiConfig.providerKeys) {
     s.aiConfig.providerKeys = {}
@@ -652,7 +657,9 @@ export function migrateState(s) {
   s.aiConfig.apiKeySet = hasAnyAiApiKey()
 
   if (!s.chapterMaterials) s.chapterMaterials = {}
-  if (typeof s.aiEnabled !== 'boolean') s.aiEnabled = false
+  // 新用户默认直接开启 AI 出题；没有密钥时由 StartView 的新手引导接住，
+  // 而不是让用户先猜到哪里开功能。已有用户明确选择的 false 会原样保留。
+  if (typeof s.aiEnabled !== 'boolean') s.aiEnabled = true
   if (!s.aiTaskQueue) s.aiTaskQueue = []
   if (!s.importedServerTaskIds || !Array.isArray(s.importedServerTaskIds)) s.importedServerTaskIds = []
   // 页面刷新后重置 running 任务为 pending，清掉不可序列化的流引用；

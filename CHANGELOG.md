@@ -1,3 +1,19 @@
+## v3.37.10（正式版 · questionbox.cn）
+
+### ChatECNU 新手适配
+- **学校用户默认入口**：ChatECNU（华师大）作为默认 Provider，新用户默认开启 AI 出题；没有 API Key 时不隐藏入口，首页（即使还没有科目/章节）就显示「AI 出题 · 还差一步」引导卡。明确说明 Qbao 是个人项目、未接入学校 OA，不能像 EduWork 一样一键配置，需要用户从学校开放平台复制自己的 API Key（不索取学校账号密码）。
+- **全局配置向导**：新增 ChatECNU 引导弹窗，三步展示「打开学校开放平台 → 复制 API Key → 粘贴并测试」，提供官方 API Key 页面、ChatECNU「我的令牌」入口、模型推荐和常见问题；支持显示/隐藏密钥、粘贴 `Bearer` 前缀/首尾空白的自动规整、先校验成功再保存。侧栏开启 AI 但缺少 Key 时也会直接弹出向导。
+- **开始出题前预检**：点击开始出题先请求 `POST /api/v1/ai/ecnu/check-key`（只读官方 `/models`，不生成题目、不占出题额度）。空 Key 本地立即提示；无效/过期 Key 弹出同一向导并展示可操作文案；校验通过才入队。新增 6 个服务端回归测试与 3 个前端预检测试。
+- **错误语义修正**：AI Key 缺失由 401 改为 422；ChatECNU 上游 401/403 在直连路径映射为 422、后台任务转为修复提示，避免 Qbao 前端把「AI Key 填错」误判成登录过期并清登录态。设置页复制修正「密钥不上传服务器」的旧说法：密钥仅本机保存、不入库不同步，但测试/生成会随请求头临时经后端转发。
+- **模型目录对齐 2026-12-21 官方文档**：`ecnu-plus` 升级为 512K 上下文 / 256K 输出，思考强度 low/high/xhigh；`ecnu-max` 为 DeepSeek-V4.1-Flash-1214，512K / 256K、low/high/max；`ecnu-turbo` 保留为 `ecnu-plus` 历史兼容别名但对新用户隐藏。历史 `ecnu-plus` 的 medium 配置自动迁移为 high，其它 Provider 的 medium 不变。
+- **默认推荐改为 ecnu-max**：按需求，配置向导和设置页一般推荐能力更强的 `ecnu-max`，并将其作为新用户默认模型；`ecnu-plus` 调整为更快、更省额度的备选。已有用户已保存的模型选择不强制改写，额度提示仍说明 max 消耗更高。
+- **文档**：新增 [ChatECNU 接入与新手引导](docs/CHATECNU.md)，README 增加入口；记录官方 API Key、模型、配额/峰谷计费、错误语义与隐私边界。
+
+### 测试与构建
+- server **380** + app **345** + scripts **6** + desktop **14** = **745 例通过**；app/server lint 均 0 error；`vite build` 成功，`dist/index.html` 701.19 kB。
+- 新增服务端 `ai.ecnuKeyCheck.test.js` 覆盖空 Key、非 ChatECNU、有效 Key、401、429、旧别名；新增 Provider 目录默认推荐断言与前端 ChatECNU 模型推荐断言；更新 AI 思考强度、直连/队列 401 与前端 Key 归一化/迁移回归。
+- **内测发布（2026-12-21）**：已部署 beta；beta 只读冒烟通过，ChatECNU 预检接口用有效 Key 返回 200、无效 Key 返回 422。浏览器实测新用户无 Key 时首页即显示引导卡，空白/历史无效 Key 点击「开始出题」均弹出配置向导并给出可操作反馈；配置向导新用户默认推荐 `ecnu-max`。生产仍为 v3.37.9，等待验收后再发布。
+
 ## v3.37.9（正式版 · questionbox.cn）
 
 ### 本轮界面与交互

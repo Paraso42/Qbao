@@ -35,7 +35,7 @@ const typeCountsSchema = z.object({
 
 // ChatECNU 思考模式：关闭时不发送任何思考参数；开启后按模型支持的强度档位发送。
 // 具体档位由 providers/catalog.js 校验（ecnu-max: low/high/max，
-// ecnu-plus: low/medium/xhigh）。
+// ecnu-plus: low/high/xhigh）。
 const reasoningSchema = z.object({
   enabled: z.boolean({ invalid_type_error: 'reasoning.enabled 必须是布尔值' }).optional(),
   effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max'], {

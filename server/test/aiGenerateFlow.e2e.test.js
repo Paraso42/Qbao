@@ -311,7 +311,7 @@ describe('AI 出题全链路（任务队列）', () => {
     expect(db.tasks.length).toBe(0);
   });
 
-  it('上游 401（Key 无效）→ 任务 failed 且错误文案带上游信息，不误报为题目解析失败', async () => {
+  it('上游 401（Key 无效）→ 任务 failed 且转为可操作的 Key 修复提示，不误报为题目解析失败', async () => {
     upstream = installUpstream({ questions: null, status: 401, statusText: 'Unauthorized', raw: '{"detail":"invalid api key"}' });
 
     await request(app)
@@ -327,7 +327,9 @@ describe('AI 出题全链路（任务队列）', () => {
     const task = await getAiTask(1, 1);
     expect(task.status).toBe('failed');
     expect(task.error).toContain('401');
-    expect(task.error).toContain('invalid api key');
+    expect(task.error).toContain('API Key 无效或已过期');
+    expect(task.error).toContain('重新粘贴');
+    expect(task.error).toContain('AI 配置');
   });
 
   it('上游首次返回非 JSON（HTTP 200）→ 触发纠正性重试，第二次拿到纯 JSON 后任务仍能 completed', async () => {
