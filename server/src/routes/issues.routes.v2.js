@@ -13,7 +13,9 @@ const {
   updateIssueTitleSchema,
   issueMessageSchema,
   issueStatusSchema,
+  adminIssueListQuerySchema,
 } = require('../schemas/issues.schema');
+const { recordAdminAction } = require('../services/adminAuditService');
 
 const { IMAGE_ALLOWED_EXTS } = require('../config/files');
 const { isTrustedUpload } = require('../lib/fileSniff');
@@ -81,8 +83,20 @@ module.exports = function (app) {
     try {
       await client.query('BEGIN');
       const issueResult = await client.query(
-        'INSERT INTO issues (user_id, title, status, has_new_for_user, has_new_for_admin) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-        [req.userId, req.body.title.trim(), 'unread', false, true]
+        `INSERT INTO issues
+           (user_id, title, status, has_new_for_user, has_new_for_admin, category, severity, context)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+         RETURNING *`,
+        [
+          req.userId,
+          req.body.title.trim(),
+          'unread',
+          false,
+          true,
+          req.body.category || 'other',
+          req.body.severity || 'normal',
+          JSON.stringify(req.body.context || {}),
+        ]
       );
       await client.query(
         'INSERT INTO issue_messages (issue_id, user_id, content, is_system) VALUES ($1, $2, $3, $4)',
@@ -156,43 +170,103 @@ module.exports = function (app) {
   app.delete('/api/v1/issues/:id', validate({ params: issueIdParamsSchema }), requireAdmin, asyncHandler(async (req, res) => {
     const id = req.params.id;
     const client = await pool.connect();
+    let imagesToRemove = [];
     try {
-      const existing = await client.query('SELECT * FROM issues WHERE id = $1', [id]);
+      await client.query('BEGIN');
+      const existing = await client.query('SELECT * FROM issues WHERE id = $1 FOR UPDATE', [id]);
       if (existing.rows.length === 0) throw new ApiError(404, 'Issue 不存在');
       if (existing.rows[0].status === 'closed') throw new ApiError(422, '已完成的 Issue 不可删除');
 
-      await client.query('BEGIN');
       const imgs = await client.query('SELECT images FROM issue_messages WHERE issue_id = $1', [id]);
-      removeIssueImages(imgs.rows);
+      imagesToRemove = imgs.rows;
       await client.query('DELETE FROM issue_messages WHERE issue_id = $1', [id]);
       await client.query('DELETE FROM issues WHERE id = $1', [id]);
+      await recordAdminAction(client, {
+        actorId: req.userId,
+        action: 'issue.delete',
+        targetType: 'issue',
+        targetId: String(id),
+        detail: { previousStatus: existing.rows[0].status },
+      });
       await client.query('COMMIT');
-      res.json({ deleted: true });
     } catch (e) {
       try { await client.query('ROLLBACK'); } catch (_) {}
       throw e;
     } finally {
       client.release();
     }
+
+    // 磁盘图片删除放在 COMMIT 之后：日志或主键写入失败时，文件和工单都保持原样。
+    removeIssueImages(imagesToRemove);
+    res.json({ deleted: true });
   }));
 
-  app.get('/api/v1/issues/admin', requireAdmin, asyncHandler(async (req, res) => {
-    const result = await pool.query(
-      `SELECT i.*,
+  app.get('/api/v1/issues/admin', validate({ query: adminIssueListQuerySchema }), requireAdmin, asyncHandler(async (req, res) => {
+    const where = [];
+    const params = [];
+    let pi = 0;
+
+    if (req.query.search) {
+      pi++;
+      where.push('(i.title ILIKE $' + pi + ' OR u.username ILIKE $' + pi + ' OR u.display_name ILIKE $' + pi + ')');
+      params.push('%' + req.query.search + '%');
+    }
+    if (req.query.status) {
+      pi++;
+      where.push('i.status = $' + pi);
+      params.push(req.query.status);
+    }
+    if (req.query.category) {
+      pi++;
+      where.push('i.category = $' + pi);
+      params.push(req.query.category);
+    }
+
+    const whereSql = where.length ? ' WHERE ' + where.join(' AND ') : '';
+    const selectSql = `SELECT i.*,
               u.display_name AS user_display_name,
               u.username AS user_username,
               (SELECT COUNT(*) FROM issue_messages WHERE issue_id = i.id) AS message_count
        FROM issues i
-       LEFT JOIN users u ON i.user_id = u.id
+       LEFT JOIN users u ON i.user_id = u.id${whereSql}
        ORDER BY CASE i.status
                   WHEN 'unread' THEN 0
                   WHEN 'read' THEN 1
                   WHEN 'resolved' THEN 2
                   WHEN 'closed' THEN 3
                 END,
-                i.updated_at DESC`
+                i.updated_at DESC`;
+
+    // 旧客户端（v3.37.8 及更早）不希望分页，仍取完整数组；新管理台显式传
+    // page/limit 时返回统一分页结构，避免升级管理台必须先升级服务端。
+    const paginated = req.query.page !== undefined || req.query.limit !== undefined;
+    if (!paginated) {
+      const result = await pool.query(selectSql, params);
+      res.json(result.rows);
+      return;
+    }
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const offset = (page - 1) * limit;
+
+    const countResult = await pool.query(
+      'SELECT COUNT(*)::int AS total FROM issues i LEFT JOIN users u ON i.user_id = u.id' + whereSql,
+      params
     );
-    res.json(result.rows);
+    const total = Number(countResult.rows[0] && countResult.rows[0].total) || 0;
+    const result = await pool.query(
+      selectSql + ' LIMIT $' + (pi + 1) + ' OFFSET $' + (pi + 2),
+      params.concat([limit, offset])
+    );
+
+    res.json({
+      items: result.rows,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
   }));
 
   app.post('/api/v1/issues/upload', requireAuth, issueUpload.single('image'), asyncHandler(async (req, res) => {
@@ -319,17 +393,26 @@ module.exports = function (app) {
       if (issueResult.rows.length === 0) throw new ApiError(404, 'Issue 不存在');
 
       const issue = issueResult.rows[0];
-      const isAdmin = req.userRole === 'admin';
       const isOwner = issue.user_id === req.userId;
-      if (!isAdmin && !isOwner) throw new ApiError(403, '无权操作此 Issue');
+      // 管理员可以处理所有工单；但「确认修复 / 反馈未修复」只能由提交者发起。
+      const isOwnerTransition = status === 'closed' || status === 'unread';
+      const isAdminAction = req.userRole === 'admin' && !(isOwner && isOwnerTransition);
+      if (!isAdminAction && !isOwner) throw new ApiError(403, '无权操作此 Issue');
 
       let systemMsg = '';
-      if (isAdmin) {
+      if (isAdminAction) {
+        if (status !== 'read' && status !== 'resolved') {
+          throw new ApiError(422, '管理员只能将工单标记为已读或处理完毕');
+        }
         if (status === 'read' && issue.status !== 'unread') throw new ApiError(422, '只能将未读的 Issue 标记为已读');
         if (status === 'resolved' && issue.status !== 'read') throw new ApiError(422, '只能将已读的 Issue 标记为处理完毕');
         if (status === 'read') systemMsg = '管理员已将状态改为"已读"';
         if (status === 'resolved') systemMsg = '管理员已将状态改为"处理完毕"，请验证修复结果';
       } else {
+        // 提交者验证（包括管理员本人的工单）只能确认修复或反馈未修复。
+        if (status !== 'closed' && status !== 'unread') {
+          throw new ApiError(422, '用户只能确认修复或反馈未修复');
+        }
         if (status === 'closed' && issue.status !== 'resolved') throw new ApiError(422, '只能对处理完毕的 Issue 进行验证');
         if (status === 'unread' && issue.status !== 'resolved') throw new ApiError(422, '只能对处理完毕的 Issue 反馈未修复');
         if (status === 'closed') systemMsg = '用户已确认修复，Issue 关闭';
@@ -346,10 +429,20 @@ module.exports = function (app) {
         'INSERT INTO issue_messages (issue_id, user_id, content, is_system) VALUES ($1, $2, $3, true)',
         [id, req.userId, systemMsg]
       );
-      if (isAdmin) {
+      if (isAdminAction) {
         await client.query('UPDATE issues SET has_new_for_user = true WHERE id = $1', [id]);
       } else {
         await client.query('UPDATE issues SET has_new_for_admin = true WHERE id = $1', [id]);
+      }
+
+      if (isAdminAction) {
+        await recordAdminAction(client, {
+          actorId: req.userId,
+          action: 'issue.status',
+          targetType: 'issue',
+          targetId: String(id),
+          detail: { from: issue.status, to: status },
+        });
       }
 
       // 同事务内读回，避免用另一个连接读到未提交前的旧行

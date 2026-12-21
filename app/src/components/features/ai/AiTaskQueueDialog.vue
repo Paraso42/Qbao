@@ -13,6 +13,12 @@
           <div v-if="task.status === 'failed' && task.error" class="task-error">{{ task.error }}</div>
           <div v-else-if="task.status === 'running' && task.streamQuestionCount > 0" class="task-sub">已生成 {{ task.streamQuestionCount }} 题，可直接开始答题</div>
           <div v-else class="task-sub">{{ taskStatusText(task) }}</div>
+          <div v-if="task.poolFileWarnings && task.poolFileWarnings.length" class="task-warning">
+            部分资料未读取：{{ task.poolFileWarnings.join('；') }}
+          </div>
+          <div v-else-if="task.poolFilesTotal > 0" class="task-sub">
+            已使用 {{ task.poolFilesUsed || 0 }} / {{ task.poolFilesTotal }} 份文件池资料
+          </div>
         </div>
         <span v-if="task.status === 'completed'" class="pill pill-ok">{{ task.questionCount }} 题</span>
         <span v-else-if="task.status === 'failed'" class="pill pill-fail">失败</span>
@@ -30,7 +36,7 @@
       <button class="btn btn-ghost btn-small" :disabled="ai.serverTasksLoading" @click="ai.refreshServerTasks">刷新</button>
     </div>
     <div class="tq-list">
-      <EmptyState v-if="serverTasks.length === 0" icon="clock" title="暂无服务端任务" hint="在 AI 配置中开启「服务端任务队列」后，出题任务将在这里后台执行" />
+      <EmptyState v-if="serverTasks.length === 0" icon="clock" title="暂无服务端任务" hint="出题任务会在服务端后台执行，并在这里显示进度" />
       <div v-for="st in serverTasks" :key="st.id" class="task-item">
         <span class="task-dot" :class="'dot-' + st.status"></span>
         <div class="task-main">
@@ -161,6 +167,7 @@ function cancelAll() {
 .task-id { color: var(--text-muted); font-size: var(--fs-xs); font-weight: 400; }
 .task-sub { font-size: var(--fs-xs); color: var(--text-muted); }
 .task-error { font-size: var(--fs-xs); color: var(--color-danger); }
+.task-warning { font-size: var(--fs-xs); color: var(--color-warning); margin-top: 3px; line-height: 1.45; }
 @keyframes pulse { 50% { opacity: 0.4; } }
 @media (max-width: 768px) {
   .task-item { flex-wrap: wrap; }

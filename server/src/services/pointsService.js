@@ -12,6 +12,7 @@
 const { pool } = require('../db');
 const { ApiError } = require('../lib/errorHandler');
 const P = require('../config/points');
+const { recordAdminAction } = require('./adminAuditService');
 
 // ---------- 基础 ----------
 
@@ -75,7 +76,7 @@ async function spendPoints(db, userId, cost, { reason, note = '' } = {}) {
 }
 
 // 管理员调整（自带事务；结果余额 <0 → 422）
-async function adjustPoints(userId, delta, note) {
+async function adjustPoints(userId, delta, note, opts) {
   if (!Number.isInteger(delta)) throw new ApiError(422, 'delta 必须为整数');
   if (delta === 0) throw new ApiError(422, 'delta 不能为 0');
   const noteStr = String(note || '').trim();
@@ -95,6 +96,16 @@ async function adjustPoints(userId, delta, note) {
        VALUES ($1, $2, $3, 'admin_adjust', $4)`,
       [userId, delta, balance, noteStr]
     );
+    const actorId = opts && opts.actorId;
+    if (actorId) {
+      await recordAdminAction(client, {
+        actorId,
+        action: 'points.adjust',
+        targetType: 'user',
+        targetId: String(userId),
+        detail: { delta, balance, note: noteStr },
+      });
+    }
     await client.query('COMMIT');
     return { balance };
   } catch (e) {

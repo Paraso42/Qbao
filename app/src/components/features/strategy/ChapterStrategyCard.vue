@@ -187,7 +187,7 @@ function onPctInput(idx) {
   gap: var(--space-sm);
   cursor: pointer;
   user-select: none;
-  margin-bottom: var(--space-sm);
+  margin-bottom: 0;
 }
 .csc-head h3 { margin: 0; }
 .csc-caret { display: flex; color: var(--text-muted); transition: transform var(--transition-fast); }

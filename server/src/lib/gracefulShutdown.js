@@ -25,6 +25,7 @@ function createShutdownHandler(deps) {
     stopAiTaskWorker,
     stopExpiryJob,
     stopChatMediaJob,
+    stopFilePoolJob,
     drainAiTaskWorker,
     logger,
     graceMs,
@@ -48,6 +49,7 @@ function createShutdownHandler(deps) {
     try { if (stopAiTaskWorker) stopAiTaskWorker() } catch (e) { log.warn('[shutdown] 停止 AI worker 失败:', e && e.message) }
     try { if (stopExpiryJob) stopExpiryJob() } catch (e) { log.warn('[shutdown] 停止积分定时任务失败:', e && e.message) }
     try { if (stopChatMediaJob) stopChatMediaJob() } catch (e) { log.warn('[shutdown] 停止聊天媒体回收任务失败:', e && e.message) }
+    try { if (stopFilePoolJob) stopFilePoolJob() } catch (e) { log.warn('[shutdown] 停止文件池回收任务失败:', e && e.message) }
 
     // 2) 停止接收新连接
     const closed = new Promise((resolve) => {

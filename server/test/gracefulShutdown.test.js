@@ -4,12 +4,13 @@
 const { createShutdownHandler } = require('../src/lib/gracefulShutdown');
 
 function deps(over) {
-  const calls = { stopAi: 0, stopExpiry: 0, drained: 0, pooled: 0, exits: [] };
+  const calls = { stopAi: 0, stopExpiry: 0, stopFilePool: 0, drained: 0, pooled: 0, exits: [] };
   const base = {
     server: { close: (cb) => { calls.closed = true; setImmediate(() => cb && cb()); } },
     pool: { end: async () => { calls.pooled++ } },
     stopAiTaskWorker: () => { calls.stopAi++ },
     stopExpiryJob: () => { calls.stopExpiry++ },
+    stopFilePoolJob: () => { calls.stopFilePool++ },
     drainAiTaskWorker: async () => { calls.drained++; return true },
     logger: { log() {}, warn() {} },
     graceMs: 200,
@@ -25,6 +26,7 @@ describe('优雅停机', () => {
     await createShutdownHandler(d)('SIGTERM');
     expect(d.calls.stopAi).toBe(1);
     expect(d.calls.stopExpiry).toBe(1);
+    expect(d.calls.stopFilePool).toBe(1);
     expect(d.calls.closed).toBe(true);
     expect(d.calls.drained).toBe(1);
     expect(d.calls.pooled).toBe(1);

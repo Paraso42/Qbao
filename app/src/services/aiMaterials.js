@@ -133,7 +133,7 @@ export function createMaterialManager({ data, ui }) {
       ui.toast('该文件已关联本章节', 'info')
       return
     }
-    materials.push({ name: f.originalName, size: f.fileSize, addedAt: Date.now(), id: generateMaterialId(), _poolFile: true })
+    materials.push({ name: f.originalName, size: f.fileSize, addedAt: Date.now(), id: generateMaterialId(), _poolFile: true, _poolFileId: f.id })
     saveChapterMaterials(chapterId, materials)
     const ch = data.state.chapters[chapterId]
     if (ch) ch._hasNewFilesSinceLastGen = true

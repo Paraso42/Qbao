@@ -21,6 +21,11 @@ export async function listFiles({ pool, chapterId } = {}) {
   return apiHandle(await fetchWithAuth('/files' + (q ? '?' + q : '')), '加载文件失败')
 }
 
+// GET /files/usage — 账号级文件池用量
+export async function getFileUsage() {
+  return apiHandle(await fetchWithAuth('/files/usage'), '获取文件池用量失败')
+}
+
 // DELETE /files/:id
 export async function deleteFile(id) {
   return apiHandle(await fetchWithAuth('/files/' + id, { method: 'DELETE' }), '删除失败')
@@ -31,7 +36,12 @@ export async function assignFile(id, chapterId) {
   return apiHandle(await fetchWithAuth('/files/' + id + '/assign', { method: 'POST', body: JSON.stringify({ chapterId }) }), '分配失败')
 }
 
-// POST /files/:id/unassign
+// DELETE /files/:id/chapters/:chapterId — 只解除一个章节关联
+export async function unassignFileFromChapter(id, chapterId) {
+  return apiHandle(await fetchWithAuth('/files/' + id + '/chapters/' + encodeURIComponent(chapterId), { method: 'DELETE' }), '移除失败')
+}
+
+// POST /files/:id/unassign — 兼容旧客户端：解除全部章节关联
 export async function unassignFile(id) {
   return apiHandle(await fetchWithAuth('/files/' + id + '/unassign', { method: 'POST' }), '移除失败')
 }

@@ -1,126 +1,67 @@
 <!--
-  FeedbackBubble.vue — 客服反馈浮层面板（侧栏「客服反馈」入口打开）
-  原右下悬浮按钮会遮挡内容，现改为导航内的明确入口；面板只在打开时覆盖界面。
+  FeedbackBubble.vue — 客服反馈弹窗（侧栏「客服反馈」入口打开）
+  使用统一的顶层对话框，不再从右下角弹出小卡片；保留未读徽章刷新。
 -->
 <template>
-  <Teleport to="body">
-    <Transition name="bubble-card">
-      <div v-if="store.panelOpen" ref="panelRef" class="edge-bubble-panel" role="dialog" aria-label="客服反馈">
-        <div class="edge-bubble-card">
-          <button class="fb-panel-close" type="button" aria-label="关闭客服反馈" @click="store.closePanel()">
-            <Icon name="x" :size="16" />
-          </button>
-          <FeedbackPanel v-if="user.isOnline && !store.isAdmin" />
-          <IssueAdminPanel v-else-if="user.isOnline && store.isAdmin" />
-          <div v-else class="fb-card-content">
-            <div class="fb-issue-list-empty">请先登录</div>
-          </div>
-        </div>
+  <Modal :open="store.panelOpen" wide @close="store.closePanel()">
+    <div class="fb-modal-head">
+      <span class="fb-modal-icon"><Icon name="chat" :size="20" /></span>
+      <div class="fb-modal-titles">
+        <div class="fb-modal-eyebrow">帮助与反馈</div>
+        <h3>客服反馈</h3>
       </div>
-    </Transition>
-  </Teleport>
+    </div>
+    <FeedbackPanel v-if="user.isOnline" />
+    <div v-else class="fb-login-empty">请先登录后提交和查看反馈。</div>
+  </Modal>
 
   <IssueDetailModal />
 </template>
 
 <script setup>
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { watch, onBeforeUnmount } from 'vue'
 import Icon from '../../ui/Icon.vue'
+import Modal from '../../ui/Modal.vue'
 import { useIssuesStore } from '../../../stores/issues'
 import { useUserStore } from '../../../stores/user'
 import FeedbackPanel from './FeedbackPanel.vue'
-import IssueAdminPanel from './IssueAdminPanel.vue'
 import IssueDetailModal from './IssueDetailModal.vue'
 
 const store = useIssuesStore()
 const user = useUserStore()
-const panelRef = ref(null)
-
-// 点击面板外时关闭；侧栏入口用 @click.stop 控制开关，不会误触发这里。
-function onDocumentClick(e) {
-  if (!store.panelOpen) return
-  if (panelRef.value && panelRef.value.contains(e.target)) return
-  store.closePanel()
-}
-
-function onKeydown(e) {
-  if (e.key === 'Escape' && store.panelOpen) store.closePanel()
-}
 
 // 登录后播种未读徽章；登出时清理
 watch(() => user.isOnline, (online) => {
   if (online) store.refreshUnread()
-  else { store.closePanel(); store.unreadCount = 0 }
+  else { store.closePanel(); store.unreadCount = 0; store.adminUnreadCount = 0 }
 }, { immediate: true })
 
-onMounted(() => {
-  document.addEventListener('click', onDocumentClick)
-  document.addEventListener('keydown', onKeydown)
-})
 onBeforeUnmount(() => {
-  document.removeEventListener('click', onDocumentClick)
-  document.removeEventListener('keydown', onKeydown)
   store.stopPolling()
 })
 </script>
 
 <style scoped>
-.edge-bubble-panel {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 8000;
+.fb-modal-head {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--space-lg);
+  padding-right: 34px;
 }
-.edge-bubble-card {
-  position: relative;
-  width: 360px;
-  max-height: min(520px, calc(100dvh - 48px));
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  background: var(--surface-card);
-  border: 1px solid var(--border-light);
-  box-shadow: var(--shadow-lg);
-}
-.fb-panel-close {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-  width: 30px;
-  height: 30px;
+.fb-modal-icon {
+  width: 40px;
+  height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
-  background: var(--surface-card);
-  transition: background var(--transition-fast), color var(--transition-fast);
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: var(--color-primary-light);
+  color: var(--color-primary);
 }
-.fb-panel-close:hover { background: var(--surface-hover); color: var(--text-primary); }
-/* 给面板自带的标题栏右侧留出关闭按钮的位置 */
-.edge-bubble-card :deep(.fb-card-header) { padding-right: 44px; }
-.fb-card-content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.fb-issue-list-empty {
-  padding: var(--space-3xl) var(--space-lg);
-  text-align: center;
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-}
-.bubble-card-enter-active, .bubble-card-leave-active { transition: opacity 0.22s ease, transform 0.22s ease; }
-.bubble-card-enter-from, .bubble-card-leave-to { opacity: 0; transform: translateY(12px) scale(0.98); }
-@media (max-width: 600px) {
-  .edge-bubble-panel {
-    left: 12px;
-    right: 12px;
-    bottom: calc(12px + env(safe-area-inset-bottom));
-  }
-  .edge-bubble-card {
-    width: 100%;
-    max-height: min(68dvh, 560px);
-  }
-}
+.fb-modal-titles { min-width: 0; }
+.fb-modal-eyebrow { font-size: 11px; color: var(--text-muted); letter-spacing: 0.06em; margin-bottom: 2px; }
+.fb-modal-titles h3 { margin: 0; font-size: var(--fs-xl); }
+.fb-login-empty { padding: var(--space-3xl) var(--space-lg); text-align: center; font-size: var(--fs-sm); color: var(--text-muted); }
 </style>

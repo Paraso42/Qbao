@@ -510,3 +510,44 @@ describe('账户隔离加固 (v3.36.1)', () => {
     expect(skeleton2.chapters.c1.quizSets[0].questions[0].question).toBe('Q2')
   })
 })
+
+describe('persistence.migrateState AI 配置默认值', () => {
+  beforeEach(() => { globalThis.localStorage = makeLocalStorageStub() })
+  afterEach(() => { delete globalThis.localStorage })
+
+  it('华师大默认模型默认开启思考、强度为中，服务端队列固定开启', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    const s = m.migrateState({})
+    expect(s.aiConfig.provider).toBe('ecnu')
+    expect(s.aiConfig.model).toBe('ecnu-plus')
+    expect(s.aiConfig.thinking).toBe(true)
+    expect(s.aiConfig.reasoningEffort).toBe('medium')
+    expect(s.aiConfig.useServerQueue).toBe(true)
+  })
+
+  it('默认模型为 ecnu-max 时使用该模型支持的 high 强度', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    const s = m.migrateState({ aiConfig: { provider: 'ecnu', model: 'ecnu-max' } })
+    expect(s.aiConfig.reasoningEffort).toBe('high')
+  })
+
+  it('已有明确强度不被首轮迁移覆盖；服务端队列即使旧值为 false 也强制开启', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    const s = m.migrateState({ aiConfig: { provider: 'ecnu', model: 'ecnu-max', reasoningEffort: 'low', useServerQueue: false } })
+    expect(s.aiConfig.reasoningEffort).toBe('low')
+    expect(s.aiConfig.useServerQueue).toBe(true)
+  })
+
+  it('迁移只会执行一次：之后用户主动关闭思考会被保留', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    const first = m.migrateState({})
+    const off = Object.assign({}, first, { aiConfig: Object.assign({}, first.aiConfig, { thinking: false }) })
+    const second = m.migrateState(off)
+    expect(second.aiConfig.thinking).toBe(false)
+    expect(second.aiConfig.reasoningDefaultsVersion).toBe(1)
+  })
+})

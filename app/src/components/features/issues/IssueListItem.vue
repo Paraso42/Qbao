@@ -4,9 +4,17 @@
 <template>
   <div class="fb-issue-item" :class="{ 'fb-issue-item-new': hasNew }" @click="$emit('open')">
     <span class="fb-issue-item-icon" :style="{ background: statusColor(issue.status) }"></span>
-    <span class="fb-issue-item-title">{{ issue.title }}</span>
-    <span v-if="hasNew" class="fb-issue-new-dot"></span>
-    <span class="fb-issue-item-time">{{ formatIssueTime(issue.updated_at || issue.created_at) }}</span>
+    <div class="fb-issue-item-main">
+      <div class="fb-issue-item-title-row">
+        <span class="fb-issue-item-title">{{ issue.title }}</span>
+        <span v-if="hasNew" class="fb-issue-new-dot"></span>
+      </div>
+      <div class="fb-issue-item-meta">
+        <span class="fb-status-pill" :class="'fb-status-' + issue.status">{{ statusLabel(issue.status) }}</span>
+        <span class="fb-issue-category">{{ categoryLabel(issue.category) }}</span>
+        <span class="fb-issue-item-time">{{ formatIssueTime(issue.updated_at || issue.created_at) }}</span>
+      </div>
+    </div>
     <span class="fb-issue-item-actions">
       <button v-if="admin && issue.status !== 'closed'" class="fb-action-btn fb-btn-delete" title="删除" @click.stop="$emit('delete')">
         <Icon name="trash" :size="14" />
@@ -21,7 +29,7 @@
 <script setup>
 import { computed } from 'vue'
 import Icon from '../../ui/Icon.vue'
-import { statusColor, formatIssueTime } from './helpers'
+import { statusColor, statusLabel, categoryLabel, formatIssueTime } from './helpers'
 
 const props = defineProps({
   issue: { type: Object, required: true },
@@ -36,9 +44,9 @@ const hasNew = computed(() => (props.admin ? props.issue.has_new_for_admin : pro
 .fb-issue-item {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 11px 14px;
   cursor: pointer;
   border-bottom: 1px solid var(--border-light);
   transition: background var(--transition-fast);
@@ -47,20 +55,32 @@ const hasNew = computed(() => (props.admin ? props.issue.has_new_for_admin : pro
 .fb-issue-item:last-child { border-bottom: none; }
 .fb-issue-item-new { background: var(--color-warning-light); }
 .fb-issue-item-icon {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
   border-radius: 50%;
+  box-shadow: 0 0 0 4px var(--surface-hover);
   flex-shrink: 0;
 }
+.fb-issue-item-main { flex: 1; min-width: 0; }
+.fb-issue-item-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .fb-issue-item-title {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-sm);
   color: var(--text-primary);
 }
-.fb-issue-item-time { flex-shrink: 0; font-size: 11px; color: var(--text-muted); }
+.fb-issue-item-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.fb-issue-item-time { font-size: 11px; color: var(--text-muted); }
+.fb-issue-category { font-size: 11px; color: var(--text-muted); }
+.fb-status-pill { font-size: 10px; line-height: 16px; padding: 0 6px; border-radius: var(--radius-full); background: var(--surface-hover); color: var(--text-secondary); }
+.fb-status-unread { background: var(--color-danger-light); color: var(--color-danger); }
+.fb-status-read { background: var(--color-primary-light); color: var(--color-primary); }
+.fb-status-resolved { background: var(--color-success-light); color: var(--color-success); }
+.fb-status-closed { background: var(--surface-hover); color: var(--text-muted); }
 .fb-issue-new-dot {
   width: 6px;
   height: 6px;

@@ -14,50 +14,11 @@
           </select>
         </div>
 
-        <div v-if="currentProvider" class="ai-provider-meta">
-          <div class="ai-meta-row">
-            <span class="ai-meta-label">API 地址</span>
-            <code class="ai-meta-url">{{ currentProvider.baseUrl }}</code>
-          </div>
-          <div class="cap-chips">
-            <span v-if="currentProvider.capabilities && currentProvider.capabilities.streaming" class="cap-chip">流式</span>
-            <span v-if="currentProvider.capabilities && currentProvider.capabilities.jsonSchema" class="cap-chip">JSON Schema</span>
-            <span v-if="currentProvider.capabilities" class="cap-chip">{{ formatContext(currentProvider.capabilities.maxContext) }} 上下文</span>
-            <span v-if="currentProvider.capabilities && currentProvider.capabilities.vision" class="cap-chip">图像理解</span>
-            <span v-if="currentProvider.supportsCustomBaseUrl" class="cap-chip">自定义地址（暂未开放）</span>
-          </div>
-        </div>
-
         <div class="settings-row">
           <label>模型</label>
           <select v-model="modelId" class="select" @change="onModelChange">
             <option v-for="m in currentModels" :key="m.id" :value="m.id">{{ m.name }}</option>
           </select>
-        </div>
-
-        <div v-if="currentModel" class="ai-model-meta">
-          <p v-if="currentModel.description" class="ai-model-desc">{{ currentModel.description }}</p>
-          <div class="cap-chips">
-            <span v-if="currentModel.context" class="cap-chip">{{ formatContext(currentModel.context) }} 上下文</span>
-            <span v-if="currentModel.maxOutput" class="cap-chip">最多 {{ formatContext(currentModel.maxOutput) }} 输出</span>
-            <span v-if="currentModel.vision" class="cap-chip">图像理解</span>
-            <span v-if="currentModel.thinking" class="cap-chip">深度思考</span>
-            <span v-if="currentModel.aliasOf" class="cap-chip">兼容别名 → {{ currentModel.aliasOf }}</span>
-            <span v-if="currentModel.concurrency" class="cap-chip">并发上限 {{ currentModel.concurrency }}</span>
-          </div>
-        </div>
-
-        <div v-if="currentModel && currentModel.thinking" class="settings-row">
-          <label>深度思考</label>
-          <span class="row-desc">开启后模型先推理再作答，复杂资料更稳，但耗时与额度消耗会增加</span>
-          <Toggle v-model="thinkingEnabled" />
-        </div>
-        <div v-if="currentModel && currentModel.thinking && thinkingEnabled" class="settings-row">
-          <label>思考强度</label>
-          <select v-model="reasoningEffort" class="select reasoning-select">
-            <option v-for="eff in reasoningEfforts" :key="eff" :value="eff">{{ reasoningLabel(eff) }}</option>
-          </select>
-          <span class="row-desc">强度越高推理越充分，耗时与 token 消耗也越多</span>
         </div>
 
         <div class="settings-row">
@@ -69,22 +30,56 @@
           </div>
         </div>
 
-        <div class="settings-row">
-          <label>AI 自动判定</label>
-          <span class="row-desc">生成后自动判定客观题（选择/判断）正误；主观题仍需你自行审核<em>（消耗一次额外调用）</em></span>
-          <Toggle v-model="selfCheck" />
-        </div>
-        <div class="settings-row">
-          <label>服务端任务队列</label>
-          <span class="row-desc">后台出题<em> · 关闭设置窗口后，AI 仍会继续生成题目</em></span>
-          <Toggle v-model="useServerQueue" />
-        </div>
+        <details class="ai-advanced">
+          <summary>高级设置</summary>
+          <div class="ai-advanced-body">
+            <div v-if="currentProvider" class="ai-provider-meta">
+              <div class="ai-meta-row">
+                <span class="ai-meta-label">API 地址</span>
+                <code class="ai-meta-url">{{ currentProvider.baseUrl }}</code>
+              </div>
+              <div class="cap-chips">
+                <span v-if="currentProvider.capabilities && currentProvider.capabilities.streaming" class="cap-chip">流式</span>
+                <span v-if="currentProvider.capabilities && currentProvider.capabilities.jsonSchema" class="cap-chip">JSON Schema</span>
+                <span v-if="currentProvider.capabilities" class="cap-chip">{{ formatContext(currentProvider.capabilities.maxContext) }} 上下文</span>
+                <span v-if="currentProvider.capabilities && currentProvider.capabilities.vision" class="cap-chip">图像理解</span>
+                <span v-if="currentProvider.supportsCustomBaseUrl" class="cap-chip">自定义地址（暂未开放）</span>
+              </div>
+            </div>
 
-        <div class="settings-col">
-          <label class="col-label">环境提示词</label>
-          <p class="col-hint">这段提示词将作为所有 AI 对话的基础上下文，用于稳定规范大模型行为。<span>{{ systemPrompt.length }} 字</span></p>
-          <textarea v-model="systemPrompt" class="textarea" rows="4" maxlength="2000" placeholder="例如：你是一名专业的教育学教授助手，擅长根据教材内容生成高质量题目。"></textarea>
-        </div>
+            <div v-if="currentModel" class="ai-model-meta">
+              <p v-if="currentModel.description" class="ai-model-desc">{{ currentModel.description }}</p>
+              <div class="cap-chips">
+                <span v-if="currentModel.context" class="cap-chip">{{ formatContext(currentModel.context) }} 上下文</span>
+                <span v-if="currentModel.maxOutput" class="cap-chip">最多 {{ formatContext(currentModel.maxOutput) }} 输出</span>
+                <span v-if="currentModel.vision" class="cap-chip">图像理解</span>
+                <span v-if="currentModel.aliasOf" class="cap-chip">兼容别名 → {{ currentModel.aliasOf }}</span>
+                <span v-if="currentModel.concurrency" class="cap-chip">并发上限 {{ currentModel.concurrency }}</span>
+              </div>
+            </div>
+
+            <div v-if="currentModel && currentModel.thinking" class="settings-row">
+              <label>思考强度</label>
+              <select v-model="thinkingLevel" class="select reasoning-select">
+                <option value="off">关闭</option>
+                <option v-for="eff in reasoningEfforts" :key="eff" :value="eff">{{ reasoningLabel(eff) }}</option>
+              </select>
+              <span class="row-desc">开启后模型先推理再作答；强度越高推理越充分，但耗时与额度消耗会增加</span>
+            </div>
+
+            <div class="settings-row">
+              <label>AI 自动判定</label>
+              <span class="row-desc">生成后自动判定客观题（选择/判断）正误；主观题仍需你自行审核<em>（消耗一次额外调用）</em></span>
+              <Toggle v-model="selfCheck" />
+            </div>
+
+            <div class="settings-col">
+              <label class="col-label">环境提示词</label>
+              <p class="col-hint">这段提示词将作为所有 AI 对话的基础上下文，用于稳定规范大模型行为。<span>{{ systemPrompt.length }} 字</span></p>
+              <textarea v-model="systemPrompt" class="textarea" rows="4" maxlength="2000" placeholder="例如：你是一名专业的教育学教授助手，擅长根据教材内容生成高质量题目。"></textarea>
+            </div>
+          </div>
+        </details>
 
         <div class="ai-actions">
           <button class="btn btn-primary btn-small" @click="saveConfig"><Icon name="check" :size="14" />保存配置</button>
@@ -129,13 +124,11 @@ const modelId = ref('')
 const apiKeyInput = ref('')
 const keyVisible = ref(false)
 const selfCheck = ref(false)
-const useServerQueue = ref(false)
 const systemPrompt = ref('')
 const statusMsg = ref('')
 const statusType = ref('')
 const testing = ref(false)
-const thinkingEnabled = ref(false)
-const reasoningEffort = ref('')
+const thinkingLevel = ref('off')
 
 const currentProvider = computed(() => ai.getProvider(providerId.value))
 const currentModels = computed(() => (currentProvider.value && currentProvider.value.models) || [])
@@ -154,23 +147,31 @@ function reasoningLabel(effort) {
   return (REASONING_LABELS[effort] || effort) + '（' + effort + '）'
 }
 
-function ensureReasoningDefaults() {
+function defaultThinkingLevel(m) {
+  return m && m.thinking ? (m.defaultReasoningEffort || reasoningEfforts.value[0] || 'off') : 'off'
+}
+
+function ensureReasoningDefaults(reset = false) {
   const m = currentModel.value
   if (!m || !m.thinking) {
-    thinkingEnabled.value = false
+    thinkingLevel.value = 'off'
     return
   }
-  if (!reasoningEfforts.value.includes(reasoningEffort.value)) {
-    reasoningEffort.value = m.defaultReasoningEffort || reasoningEfforts.value[0] || ''
+  if (reset) {
+    thinkingLevel.value = defaultThinkingLevel(m)
+    return
+  }
+  if (thinkingLevel.value !== 'off' && !reasoningEfforts.value.includes(thinkingLevel.value)) {
+    thinkingLevel.value = defaultThinkingLevel(m)
   }
 }
 
 function reasoningPayload() {
   const supported = !!(currentModel.value && currentModel.value.thinking)
-  const thinking = supported && thinkingEnabled.value === true
+  const level = supported ? thinkingLevel.value : 'off'
   return {
-    thinking,
-    reasoningEffort: thinking ? (reasoningEffort.value || currentModel.value.defaultReasoningEffort || '') : ''
+    thinking: level !== 'off',
+    reasoningEffort: level !== 'off' ? level : ''
   }
 }
 
@@ -187,13 +188,18 @@ function loadForm() {
     apiKeyInput.value = ''
     keyVisible.value = false
     selfCheck.value = ac.selfCheck === true
-    useServerQueue.value = ac.useServerQueue === true
     systemPrompt.value = ac.systemPrompt || ''
     statusMsg.value = ''
-    thinkingEnabled.value = ac.thinking === true && !!(currentModel.value && currentModel.value.thinking)
-    reasoningEffort.value = currentModel.value && currentModel.value.thinking
-      ? (ac.reasoningEffort || '')
-      : ''
+    const canThink = !!(currentModel.value && currentModel.value.thinking)
+    if (canThink && typeof ac.thinking === 'boolean') {
+      thinkingLevel.value = ac.thinking
+        ? (reasoningEfforts.value.includes(ac.reasoningEffort) ? ac.reasoningEffort : defaultThinkingLevel(currentModel.value))
+        : 'off'
+    } else if (canThink) {
+      thinkingLevel.value = defaultThinkingLevel(currentModel.value)
+    } else {
+      thinkingLevel.value = 'off'
+    }
     ensureReasoningDefaults()
   })
 }
@@ -201,13 +207,11 @@ function loadForm() {
 function onProviderChange() {
   modelId.value = ai.defaultModelFor(providerId.value)
   apiKeyInput.value = ''
-  thinkingEnabled.value = false
-  reasoningEffort.value = ''
-  ensureReasoningDefaults()
+  thinkingLevel.value = 'off'
+  ensureReasoningDefaults(true)
 }
 
 function onModelChange() {
-  thinkingEnabled.value = !!(currentModel.value && currentModel.value.thinking) && thinkingEnabled.value
   ensureReasoningDefaults()
 }
 
@@ -223,7 +227,7 @@ async function saveConfig() {
     apiKey: apiKeyInput.value,
     systemPrompt: systemPrompt.value,
     selfCheck: selfCheck.value,
-    useServerQueue: useServerQueue.value,
+    useServerQueue: true,
     ...reasoningPayload()
   })
   apiKeyInput.value = ''
@@ -242,7 +246,7 @@ async function testConfig() {
       apiKey: apiKeyInput.value,
       systemPrompt: systemPrompt.value,
       selfCheck: selfCheck.value,
-      useServerQueue: useServerQueue.value,
+      useServerQueue: true,
       ...reasoningPayload()
     })
     apiKeyInput.value = ''
@@ -294,6 +298,12 @@ defineExpose({ loadForm })
 .settings-col { padding: var(--space-md) 0; border-bottom: 1px solid var(--border-light); }
 .col-label { font-size: var(--fs-base); display: block; margin-bottom: 4px; }
 .col-hint { color: var(--text-muted); font-size: var(--fs-xs); margin-bottom: 8px; }
+.ai-advanced { border-top: 1px solid var(--border-light); }
+.ai-advanced > summary { cursor: pointer; list-style: none; padding: 12px 0 4px; color: var(--color-primary); font-size: var(--fs-sm); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.ai-advanced > summary::-webkit-details-marker { display: none; }
+.ai-advanced > summary::before { content: '▸'; font-size: 11px; transition: transform var(--transition-fast); }
+.ai-advanced[open] > summary::before { transform: rotate(90deg); }
+.ai-advanced-body { padding-top: 4px; }
 .ai-actions { display: flex; gap: var(--space-sm); margin-top: var(--space-lg); }
 .ai-status { margin-top: var(--space-sm); font-size: var(--fs-sm); color: var(--text-muted); }
 .ai-status-ok { color: var(--color-success); }

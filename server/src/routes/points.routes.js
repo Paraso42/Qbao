@@ -71,7 +71,7 @@ module.exports = function (app) {
 
   // POST /api/v1/users/:id/points/adjust — 管理员调整（±，note 必填）
   app.post('/api/v1/users/:id/points/adjust', validate({ params: userIdParamsSchema, body: adjustBodySchema }), requireAdmin, asyncHandler(async (req, res) => {
-    const r = await pts.adjustPoints(req.params.id, req.body.delta, req.body.note);
+    const r = await pts.adjustPoints(req.params.id, req.body.delta, req.body.note, { actorId: req.userId });
     res.json({ balance: r.balance });
   }));
 };

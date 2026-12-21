@@ -16,8 +16,16 @@ export const useIssuesStore = defineStore('issues', () => {
   const user = useUserStore()
 
   const issues = ref([])        // 我的工单列表
-  const adminIssues = ref([])   // 管理员工单列表
-  const unreadCount = ref(0)    // 未读徽章计数
+  const adminIssues = ref([])   // 管理员工单队列当前页
+  const unreadCount = ref(0)    // 我的反馈未读徽章
+  const adminUnreadCount = ref(0) // 管理员队列未读/待处理数量（与个人未读分开）
+  const adminTotal = ref(0)
+  const adminPage = ref(1)
+  const adminLimit = ref(20)
+  const adminTotalPages = ref(1)
+  const adminFilters = ref({ search: '', status: '', category: '' })
+  const adminLoading = ref(false)
+  let adminLoaded = false
   const openIssueId = ref(null)
   const openIssue = ref(null)
   const detailLoading = ref(false)
@@ -39,15 +47,6 @@ export const useIssuesStore = defineStore('issues', () => {
     return { active, resolved, closed }
   })
 
-  // 管理员分组：active 按 updated_at 升序（最新消息在最下方，离气泡最近）
-  const adminGroups = computed(() => {
-    const active = adminIssues.value.filter(i => i.status === 'unread' || i.status === 'read')
-    const resolved = adminIssues.value.filter(i => i.status === 'resolved')
-    const closed = adminIssues.value.filter(i => i.status === 'closed')
-    active.sort((a, b) => new Date(a.updated_at) - new Date(b.updated_at))
-    return { active, resolved, closed }
-  })
-
   function hasNew(issue) {
     return isAdmin.value ? issue.has_new_for_admin : issue.has_new_for_user
   }
@@ -56,23 +55,70 @@ export const useIssuesStore = defineStore('issues', () => {
     try { issues.value = await getIssues() } catch (e) { /* 静默，同 legacy */ }
   }
 
-  async function loadAdminIssues() {
-    try { adminIssues.value = await getAdminIssues() } catch (e) { /* 静默 */ }
+  async function loadAdminIssues(params = {}) {
+    if (!isAdmin.value) return null
+    if (params.page !== undefined) adminPage.value = Math.max(1, Number(params.page) || 1)
+    adminLoading.value = true
+    try {
+      const result = await getAdminIssues({
+        search: adminFilters.value.search,
+        status: adminFilters.value.status,
+        category: adminFilters.value.category,
+        page: adminPage.value,
+        limit: adminLimit.value
+      })
+      if (Array.isArray(result)) {
+        // 服务端旧版本没有分页信封：仍可展示，退化为单页。
+        adminIssues.value = result
+        adminTotal.value = result.length
+        adminTotalPages.value = 1
+      } else {
+        adminIssues.value = (result && result.items) || []
+        adminTotal.value = Number(result && result.total) || 0
+        adminTotalPages.value = Number(result && result.totalPages) || 1
+        if (result && result.page) adminPage.value = result.page
+      }
+      adminLoaded = true
+      // 筛选/删除后当前页可能被清空（例如在「未读」筛选下把最后一条读掉）：
+      // 自动退回最后一个有效页；总数变成 0 时回到第 1 页，避免显示「第 3/1 页」。
+      if (adminIssues.value.length === 0 && adminPage.value > adminTotalPages.value) {
+        adminPage.value = adminTotalPages.value
+        return await loadAdminIssues()
+      }
+      return adminIssues.value
+    } finally {
+      adminLoading.value = false
+    }
   }
 
+  function setAdminFilters(next) {
+    adminFilters.value = {
+      search: String((next && next.search) || '').trim(),
+      status: (next && next.status) || '',
+      category: (next && next.category) || ''
+    }
+    adminPage.value = 1
+  }
+
+  async function refreshAdminList() {
+    if (!isAdmin.value || !adminLoaded) return
+    try { await loadAdminIssues() } catch (e) { /* 后台刷新不打断当前操作 */ }
+  }
+
+  // 管理台和侧栏个人反馈互不影响：个人列表始终取自己的工单，管理员队列单独刷新。
   async function refreshList() {
-    if (isAdmin.value) await loadAdminIssues()
-    else await loadUserIssues()
+    await loadUserIssues()
+    await refreshAdminList()
   }
 
   // —— 新建工单 ——
-  async function submitIssue(raw) {
+  async function submitIssue(raw, meta = {}) {
     const content = (raw || '').trim()
     if (!content) return
     const lines = content.split('\n')
     let title = lines[0].substring(0, 80)
     if (lines.length > 1 || content.length > 80) title += '...'
-    await createIssue(title, content)
+    await createIssue(title, content, meta)
     await loadUserIssues()
     return true
   }
@@ -87,7 +133,7 @@ export const useIssuesStore = defineStore('issues', () => {
     try {
       let issue = await getIssue(id)
       // admin 打开未读工单时自动流转为已读（backend GET 仅清 has_new_for_admin）
-      if (isAdmin.value && issue.status === 'unread') {
+      if (isAdmin.value && Number(issue.user_id) !== Number(user.userId) && issue.status === 'unread') {
         try { await updateIssueStatus(id, 'read') } catch (e) { /* 忽略，按钮仍可手动流转 */ }
         issue = await getIssue(id)
       }
@@ -147,7 +193,7 @@ export const useIssuesStore = defineStore('issues', () => {
   async function remove(id) {
     await deleteIssue(id)
     if (openIssueId.value === id) closeDetail()
-    refreshList()
+    await refreshList()
   }
 
   // —— 状态流转 ——
@@ -188,13 +234,13 @@ export const useIssuesStore = defineStore('issues', () => {
   }
 
   function handlePollResult(data) {
-    if (isAdmin.value && data.admin) {
-      unreadCount.value = data.admin.unreadCount || 0
+    if (data && data.admin) {
+      adminUnreadCount.value = data.admin.unreadCount || 0
       if (openIssueId.value && data.admin.updatedIssues && data.admin.updatedIssues.indexOf(openIssueId.value) !== -1) {
         refreshDetail(openIssueId.value)
       }
     }
-    if (!isAdmin.value && data.user) {
+    if (data && data.user) {
       unreadCount.value = data.user.unreadCount || 0
       if (openIssueId.value && data.user.updatedIssues && data.user.updatedIssues.indexOf(openIssueId.value) !== -1) {
         refreshDetail(openIssueId.value)
@@ -220,10 +266,11 @@ export const useIssuesStore = defineStore('issues', () => {
   }
 
   return {
-    issues, adminIssues, unreadCount, openIssueId, openIssue, detailLoading, detailError,
+    issues, adminIssues, unreadCount, adminUnreadCount, adminTotal, adminPage, adminLimit,
+    adminTotalPages, adminFilters, adminLoading, openIssueId, openIssue, detailLoading, detailError,
     detailInputFocused, pendingImages, panelOpen,
-    isAdmin, userGroups, adminGroups, hasNew,
-    loadUserIssues, loadAdminIssues, refreshList, submitIssue,
+    isAdmin, userGroups, hasNew,
+    loadUserIssues, loadAdminIssues, setAdminFilters, refreshAdminList, refreshList, submitIssue,
     openDetail, closeDetail, refreshDetail, sendMessage, uploadImage, removePendingImage,
     rename, remove, changeStatus, markFixed, markNotFixed,
     startPolling, stopPolling, poll, refreshUnread, openPanel, closePanel

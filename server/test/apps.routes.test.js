@@ -152,15 +152,23 @@ describe('手机端统一分发 API（apps v1 · manifest-first）', () => {
     expect((await request(app).get('/api/v1/apps/stats?platform=foo')).status).toBe(400);
   });
 
-  it('/dl 落地页：多端页签 + Android/iOS 内容 + UA 自动识别', async () => {
+  it('/dl 官网首页与旧平台页：首页不再按 UA 切换，平台页需显式 platform', async () => {
     writeV2Fixture(dir, { android: androidFixture, ios: [] });
-    // 无 platform 参数：默认 Windows 桌面版页（含页签与既有断言文本）
+    // 无 platform 参数：始终是官网首页，不再按 UA 自动跳到平台页
     const w = await request(app).get('/dl');
     expect(w.status).toBe(200);
     expect(w.text).toContain('Qbao 桌面版下载');
-    expect(w.text).toContain('plat-tab');
-    expect(w.text).toContain('其他平台');
-    // Android 页：hero + 版本历史 + 安装说明 + 直链下载地址
+    expect(w.text).toContain('打开网页版');
+    expect(w.text).toContain('历史版本');
+    expect(w.text).not.toContain('plat-tab');
+    // Android / iOS UA 也只拿到首页，不改变首页形态
+    const ua = await request(app).get('/dl').set('User-Agent', 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36');
+    expect(ua.text).toContain('Qbao 桌面版下载');
+    expect(ua.text).not.toContain('Qbao Android 版下载');
+    const iosUa = await request(app).get('/dl').set('User-Agent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15');
+    expect(iosUa.text).toContain('Qbao 桌面版下载');
+    expect(iosUa.text).not.toContain('Qbao iOS 版下载');
+    // 旧平台页保留，但必须带 platform 参数
     const a = await request(app).get('/dl?platform=android');
     expect(a.status).toBe(200);
     expect(a.text).toContain('Qbao Android 版下载');
@@ -173,12 +181,5 @@ describe('手机端统一分发 API（apps v1 · manifest-first）', () => {
     expect(i.text).toContain('尚未发布');
     expect(i.text).toContain('添加到主屏幕');
     expect(i.text).toContain('/dl?platform=android');
-    // UA 自动识别：无 platform 参数 + Android UA → Android 版
-    const ua = await request(app).get('/dl').set('User-Agent', 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36');
-    expect(ua.text).toContain('Qbao Android 版下载');
-    // iOS UA → iOS 版
-    const iosUa = await request(app).get('/dl').set('User-Agent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15');
-    expect(iosUa.text).toContain('Qbao iOS 版下载');
-    expect(iosUa.text).toContain('尚未发布');
   });
 });

@@ -15,34 +15,48 @@
         <!-- 状态条 -->
         <div class="issue-header-bar">
           <span class="pill" :class="statusPillClass(issue.status)">{{ statusLabel(issue.status) }}</span>
+          <span class="pill pill-muted">{{ categoryLabel(issue.category) }}</span>
+          <span class="pill" :class="issue.severity === 'blocking' ? 'pill-fail' : 'pill-muted'">{{ severityLabel(issue.severity) }}</span>
           <span class="issue-header-meta">{{ issue.user_display_name || '用户' }} · {{ formatIssueTime(issue.created_at) }}</span>
+        </div>
+        <div v-if="hasContext" class="issue-context">
+          <span>版本 {{ issue.context.version || '未知' }}</span>
+          <span>{{ platformLabel(issue.context.platform) }}</span>
+          <span v-if="issue.context.page">页面：{{ issue.context.page }}</span>
+        </div>
+
+        <div class="issue-status-banner" :class="'status-' + issue.status">
+          <span class="issue-status-dot"></span>
+          <div>
+            <b>{{ statusLabel(issue.status) }}</b>
+            <span>{{ statusHint(issue.status, isAdminAction) }}</span>
+          </div>
         </div>
 
         <!-- 消息流 -->
         <div class="issue-chat-area" ref="chatRef">
           <template v-for="msg in issue.messages" :key="msg.id">
             <div v-if="msg.is_system" class="issue-message issue-message-system">
-              <div class="issue-message-bubble">
-                {{ msg.content }}
+              <div class="issue-system-card" :class="'sys-' + systemTone(msg.content)">
+                <div class="issue-system-label">处理进度</div>
+                <div class="issue-system-text">{{ msg.content }}</div>
                 <div class="issue-message-time">{{ formatIssueTime(msg.created_at) }}</div>
               </div>
             </div>
-            <div v-else-if="isMine(msg)" class="issue-message issue-message-mine">
-              <div class="issue-msg-mine-wrap">
-                <div v-if="imgList(msg).length" class="issue-images issue-images-mine">
-                  <template v-for="(url, i) in imgList(msg)" :key="i">
-                    <div v-if="!url" class="issue-img-deleted">图片已删除</div>
-                    <img v-else :src="resolveMediaSrc(url)" class="issue-img-msg" loading="lazy" @click="previewImage(url)" />
-                  </template>
+            <div
+              v-else
+              class="issue-message"
+              :class="[
+                isMine(msg) ? 'issue-message-mine' : 'issue-message-other',
+                isUserMessage(msg) ? 'issue-message-user' : 'issue-message-staff'
+              ]"
+            >
+              <div :class="isMine(msg) ? 'issue-msg-mine-wrap' : 'issue-msg-other-wrap'">
+                <div class="issue-message-sender">
+                  <span class="issue-role-badge" :class="isUserMessage(msg) ? 'role-user' : 'role-staff'">{{ isUserMessage(msg) ? '用户' : '管理员' }}</span>
+                  <span v-if="senderName(msg)">{{ senderName(msg) }}</span>
                 </div>
-                <div v-if="msg.content && msg.content.trim()" class="issue-message-bubble">{{ msg.content }}</div>
-                <div class="issue-message-time">{{ formatIssueTime(msg.created_at) }}</div>
-              </div>
-            </div>
-            <div v-else class="issue-message issue-message-other">
-              <div class="issue-msg-other-wrap">
-                <div class="issue-message-sender">{{ senderName(msg) }}</div>
-                <div v-if="imgList(msg).length" class="issue-images">
+                <div v-if="imgList(msg).length" class="issue-images" :class="{ 'issue-images-mine': isMine(msg) }">
                   <template v-for="(url, i) in imgList(msg)" :key="i">
                     <div v-if="!url" class="issue-img-deleted">图片已删除</div>
                     <img v-else :src="resolveMediaSrc(url)" class="issue-img-msg" loading="lazy" @click="previewImage(url)" />
@@ -58,13 +72,13 @@
         <!-- 操作栏 -->
         <div class="issue-action-bar">
           <template v-if="!showNotFixed">
-            <button v-if="store.isAdmin && issue.status === 'unread'" class="btn btn-primary btn-small" @click="markRead">标记为已读</button>
-            <button v-else-if="store.isAdmin && issue.status === 'read'" class="btn btn-success btn-small" @click="markResolved">标记为处理完毕</button>
-            <template v-if="!store.isAdmin && issue.status === 'resolved'">
+            <button v-if="isAdminAction && issue.status === 'unread'" class="btn btn-primary btn-small" @click="markRead">标记为已读</button>
+            <button v-else-if="isAdminAction && issue.status === 'read'" class="btn btn-success btn-small" @click="markResolved">标记为处理完毕</button>
+            <template v-if="isOwner && issue.status === 'resolved'">
               <button class="btn btn-success btn-small" @click="markFixed">已修复</button>
               <button class="btn btn-danger btn-small" @click="showNotFixed = true">未修复</button>
             </template>
-            <span v-if="!hasAction" class="issue-status-hint">{{ statusHint(issue.status, store.isAdmin) }}</span>
+            <span v-if="!hasAction" class="issue-status-hint">{{ statusHint(issue.status, isAdminAction) }}</span>
           </template>
           <div v-else class="issue-notfixed-reason">
             <input v-model="notFixedReason" class="input" type="text" placeholder="请说明未修复的具体情况..." @keydown.enter="submitNotFixed" />
@@ -112,7 +126,10 @@ import Icon from '../../ui/Icon.vue'
 import { useIssuesStore } from '../../../stores/issues'
 import { useUserStore } from '../../../stores/user'
 import { useUiStore } from '../../../stores/ui'
-import { statusLabel, statusHint, statusPillClass, formatIssueTime } from './helpers'
+import {
+  statusLabel, statusHint, statusPillClass, formatIssueTime,
+  categoryLabel, severityLabel, platformLabel
+} from './helpers'
 // P0-1：工单图片下载端点已加鉴权，<img> 无法带 Authorization 头 →
 // 服务端在出站时签了短时效 ticket，这里把 ticket 透传到 src。
 import { resolveMediaSrc } from '../../../services/utils'
@@ -131,15 +148,33 @@ const previewUrl = ref('')
 
 const issue = computed(() => store.openIssue)
 
+// 管理员可处理所有工单；同时，提交者（包括管理员本人）保留确认修复的按钮。
+const isAdminAction = computed(() => !!store.isAdmin)
+const isOwner = computed(() => !!(issue.value &&
+  Number(issue.value.user_id) === Number(user.userId)))
+
+const hasContext = computed(() => {
+  const c = issue.value && issue.value.context
+  return !!(c && (c.version || c.platform || c.page))
+})
+
 const hasAction = computed(() => {
   if (!issue.value) return false
-  if (store.isAdmin) return issue.value.status === 'unread' || issue.value.status === 'read'
-  return issue.value.status === 'resolved'
+  return !!((isAdminAction.value && (issue.value.status === 'unread' || issue.value.status === 'read')) ||
+    (isOwner.value && issue.value.status === 'resolved'))
 })
 
 function isMine(msg) { return msg.user_id === user.userId }
+function isUserMessage(msg) { return msg.user_id === (issue.value && issue.value.user_id) }
 function senderName(msg) {
-  return msg.sender_name || (msg.user_id === issue.value.user_id ? '用户' : '管理员')
+  return msg.sender_name || (isUserMessage(msg) ? '用户' : '管理员')
+}
+function systemTone(content) {
+  const text = String(content || '')
+  if (text.includes('未修复')) return 'danger'
+  if (text.includes('处理完毕') || text.includes('已修复')) return 'ok'
+  if (text.includes('已读')) return 'info'
+  return 'neutral'
 }
 function imgList(msg) { return Array.isArray(msg.images) ? msg.images : [] }
 
@@ -247,11 +282,47 @@ function previewImage(url) { previewUrl.value = resolveMediaSrc(url) }
   padding: 10px 0;
   border-bottom: 1px solid var(--border-light);
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: flex-start;
   align-items: center;
+  gap: 6px;
   font-size: var(--fs-sm);
 }
-.issue-header-meta { font-size: 11px; color: var(--text-muted); }
+.issue-header-meta { margin-left: auto; font-size: 11px; color: var(--text-muted); }
+.issue-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.issue-status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: var(--surface-hover);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.issue-status-banner b { display: block; margin-bottom: 2px; font-size: var(--fs-sm); color: var(--text-primary); }
+.issue-status-dot { width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: var(--status-muted); flex-shrink: 0; }
+.issue-status-banner.status-unread { background: var(--color-danger-light); border-color: rgba(239, 68, 68, 0.18); }
+.issue-status-banner.status-unread .issue-status-dot { background: var(--color-danger); }
+.issue-status-banner.status-read { background: var(--color-primary-light); border-color: rgba(65, 118, 230, 0.18); }
+.issue-status-banner.status-read .issue-status-dot { background: var(--color-primary); }
+.issue-status-banner.status-resolved { background: var(--color-success-light); border-color: rgba(34, 197, 94, 0.2); }
+.issue-status-banner.status-resolved .issue-status-dot { background: var(--color-success); }
+.issue-status-banner.status-closed .issue-status-dot { background: var(--status-muted); }
+@media (max-width: 600px) {
+  .issue-header-meta { margin-left: 0; width: 100%; }
+}
 
 .issue-chat-area {
   flex: 1;
@@ -262,12 +333,12 @@ function previewImage(url) { previewUrl.value = resolveMediaSrc(url) }
   flex-direction: column;
   gap: 2px;
 }
-.issue-message { display: flex; margin-bottom: 10px; }
+.issue-message { display: flex; margin-bottom: 12px; }
 .issue-message-mine { justify-content: flex-end; }
 .issue-message-other { justify-content: flex-start; }
-.issue-message-system { justify-content: center; margin: 8px 0; }
+.issue-message-system { justify-content: center; margin: 10px 0; }
 .issue-msg-mine-wrap { max-width: 72%; display: flex; flex-direction: column; align-items: flex-end; }
-.issue-msg-other-wrap { max-width: 72%; }
+.issue-msg-other-wrap { max-width: 72%; display: flex; flex-direction: column; align-items: flex-start; }
 .issue-message-bubble {
   max-width: 100%;
   padding: 10px 14px;
@@ -276,20 +347,51 @@ function previewImage(url) { previewUrl.value = resolveMediaSrc(url) }
   line-height: var(--lh-normal);
   word-break: break-word;
 }
-.issue-message-mine .issue-message-bubble { background: var(--color-primary); color: #fff; border-bottom-right-radius: 4px; }
-.issue-message-other .issue-message-bubble { background: var(--surface-hover); color: var(--text-primary); border-bottom-left-radius: 4px; }
-.issue-message-system .issue-message-bubble {
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  padding: 4px 10px;
-  max-width: 85%;
-  text-align: center;
+/* 用户发言保持中性白底；管理员回复使用蓝色气泡，身份区分更明显。 */
+.issue-message-user .issue-message-bubble {
+  background: var(--surface-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-light);
 }
-.issue-message-sender { font-size: 11px; font-weight: 600; margin-bottom: 3px; color: var(--text-secondary); }
-.issue-message-time { font-size: 10px; color: var(--text-muted); margin-top: 3px; text-align: right; }
+.issue-message-staff .issue-message-bubble {
+  background: var(--color-primary);
+  color: #fff;
+  border: 1px solid transparent;
+}
+.issue-message-mine .issue-message-bubble { border-bottom-right-radius: 4px; }
+.issue-message-other .issue-message-bubble { border-bottom-left-radius: 4px; }
+.issue-message-sender {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+}
+.issue-role-badge { font-size: 10px; font-weight: 600; line-height: 16px; padding: 0 6px; border-radius: var(--radius-full); }
+.issue-role-badge.role-user { background: var(--surface-hover); color: var(--text-secondary); }
+.issue-role-badge.role-staff { background: var(--color-primary-light); color: var(--color-primary); }
+.issue-message-time { font-size: 10px; color: var(--text-muted); margin-top: 4px; text-align: right; }
 .issue-message-other .issue-message-time { text-align: left; }
-.issue-message-system .issue-message-time { text-align: center; }
+.issue-message-system .issue-message-time { text-align: right; }
+.issue-system-card {
+  width: min(100%, 520px);
+  padding: 8px 10px 7px 13px;
+  border-left: 3px solid var(--border-default);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+.issue-system-label { font-size: 10px; font-weight: 600; color: var(--text-muted); letter-spacing: 0.04em; margin-bottom: 2px; }
+.issue-system-card.sys-info { background: var(--color-primary-light); border-left-color: var(--color-primary); }
+.issue-system-card.sys-info .issue-system-label { color: var(--color-primary); }
+.issue-system-card.sys-ok { background: var(--color-success-light); border-left-color: var(--color-success); }
+.issue-system-card.sys-ok .issue-system-label { color: var(--color-success); }
+.issue-system-card.sys-danger { background: var(--color-danger-light); border-left-color: var(--color-danger); }
+.issue-system-card.sys-danger .issue-system-label { color: var(--color-danger); }
 
 /* 图片 2 列网格 */
 .issue-images { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; max-width: 300px; margin-bottom: 6px; }

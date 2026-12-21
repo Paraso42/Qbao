@@ -114,30 +114,31 @@
               <p class="ai-help-note">普通版本更新始终由你确认；仅当服务器不再兼容旧版（安全/数据迁移等）时才出现强制更新提示。</p>
             </div>
             <div class="settings-section">
-              <h4>历史版本（自助回退）</h4>
-              <p class="col-hint">发现当前版本异常时，可自行下载任意旧版覆盖安装（不丢失数据），并可向管理员反馈问题。</p>
-              <div v-if="rollback.active" class="upd-track-wrap">
-                <div class="upd-track"><div class="upd-progress-bar" :style="{ width: rollback.percent + '%' }"></div></div>
-                <span class="upd-percent">{{ rollback.percent }}%</span>
-              </div>
-              <div class="dl-list">
-                <div v-for="r in desktopReleases" :key="r.version" class="dl-row">
-                  <div class="dl-row-main">
-                    <span class="dl-ver">v{{ r.version }}</span>
-                    <span class="ver-badge" :class="verBadgeClass(r)">{{ verBadgeText(r) }}</span>
-                  </div>
-                  <div class="dl-row-sub">{{ r.sizeText }} · {{ r.dateText }}<span v-if="dlStatsMap[r.version]" class="dl-count">下载 {{ dlStatsMap[r.version] }} 次</span></div>
-                  <div class="dl-row-actions">
-                    <button class="btn btn-secondary btn-small" :disabled="!r.sha256" @click="copySha(r.sha256)">SHA256</button>
-                    <button class="btn btn-primary btn-small" :disabled="!canDownload(r) || rollback.active" @click="downloadVersionClick(r)">{{ r.version === desktopInfo.version ? '重装此版本' : '下载此版本' }}</button>
-                  </div>
+              <details class="sm-history">
+                <summary>历史版本（自助回退）</summary>
+                <p class="col-hint">一般无需下载历史版本。发现当前版本异常时，可自行下载任意旧版本覆盖安装（不丢失数据）。</p>
+                <div v-if="rollback.active" class="upd-track-wrap">
+                  <div class="upd-track"><div class="upd-progress-bar" :style="{ width: rollback.percent + '%' }"></div></div>
+                  <span class="upd-percent">{{ rollback.percent }}%</span>
                 </div>
-                <div v-if="desktopReleases.length === 0" class="dl-empty">暂无版本信息（{{ dlMsg }}）</div>
-              </div>
-              <div class="ai-actions">
-                <button class="btn btn-secondary btn-small" :disabled="desktopListLoading" @click="loadDesktopVersions">刷新版本列表</button>
-                <button class="btn btn-secondary btn-small" @click="openIssuesPanel">遇到问题？向管理员反馈</button>
-              </div>
+                <div class="dl-list">
+                  <div v-for="r in desktopReleases" :key="r.version" class="dl-row">
+                    <div class="dl-row-main">
+                      <span class="dl-ver">v{{ r.version }}</span>
+                      <span class="ver-badge" :class="verBadgeClass(r)">{{ verBadgeText(r) }}</span>
+                    </div>
+                    <div class="dl-row-sub">{{ r.sizeText }} · {{ r.dateText }}<span v-if="dlStatsMap[r.version]" class="dl-count">下载 {{ dlStatsMap[r.version] }} 次</span></div>
+                    <div class="dl-row-actions">
+                      <button class="btn btn-secondary btn-small" :disabled="!r.sha256" @click="copySha(r.sha256)">SHA256</button>
+                      <button class="btn btn-primary btn-small" :disabled="!canDownload(r) || rollback.active" @click="downloadVersionClick(r)">{{ r.version === desktopInfo.version ? '重装此版本' : '下载此版本' }}</button>
+                    </div>
+                  </div>
+                  <div v-if="desktopReleases.length === 0" class="dl-empty">暂无版本信息（{{ dlMsg }}）</div>
+                </div>
+                <div class="ai-actions">
+                  <button class="btn btn-secondary btn-small" :disabled="desktopListLoading" @click="loadDesktopVersions">刷新版本列表</button>
+                </div>
+              </details>
             </div>
           </div>
           <!-- 下载中心（网页环境）：Windows / Android / iOS 多端分发，自动识别当前设备 -->
@@ -321,7 +322,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useUiStore } from '../../../stores/ui'
 import { useDataStore } from '../../../stores/data'
-import { useIssuesStore } from '../../../stores/issues'
 import { IS_DESKTOP, desktopBridge, API_BASE } from '../../../core/env'
 import { fetchDesktopManifest, fetchDesktopStats, fetchAppsManifest, fetchAppsStats, appsDownloadUrl, parseReleases, formatSize, formatDate } from '../../../services/desktopRelease'
 import { applyFontSizes } from '../../../core/fontSizes'
@@ -332,7 +332,6 @@ import AiConfigSection from './AiConfigSection.vue'
 
 const ui = useUiStore()
 const data = useDataStore()
-const issuesStore = useIssuesStore()
 const aiCfgRef = ref(null)
 
 const settings = computed(() => data.state.settings)
@@ -534,9 +533,6 @@ function openDownloadPage() {
   document.body.appendChild(a)
   a.click()
   a.remove()
-}
-function openIssuesPanel() {
-  issuesStore.panelOpen = true
 }
 
 // 桌面端：下载指定版本（主进程下载 + sha256 校验 + 唤起安装器）
@@ -801,6 +797,10 @@ onMounted(() => { bindUpdateStatus(); bindRollbackProgress(); applyFontSizes(set
 .sha-code { flex: 1; min-width: 0; font-family: ui-monospace, Consolas, monospace; font-size: var(--fs-xs); color: var(--text-secondary); background: var(--surface-hover); padding: 6px 10px; border-radius: var(--radius-sm); word-break: break-all; }
 .ai-help { font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.9; }
 .ai-help-note { margin-top: 8px; color: var(--text-muted); font-size: var(--fs-xs); }
+.sm-history > summary { cursor: pointer; list-style: none; color: var(--color-primary); font-size: var(--fs-sm); font-weight: 600; padding: 4px 0 8px; display: flex; align-items: center; gap: 6px; }
+.sm-history > summary::-webkit-details-marker { display: none; }
+.sm-history > summary::before { content: '▸'; font-size: 11px; transition: transform var(--transition-fast); }
+.sm-history[open] > summary::before { transform: rotate(90deg); }
 .dl-list { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .dl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--border-light); border-radius: var(--radius-md); flex-wrap: wrap; }
 .dl-row-main { display: flex; align-items: center; gap: 8px; min-width: 0; }

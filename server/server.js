@@ -15,6 +15,7 @@ if (!jwtSecret || jwtSecret.length < 32 || jwtSecret === 'change_me_to_a_long_ra
 const { startAiTaskWorker, stopAiTaskWorker, drainAiTaskWorker, markStaleTasksFailed } = require('./src/services/aiTaskService');
 const { startExpiryJob, stopExpiryJob } = require('./src/services/pointsService');
 const { startChatMediaJob, stopChatMediaJob } = require('./src/services/chatMediaService');
+const { startFilePoolJob, stopFilePoolJob } = require('./src/services/filePoolService');
 const { createApp } = require('./app');
 const { pool } = require('./src/db');
 const { createShutdownHandler, registerShutdownHandlers } = require('./src/lib/gracefulShutdown');
@@ -32,6 +33,8 @@ const server = createApp().listen(PORT, () => {
   // v3.37.7 聊天媒体治理：启动时回填历史文件台账，之后每小时回收
   // 孤儿（24h）/ 过期（180d）/ 无台账残留。
   startChatMediaJob();
+  // 文件池到期回收：用户访问时仍会顺手清理，这里保证长期无人访问也能释放磁盘。
+  startFilePoolJob();
 });
 
 // P1-7：优雅停机。此前进程被 SIGTERM 直接杀掉 —— 在途 AI 任务/同步被硬切断，
@@ -44,6 +47,7 @@ const shutdown = createShutdownHandler({
   stopAiTaskWorker,
   stopExpiryJob,
   stopChatMediaJob,
+  stopFilePoolJob,
   drainAiTaskWorker,
   logger: console,
   graceMs,

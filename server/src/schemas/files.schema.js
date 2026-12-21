@@ -19,8 +19,13 @@ const assignFileBodySchema = z.object({
     .max(64, 'chapterId 过长'),
 });
 
+const fileChapterParamsSchema = idParamsSchema.extend({
+  chapterId: z.string().trim().min(1, '缺少 chapterId').max(64, 'chapterId 过长'),
+});
+
 module.exports = {
   listFilesQuerySchema,
   idParamsSchema,
   assignFileBodySchema,
+  fileChapterParamsSchema,
 };

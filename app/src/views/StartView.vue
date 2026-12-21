@@ -1,6 +1,6 @@
 <!-- 主页：紧凑 hero + 统计 + 章节工作台（AI 出题） -->
 <template>
-  <section>
+  <section class="start-page">
     <div class="start-hero">
       <div class="hero-main">
         <div class="hero-brand">
@@ -55,13 +55,15 @@
             </div>
           </div>
         </div>
-        <div class="wb-cta-row">
-          <button class="btn btn-primary wb-cta" :disabled="!primaryAction.enabled" @click="onPrimaryAction">
-            <Icon :name="primaryAction.icon" :size="15" /> {{ primaryAction.label }}
-          </button>
-          <p v-if="primaryAction.reason" class="wb-cta-reason">{{ primaryAction.reason }}</p>
+        <div class="quick-action">
+          <div class="wb-cta-row">
+            <button class="btn btn-primary wb-cta" :disabled="!primaryAction.enabled" @click="onPrimaryAction">
+              <Icon :name="primaryAction.icon" :size="15" /> {{ primaryAction.label }}
+            </button>
+            <p v-if="primaryAction.reason" class="wb-cta-reason">{{ primaryAction.reason }}</p>
+          </div>
+          <p v-if="aiEnabled && aiQuotaHint" class="quota-hint">{{ aiQuotaHint }}</p>
         </div>
-        <p v-if="aiEnabled && aiQuotaHint" class="quota-hint">{{ aiQuotaHint }}</p>
       </div>
 
       <!-- 出题策略 -->
@@ -354,6 +356,9 @@ html.dark-mode .stat-card:hover { border-color: rgba(103, 158, 254, 0.35); }
 .ai-warn-link { color: var(--color-warning); font-weight: 500; flex-shrink: 0; }
 .ai-warn-link:hover { text-decoration: underline; }
 .quick-card {
+  display: flex;
+  align-items: center;
+  gap: 28px;
   background: linear-gradient(135deg, #FFFFFF 0%, #FBFDFF 52%, #F3F8FF 100%);
   border-color: rgba(65, 118, 230, 0.12);
 }
@@ -361,7 +366,11 @@ html.dark-mode .quick-card {
   background: linear-gradient(135deg, #1B1D23 0%, #1A2231 100%);
   border-color: rgba(103, 158, 254, 0.14);
 }
-.quick-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap; }
+.quick-head { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-width: 0; }
+.quick-action { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; }
+.quick-action .wb-cta-row { margin-top: 0; justify-content: flex-end; }
+.quick-action .wb-cta { min-width: 210px; }
+.quick-action .quota-hint { margin-top: 6px; text-align: right; }
 .quick-heading { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .quick-icon {
   width: 40px;
@@ -420,12 +429,22 @@ html.dark-mode .quick-icon { background: rgba(103, 158, 254, 0.15); }
   color: var(--text-muted);
   line-height: 1.5;
 }
+@media (min-width: 769px) {
+  /* 电脑端把首屏压紧一点：策略折叠后无需为一点余量滚动页面 */
+  .start-page .start-hero { margin-bottom: 12px; padding: 24px 28px; }
+  .start-page :deep(.card) { padding: 20px 22px; margin-bottom: 12px; }
+  .start-page .quick-card { padding: 18px 24px; }
+}
 @media (max-width: 1100px) {
   .start-hero { flex-direction: column; gap: 20px; }
   .stat-cards { flex: none; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 768px) {
   .start-hero { padding: 22px; }
+  .quick-card { flex-direction: column; align-items: stretch; gap: 16px; }
+  .quick-action { align-items: stretch; }
+  .quick-action .wb-cta { width: 100%; }
+  .quick-action .quota-hint { text-align: left; }
   .wb-cta-row { flex-direction: column; align-items: stretch; gap: 8px; }
   .wb-cta { width: 100%; }
   .wb-cta-reason { flex: auto; }

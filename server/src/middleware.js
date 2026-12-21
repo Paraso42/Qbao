@@ -74,18 +74,39 @@ async function requireAuth(req, res, next) {
 
   req.userId = decoded.sub;
   req.userRole = decoded.role || 'user';
-  if (req.userRole !== 'admin') {
-    // 非管理员：封禁检查 + 活跃时间更新（管理员豁免封禁）
-    const banned = await isUserBanned(req.userId);
-    if (banned) return res.status(403).json({ error: '账号已被封禁' });
+
+  // 管理员角色的权限以数据库当前值为准，而不是 Token 签发时的 role。
+  // 管理员被后台脚本降级后，旧 Token 立即按普通用户处理（含封禁检查），
+  // 不再等 30 天过期。管理员被降级时不发新 Token，客户端下次刷新也会看到新角色。
+  if (req.userRole === 'admin') {
+    let current;
+    try {
+      current = await pool.query('SELECT role, is_banned FROM users WHERE id = $1', [req.userId]);
+    } catch (e) {
+      console.warn('admin role check failed:', e.message);
+      return res.status(503).json({ error: '权限校验失败，请稍后再试' });
+    }
+    if (!current.rows || current.rows.length === 0) {
+      return res.status(401).json({ error: '账号不存在或已失效' });
+    }
+    const row = current.rows[0];
+    if (row.role !== 'admin') {
+      req.userRole = 'user';
+      if (row.is_banned) return res.status(403).json({ error: '账号已被封禁' });
+      updateLastActive(req.userId);
+      next();
+      return;
+    }
+    req.userRole = 'admin';
     updateLastActive(req.userId);
     next();
     return;
   }
 
-  // 管理员：豁免封禁检查，仅异步更新活跃时间
+  // 普通用户：封禁检查 + 活跃时间更新
+  const banned = await isUserBanned(req.userId);
+  if (banned) return res.status(403).json({ error: '账号已被封禁' });
   updateLastActive(req.userId);
-
   next();
 }
 

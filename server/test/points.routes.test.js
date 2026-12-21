@@ -15,7 +15,10 @@ const LEDGER_ROW = {
 };
 
 function authPool() {
-  installFakePool([[ /SELECT is_banned FROM users/, async () => ({ rows: [] }) ]]);
+  installFakePool([
+    [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
+    [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
+  ]);
 }
 
 describe('points 路由校验', () => {
@@ -151,7 +154,10 @@ describe('points 业务路径', () => {
   });
 
   it('管理员调整成功（mock pool.connect 事务）', async () => {
-    installFakePool([[ /SELECT is_banned FROM users/, async () => ({ rows: [] }) ]]);
+    installFakePool([
+      [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
+    ]);
     const txn = { calls: [], release: () => {} };
     txn.query = async (sql) => {
       txn.calls.push(sql);
@@ -173,13 +179,47 @@ describe('points 业务路径', () => {
       expect(res.body.balance).toBe(55);
       expect(txn.calls.join('\n')).toContain('BEGIN');
       expect(txn.calls.join('\n')).toContain('COMMIT');
+      expect(txn.calls.join('\n')).toContain('INSERT INTO admin_audit_log');
+    } finally {
+      pool.connect = origConnect;
+    }
+  });
+
+  it('操作记录写入失败时积分调整必须回滚', async () => {
+    installFakePool([
+      [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
+    ]);
+    const txn = { calls: [], release: () => {} };
+    txn.query = async (sql) => {
+      txn.calls.push(sql);
+      if (/^BEGIN/.test(sql)) return {};
+      if (/UPDATE users SET storage_points = storage_points \+/.test(sql)) return { rows: [{ storage_points: 55 }] };
+      if (/INSERT INTO points_ledger/.test(sql)) return { rows: [{ id: 1 }] };
+      if (/INSERT INTO admin_audit_log/.test(sql)) throw new Error('audit write failed');
+      if (/ROLLBACK|COMMIT/.test(sql)) return {};
+      return { rows: [] };
+    };
+    const origConnect = pool.connect;
+    pool.connect = async () => txn;
+    try {
+      const res = await request(app)
+        .post('/api/v1/users/7/points/adjust')
+        .set('Authorization', 'Bearer ' + signToken(9, 'admin'))
+        .send({ delta: 15, note: '测试调整' });
+      expect(res.status).toBe(500);
+      expect(txn.calls.join('\n')).toContain('ROLLBACK');
+      expect(txn.calls.join('\n')).not.toContain('COMMIT');
     } finally {
       pool.connect = origConnect;
     }
   });
 
   it('管理员调整：delta=0 → 422', async () => {
-    installFakePool([[ /SELECT is_banned FROM users/, async () => ({ rows: [] }) ]]);
+    installFakePool([
+      [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
+    ]);
     const adminToken = signToken(9, 'admin');
     const res = await request(app)
       .post('/api/v1/users/7/points/adjust')
@@ -190,6 +230,7 @@ describe('points 业务路径', () => {
 
   it('管理员查看任意用户台账 → 200', async () => {
     installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
       [/SELECT COUNT\(\*\)::int AS c FROM points_ledger/, async () => ({ rows: [{ c: 2 }] })],
       [/SELECT id, delta, balance_after/, async () => ({ rows: [LEDGER_ROW, { ...LEDGER_ROW, id: 2, delta: -10, balance_after: 10, reason: 'file_extend' }] })],
     ]);

@@ -19,6 +19,7 @@ const {
   adminUpdateUserSchema,
   banUserSchema,
 } = require('../schemas/users.schema');
+const { recordAdminAction } = require('../services/adminAuditService');
 
 const AVATAR_DIR = path.join(__dirname, '../../../uploads/avatars');
 if (!fs.existsSync(AVATAR_DIR)) fs.mkdirSync(AVATAR_DIR, { recursive: true });
@@ -247,47 +248,119 @@ module.exports = function (app) {
     // 防提权 / 防管理员互害（2026-09）：角色仅能由后台脚本调整（正式服管理员只能后台改写授予）；
     // 管理员密码不可被其他管理员重置（含内测服全员管理员场景）。
     const isSelf = Number(uid) === req.userId;
-    const tr = await pool.query('SELECT id, username, role FROM users WHERE id = $1', [uid]);
-    if (tr.rows.length === 0) throw new ApiError(404, '用户不存在');
-    const target = tr.rows[0];
-    if (role !== undefined) {
-      if (!isSelf) throw new ApiError(403, '用户角色仅能通过后台脚本调整（防管理台提权）');
-      if (role !== 'user') throw new ApiError(403, '仅支持自行放弃管理员身份（role=user）');
+    const client = await pool.connect();
+    let updatedUser;
+    try {
+      await client.query('BEGIN');
+      const tr = await client.query('SELECT id, username, role FROM users WHERE id = $1 FOR UPDATE', [uid]);
+      if (tr.rows.length === 0) throw new ApiError(404, '用户不存在');
+      const target = tr.rows[0];
+      if (role !== undefined) {
+        if (!isSelf) throw new ApiError(403, '用户角色仅能通过后台脚本调整（防管理台提权）');
+        if (role !== 'user') throw new ApiError(403, '仅支持自行放弃管理员身份（role=user）');
+      }
+      if (password && target.role === 'admin' && !isSelf) {
+        throw new ApiError(403, '不能重置管理员账号的密码（防管理员互害）');
+      }
+
+      const roleChanged = role !== undefined && role !== target.role;
+      if (roleChanged) {
+        // 锁住全部管理员行再判断数量：两个管理员同时自降级时，后到的事务
+        // 会在前一事务提交后读到最新角色，不会把最后一名管理员一起降掉。
+        const admins = await client.query("SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE");
+        const hasOtherAdmin = admins.rows.some((row) => Number(row.id) !== Number(uid));
+        if (!hasOtherAdmin) {
+          throw new ApiError(409, '至少需要保留一名管理员，不能移除最后一位管理员');
+        }
+      }
+
+      const updates = [];
+      const params = [];
+      let i = 0;
+      if (displayName !== undefined) { i++; updates.push('display_name = $' + i); params.push(displayName.trim()); }
+      if (role) { i++; updates.push('role = $' + i); params.push(role); }
+      if (password) { i++; updates.push('password_hash = $' + i); params.push(await hashPassword(password)); }
+      if (updates.length === 0) throw new ApiError(422, '没有需要更新的字段');
+
+      params.push(uid);
+      const result = await client.query(
+        'UPDATE users SET ' + updates.join(', ') + ' WHERE id = $' + params.length + ' RETURNING id, username, display_name, role, avatar_url',
+        params
+      );
+      if (result.rows.length === 0) throw new ApiError(404, '用户不存在');
+
+      if (displayName !== undefined) {
+        await recordAdminAction(client, {
+          actorId: req.userId,
+          action: 'user.profile_update',
+          targetType: 'user',
+          targetId: String(uid),
+          detail: { username: target.username, fields: ['displayName'] },
+        });
+      }
+      if (password) {
+        await recordAdminAction(client, {
+          actorId: req.userId,
+          action: 'user.password_reset',
+          targetType: 'user',
+          targetId: String(uid),
+          detail: { username: target.username },
+        });
+      }
+      if (roleChanged) {
+        await recordAdminAction(client, {
+          actorId: req.userId,
+          action: 'user.role_demote',
+          targetType: 'user',
+          targetId: String(uid),
+          detail: { username: target.username, fromRole: target.role, toRole: role },
+        });
+      }
+
+      await client.query('COMMIT');
+      updatedUser = result.rows[0];
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      throw e;
+    } finally {
+      client.release();
     }
-    if (password && target.role === 'admin' && !isSelf) {
-      throw new ApiError(403, '不能重置管理员账号的密码（防管理员互害）');
-    }
-    const updates = [];
-    const params = [];
-    let i = 0;
 
-    if (displayName !== undefined) { i++; updates.push('display_name = $' + i); params.push(displayName.trim()); }
-    if (role) { i++; updates.push('role = $' + i); params.push(role); }
-    if (password) { i++; updates.push('password_hash = $' + i); params.push(await hashPassword(password)); }
-    if (updates.length === 0) throw new ApiError(422, '没有需要更新的字段');
-
-    params.push(uid);
-    const result = await pool.query(
-      'UPDATE users SET ' + updates.join(', ') + ' WHERE id = $' + params.length + ' RETURNING id, username, display_name, role, avatar_url',
-      params
-    );
-    if (result.rows.length === 0) throw new ApiError(404, '用户不存在');
-
-    const u = result.rows[0];
     invalidateBannedCache(uid);
+    const u = updatedUser;
     res.json({ user: { id: u.id, username: u.username, displayName: u.display_name, role: u.role, avatarUrl: u.avatar_url || null } });
   }));
 
   app.patch('/api/v1/users/:id/ban', validate({ params: userIdParamsSchema, body: banUserSchema }), requireAdmin, asyncHandler(async (req, res) => {
     const uid = req.params.id;
-    const ur = await pool.query('SELECT id, username, role, is_banned FROM users WHERE id = $1', [uid]);
-    if (ur.rows.length === 0) throw new ApiError(404, '用户不存在');
+    const client = await pool.connect();
+    let bannedUser;
+    try {
+      await client.query('BEGIN');
+      const ur = await client.query('SELECT id, username, role, is_banned FROM users WHERE id = $1 FOR UPDATE', [uid]);
+      if (ur.rows.length === 0) throw new ApiError(404, '用户不存在');
 
-    const u = ur.rows[0];
-    if (u.role === 'admin') throw new ApiError(403, '管理员账号不受封禁管理（防管理员互害，仅后台可处理）');
-    await pool.query('UPDATE users SET is_banned = $1 WHERE id = $2', [req.body.banned, uid]);
+      const u = ur.rows[0];
+      if (u.role === 'admin') throw new ApiError(403, '管理员账号不受封禁管理（防管理员互害，仅后台可处理）');
+      await client.query('UPDATE users SET is_banned = $1 WHERE id = $2', [req.body.banned, uid]);
+      await recordAdminAction(client, {
+        actorId: req.userId,
+        action: req.body.banned ? 'user.ban' : 'user.unban',
+        targetType: 'user',
+        targetId: String(uid),
+        detail: { username: u.username, banned: !!req.body.banned },
+      });
+      await client.query('COMMIT');
+      bannedUser = u;
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      throw e;
+    } finally {
+      client.release();
+    }
+
     invalidateBannedCache(uid);
-
+    const u = bannedUser;
     res.json({
       user: { id: u.id, username: u.username, isBanned: req.body.banned },
       message: (req.body.banned ? '已封禁' : '已解封') + '用户 ' + u.username,

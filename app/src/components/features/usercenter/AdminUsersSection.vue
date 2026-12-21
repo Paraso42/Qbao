@@ -44,14 +44,25 @@
       <div class="ud-actions">
         <template v-if="users.viewedUser.role !== 'admin'">
           <div class="reset-pw">
-            <input v-model="resetPw" class="input" type="text" placeholder="新密码 (至少6位)">
-            <button class="btn btn-primary btn-small" @click="onResetPw">设置</button>
+            <input v-model="resetPw" class="input" type="text" placeholder="新密码（至少 6 位）">
+            <button class="btn btn-primary btn-small" @click="onResetPw">重置密码</button>
           </div>
           <button class="btn btn-small" :class="users.viewedUser.isBanned ? 'btn-success' : 'btn-danger'" @click="users.toggleBan(users.viewedUser)">
             {{ users.viewedUser.isBanned ? '解封' : '封禁' }}
           </button>
         </template>
         <p v-else class="protected-note" style="font-size:12px;color:var(--text-muted);margin:4px 0">管理员账号受保护：不可被其他管理员重置密码或封禁（防管理员互害）。</p>
+        <button class="btn btn-secondary btn-small" @click="togglePointsAdjust">
+          <Icon name="coins" :size="13" /> 调整积分
+        </button>
+      </div>
+      <div v-if="pointsOpen" class="points-quick">
+        <input v-model.number="pointsDelta" class="input" type="number" placeholder="正数奖赏 / 负数扣除">
+        <input v-model="pointsNote" class="input" type="text" placeholder="调整原因（必填）" maxlength="500">
+        <button class="btn btn-primary btn-small" :disabled="pointsAdjusting" @click="onAdjustPoints">
+          {{ pointsAdjusting ? '调整中…' : '确认调整' }}
+        </button>
+        <span class="points-quick-hint">当前 {{ users.viewedUser.storagePoints ?? 0 }} 分；正数为奖赏，负数为扣除。</span>
       </div>
     </div>
 
@@ -118,14 +129,53 @@ import { computed, ref } from 'vue'
 import { useUsersStore } from '../../../stores/users'
 import { useUiStore } from '../../../stores/ui'
 import { resolveMediaUrl } from '../../../services/utils'
+import * as pointsApi from '../../../services/pointsApi'
 import Icon from '../../ui/Icon.vue'
 
 const users = useUsersStore()
 const ui = useUiStore()
 
 const resetPw = ref('')
+const pointsOpen = ref(false)
+const pointsDelta = ref('')
+const pointsNote = ref('')
+const pointsAdjusting = ref(false)
 
 function onRoleFilterChange(e) { users.setRoleFilter(e.target.value) }
+function togglePointsAdjust() {
+  pointsOpen.value = !pointsOpen.value
+  if (pointsOpen.value) { pointsDelta.value = ''; pointsNote.value = '' }
+}
+
+async function onAdjustPoints() {
+  const target = users.viewedUser
+  if (!target || pointsAdjusting.value) return
+  const delta = Number(pointsDelta.value)
+  if (!Number.isInteger(delta) || delta === 0) { ui.toast('请输入非 0 的整数积分', 'err'); return }
+  const note = (pointsNote.value || '').trim()
+  if (!note) { ui.toast('请填写调整原因', 'err'); return }
+  if (Number(target.storagePoints || 0) + delta < 0) { ui.toast('调整后积分不能为负', 'err'); return }
+  const action = delta > 0 ? '奖赏' : '扣除'
+  const ok = await ui.openConfirm(
+    '调整积分',
+    '确定为 ' + (target.displayName || target.username) + ' ' + action + ' ' + Math.abs(delta) + ' 积分吗？原因：' + note,
+    '确认调整'
+  )
+  if (!ok) return
+  pointsAdjusting.value = true
+  try {
+    const res = await pointsApi.adminAdjustPoints(target.id, delta, note)
+    await users.viewUser(target.id)
+    pointsOpen.value = false
+    pointsDelta.value = ''
+    pointsNote.value = ''
+    ui.toast((res && res.message) || ('已' + action + ' ' + Math.abs(delta) + ' 积分'), 'ok')
+  } catch (e) {
+    ui.toast(e.message || '积分调整失败', 'err')
+  } finally {
+    pointsAdjusting.value = false
+  }
+}
 
 const statCards = computed(() => {
   const s = users.stats || {}
@@ -214,6 +264,11 @@ async function onResetPw() {
 .ud-name .ud-username { color: var(--text-muted); font-size: var(--fs-xs); }
 .ud-badges { display: flex; gap: var(--space-xs); }
 .ud-meta { font-size: var(--fs-xs); color: var(--text-muted); }
-.ud-actions { display: flex; align-items: center; gap: var(--space-md); }
+.ud-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-md); }
 .reset-pw { display: flex; gap: var(--space-sm); }
+.points-quick { display: grid; grid-template-columns: 170px minmax(180px, 1fr) auto; gap: var(--space-sm); align-items: center; padding: var(--space-sm) var(--space-md); border: 1px solid var(--border-light); border-radius: var(--radius-md); background: var(--surface-bg); }
+.points-quick-hint { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--text-muted); }
+@media (max-width: 700px) {
+  .points-quick { grid-template-columns: 1fr; }
+}
 </style>

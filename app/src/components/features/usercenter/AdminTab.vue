@@ -24,13 +24,24 @@
         <div class="admin-card-name">积分管理</div>
         <div class="admin-card-desc">查看余额与台账、手动调整</div>
       </button>
+      <button class="admin-card" @click="openSection('feedback')">
+        <div class="admin-card-icon"><Icon name="chat" :size="26" /></div>
+        <div class="admin-card-name">用户反馈</div>
+        <div class="admin-card-desc">搜索、筛选并处理用户反馈</div>
+      </button>
+      <button class="admin-card" @click="openSection('audit')">
+        <div class="admin-card-icon"><Icon name="clock" :size="26" /></div>
+        <div class="admin-card-name">操作记录</div>
+        <div class="admin-card-desc">查看管理员敏感操作留痕</div>
+      </button>
     </div>
 
-    <!-- ===== 用户管理 ===== -->
     <!-- ===== 公告管理（P2.2 拆分：AdminNoticesSection） ===== -->
     <AdminNoticesSection v-else-if="users.adminSection === 'notices'" />
     <!-- ===== 用户管理（P2.2 拆分：AdminUsersSection） ===== -->
     <AdminUsersSection v-else-if="users.adminSection === 'users'" />
+    <AdminFeedbackSection v-else-if="users.adminSection === 'feedback'" />
+    <AdminAuditSection v-else-if="users.adminSection === 'audit'" />
 
     <!-- ===== 积分管理 ===== -->
     <div v-else-if="users.adminSection === 'points'" class="subsection">
@@ -88,6 +99,8 @@ import { useUsersStore } from '../../../stores/users'
 import Icon from '../../ui/Icon.vue'
 import AdminNoticesSection from './AdminNoticesSection.vue'
 import AdminUsersSection from './AdminUsersSection.vue'
+import AdminFeedbackSection from './AdminFeedbackSection.vue'
+import AdminAuditSection from './AdminAuditSection.vue'
 import { useUiStore } from '../../../stores/ui'
 import { usePointsStore } from '../../../stores/points'
 import { resolveMediaUrl } from '../../../services/utils'

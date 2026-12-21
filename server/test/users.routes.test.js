@@ -104,6 +104,7 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
 
   it('封禁管理员账号 → 403（管理员不受封禁管理）', async () => {
     installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
       [/SELECT id, username, role, is_banned FROM users/, async () => ({ rows: [{ id: 3, username: 'boss', role: 'admin', is_banned: false }] })],
     ]);
     const res = await request(app)
@@ -116,6 +117,7 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
 
   it('重置管理员密码 → 403（防管理员互害）', async () => {
     installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
       [/SELECT id, username, role FROM users/, async () => ({ rows: [{ id: 3, username: 'boss', role: 'admin' }] })],
     ]);
     const res = await request(app)
@@ -128,6 +130,7 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
 
   it('向普通用户授予 admin → 403（角色仅能后台脚本调整）', async () => {
     installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
       [/SELECT id, username, role FROM users/, async () => ({ rows: [{ id: 5, username: 'carl', role: 'user' }] })],
     ]);
     const res = await request(app)
@@ -140,7 +143,9 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
 
   it('管理员封禁普通用户仍可用', async () => {
     installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
       [/SELECT id, username, role, is_banned FROM users/, async () => ({ rows: [{ id: 5, username: 'carl', role: 'user', is_banned: false }] })],
+      [/INSERT INTO admin_audit_log/, async () => ({ rows: [] })],
       [/UPDATE users SET is_banned/, async () => ({ rows: [], rowCount: 1 })],
     ]);
     const res = await request(app)
@@ -149,5 +154,87 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
       .send({ banned: true });
     expect(res.status).toBe(200);
     expect(res.body.user.isBanned).toBe(true);
+  });
+
+  it('被后台降级后，旧管理员 Token 立即只按普通用户处理 → 403', async () => {
+    installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'user', is_banned: false }] })],
+    ]);
+    const res = await request(app)
+      .get('/api/v1/users')
+      .set('Authorization', 'Bearer ' + adminToken);
+    expect(res.status).toBe(403);
+  });
+
+  it('被降级且封禁的旧管理员 Token 命中封禁检查 → 403', async () => {
+    installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'user', is_banned: true }] })],
+    ]);
+    const res = await request(app)
+      .get('/api/v1/users')
+      .set('Authorization', 'Bearer ' + adminToken);
+    expect(res.status).toBe(403);
+    expect(res.body.error).toContain('封禁');
+  });
+
+  it('管理员角色校验数据库失败时拒绝访问 → 503', async () => {
+    installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => { throw new Error('db down') }],
+    ]);
+    const res = await request(app)
+      .get('/api/v1/users')
+      .set('Authorization', 'Bearer ' + adminToken);
+    expect(res.status).toBe(503);
+  });
+
+  it('最后一名管理员不能自降级 → 409', async () => {
+    installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
+      [/SELECT id, username, role FROM users/, async () => ({ rows: [{ id: 9, username: 'root', role: 'admin' }] })],
+      [/SELECT id FROM users WHERE role = 'admin'/, async () => ({ rows: [{ id: 9 }] })],
+    ]);
+    const res = await request(app)
+      .put('/api/v1/users/9')
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ role: 'user' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('至少需要保留一名管理员');
+  });
+
+  it('还有另一名管理员时允许自降级，并写入操作记录', async () => {
+    let auditParams;
+    installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
+      [/SELECT id, username, role FROM users/, async () => ({ rows: [{ id: 9, username: 'root', role: 'admin' }] })],
+      [/SELECT id FROM users WHERE role = 'admin'/, async () => ({ rows: [{ id: 9 }, { id: 10 }] })],
+      [/UPDATE users SET role = \$1/, async () => ({ rows: [{ id: 9, username: 'root', display_name: '管理员', role: 'user', avatar_url: null }] })],
+      [/INSERT INTO admin_audit_log/, async (sql, params) => { auditParams = params; return { rows: [] } }],
+    ]);
+    const res = await request(app)
+      .put('/api/v1/users/9')
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ role: 'user' });
+    expect(res.status).toBe(200);
+    expect(res.body.user.role).toBe('user');
+    expect(auditParams[1]).toBe('user.role_demote');
+    expect(JSON.parse(auditParams[4])).toEqual({ username: 'root', fromRole: 'admin', toRole: 'user' });
+  });
+
+  it('重置普通用户密码会写操作记录，但日志不包含新密码或哈希', async () => {
+    let auditParams;
+    installFakePool([
+      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'admin', is_banned: false }] })],
+      [/SELECT id, username, role FROM users/, async () => ({ rows: [{ id: 5, username: 'carl', role: 'user' }] })],
+      [/UPDATE users SET password_hash/, async () => ({ rows: [{ id: 5, username: 'carl', display_name: 'Carl', role: 'user', avatar_url: null }] })],
+      [/INSERT INTO admin_audit_log/, async (sql, params) => { auditParams = params; return { rows: [] } }],
+    ]);
+    const res = await request(app)
+      .put('/api/v1/users/5')
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ password: 'new-password-123' });
+    expect(res.status).toBe(200);
+    expect(auditParams[1]).toBe('user.password_reset');
+    expect(auditParams[4]).not.toContain('new-password-123');
+    expect(auditParams[4]).not.toContain('$2');
   });
 });

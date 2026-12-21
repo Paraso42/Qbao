@@ -17,9 +17,13 @@ async function request(path, opts = {}, fallback = '操作失败') {
   return res.json()
 }
 
-// POST /issues { title, content }
-export function createIssue(title, content) {
-  return request('/issues', { method: 'POST', body: JSON.stringify({ title, content }) }, '提交失败')
+// POST /issues { title, content, category?, severity?, context? }
+export function createIssue(title, content, meta = {}) {
+  const body = { title, content }
+  if (meta.category) body.category = meta.category
+  if (meta.severity) body.severity = meta.severity
+  if (meta.context) body.context = meta.context
+  return request('/issues', { method: 'POST', body: JSON.stringify(body) }, '提交失败')
 }
 
 // GET /issues — 我的工单列表
@@ -59,9 +63,16 @@ export function deleteIssue(id) {
   return request('/issues/' + id, { method: 'DELETE' }, '删除失败')
 }
 
-// GET /issues/admin — 管理员全部工单（按状态排序）
-export function getAdminIssues() {
-  return request('/issues/admin', { method: 'GET' }, '获取反馈列表失败')
+// GET /issues/admin — 管理员工单队列（传 page/limit 时返回分页结构）
+export function getAdminIssues(params = {}) {
+  const qs = new URLSearchParams()
+  if (params.page) qs.set('page', String(params.page))
+  if (params.limit) qs.set('limit', String(params.limit))
+  if (params.search) qs.set('search', params.search)
+  if (params.status) qs.set('status', params.status)
+  if (params.category) qs.set('category', params.category)
+  const q = qs.toString()
+  return request('/issues/admin' + (q ? '?' + q : ''), { method: 'GET' }, '获取反馈列表失败')
 }
 
 // POST /issues/upload — FormData 'image' 字段，返回 { url, name, size }

@@ -25,6 +25,13 @@ const CHAT_ALLOWED_EXTS = [].concat(
 const AI_UPLOAD_MAX_EXTS = 10;
 const AI_UPLOAD_MAX_TOTAL_BYTES = 60 * 1024 * 1024;
 
+// 文件池（用户复习资料）配额：与聊天共享同一套账号级留存口径，
+// 但文件池仍按原有 7 天到期 / 续期规则运行。
+const POOL_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const POOL_USER_TOTAL_BYTES = 500 * 1024 * 1024;
+const POOL_MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024;
+const POOL_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+
 // ============================================================
 // 聊天媒体加固（v3.37.7）：带宽 / 磁盘 / 超大文件三重防护
 // ============================================================
@@ -84,6 +91,10 @@ module.exports = {
   CHAT_ALLOWED_EXTS,
   AI_UPLOAD_MAX_EXTS,
   AI_UPLOAD_MAX_TOTAL_BYTES,
+  POOL_MAX_FILE_BYTES,
+  POOL_USER_TOTAL_BYTES,
+  POOL_MIN_FREE_BYTES,
+  POOL_CLEANUP_INTERVAL_MS,
   CHAT_MAX_FILE_BYTES,
   CHAT_MAX_IMAGE_BYTES,
   CHAT_MAX_THUMB_BYTES,

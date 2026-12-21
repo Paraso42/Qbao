@@ -2,7 +2,7 @@
 <template>
   <div class="am-section">
     <h4>第四步：复习资料管理</h4>
-    <p class="am-hint">上传本章节的 PPT、Word、PDF 等资料，AI 将根据这些资料出题。支持图片（png/jpg/webp）；图片仅保存在本机，不进入文件池，出题时会自动压缩后一并发送。</p>
+    <p class="am-hint">可按章节添加多份不同格式的资料（PDF / DOCX / PPTX / TXT / MD），每份资料会分别解析后合并给出题使用；某一份解析失败不会阻断其余资料。旧版 .doc 请先另存为 .docx。图片（png/jpg/webp）只保存在本机，出题时会自动压缩后发送。</p>
 
     <div v-if="materials.length > 0" class="am-list">
       <div v-for="(m, i) in materials" :key="m.id" class="am-file">
@@ -25,22 +25,47 @@
     </div>
 
     <!-- 文件池选择器 -->
-    <Modal :open="poolOpen" @close="poolOpen = false">
+    <Modal :open="poolOpen" @close="closePool">
       <h3 class="pool-title">从文件池选择资料</h3>
-      <p class="pool-hint">文件池中的文件已上传至服务器，选择后将关联到本章节。</p>
+      <p class="pool-hint">可一次勾选多份资料关联到本章节；已关联的文件不会重复添加。</p>
+      <div class="pool-tools">
+        <div class="pool-search">
+          <Icon name="search" :size="14" />
+          <input v-model="poolQuery" class="input" type="search" placeholder="搜索文件名..." aria-label="搜索文件池">
+        </div>
+        <label class="pool-only">
+          <input v-model="onlyUnassigned" type="checkbox"> 只看未关联
+        </label>
+      </div>
       <div class="pool-list">
         <EmptyState v-if="!poolLoading && poolFiles.length === 0" icon="folder" title="文件池为空" hint="先在用户中心的「文件管理」上传文件" />
-        <div v-for="f in poolFiles" :key="f.id" class="pool-item" @click="assign(f)">
+        <label
+          v-for="f in filteredPoolFiles"
+          :key="f.id"
+          class="pool-item"
+          :class="{ 'pool-item-disabled': isAssigned(f) }"
+        >
+          <input
+            type="checkbox"
+            :checked="selectedPoolIds.includes(String(f.id))"
+            :disabled="isAssigned(f)"
+            @change="togglePoolFile(f)"
+          >
           <span class="pool-icon"><Icon name="paperclip" :size="15" /></span>
           <div class="pool-main">
             <div class="pool-name">{{ f.originalName }}</div>
-            <div class="pool-meta">{{ formatSize(f.fileSize) }}</div>
+            <div class="pool-meta">{{ formatSize(f.fileSize) }}<span v-if="f.chapterIds && f.chapterIds.length"> · 已关联 {{ f.chapterIds.length }} 个章节</span></div>
           </div>
-          <span class="pool-cta">选择</span>
-        </div>
+          <span v-if="isAssigned(f)" class="pool-assigned">已关联</span>
+          <span v-else class="pool-cta">选择</span>
+        </label>
+        <p v-if="!poolLoading && poolFiles.length > 0 && filteredPoolFiles.length === 0" class="pool-empty">没有符合筛选条件的文件</p>
       </div>
       <div class="dialog-actions">
-        <button class="btn btn-secondary btn-small" @click="poolOpen = false">关闭</button>
+        <button class="btn btn-secondary btn-small" @click="closePool">取消</button>
+        <button class="btn btn-primary btn-small" :disabled="assigningPool || selectedPoolIds.length === 0" @click="assignSelected">
+          {{ assigningPool ? '关联中…' : '关联所选（' + selectedPoolIds.length + '）' }}
+        </button>
       </div>
     </Modal>
   </div>
@@ -67,9 +92,25 @@ const dragging = ref(false)
 const poolOpen = ref(false)
 const poolLoading = ref(false)
 const poolFiles = ref([])
+const poolQuery = ref('')
+const onlyUnassigned = ref(true)
+const selectedPoolIds = ref([])
+const assigningPool = ref(false)
 const acceptTypes = '.pdf,.doc,.docx,.pptx,.txt,.md,' + AI_IMAGE_ACCEPT
 
 const materials = computed(() => ai.getChapterMaterials(props.chapterId))
+const filteredPoolFiles = computed(() => {
+  const q = poolQuery.value.trim().toLowerCase()
+  const assigned = (f) => Array.isArray(f.chapterIds) && f.chapterIds.map(String).includes(String(props.chapterId))
+  return poolFiles.value.filter((f) => {
+    if (q && !String(f.originalName || '').toLowerCase().includes(q)) return false
+    if (onlyUnassigned.value && assigned(f)) return false
+    return true
+  })
+})
+function isAssigned(f) {
+  return Array.isArray(f.chapterIds) && f.chapterIds.map(String).includes(String(props.chapterId))
+}
 
 function extIcon(name) {
   const ext = (name || '').split('.').pop().toLowerCase()
@@ -111,8 +152,24 @@ async function loadPoolFiles() {
 }
 
 async function openPool() {
+  poolQuery.value = ''
+  selectedPoolIds.value = []
+  onlyUnassigned.value = true
   poolOpen.value = true
   poolFiles.value = await loadPoolFiles()
+}
+
+function closePool() {
+  if (assigningPool.value) return
+  poolOpen.value = false
+}
+
+function togglePoolFile(f) {
+  if (isAssigned(f)) return
+  const id = String(f.id)
+  const idx = selectedPoolIds.value.indexOf(id)
+  if (idx >= 0) selectedPoolIds.value.splice(idx, 1)
+  else selectedPoolIds.value.push(id)
 }
 
 onMounted(async () => {
@@ -122,13 +179,29 @@ onMounted(async () => {
   }
 })
 
-async function assign(f) {
+async function assignSelected() {
+  if (assigningPool.value || selectedPoolIds.value.length === 0) return
+  assigningPool.value = true
+  let ok = 0
+  let fail = 0
   try {
-    await ai.assignPoolFileToChapter(props.chapterId, f.id)
-    poolOpen.value = false
-    ui.toast('已关联「' + f.originalName + '」', 'ok')
-  } catch (e) {
-    ui.toast(e.message || '关联失败', 'err')
+    for (const id of selectedPoolIds.value) {
+      const f = poolFiles.value.find((x) => String(x.id) === String(id))
+      if (!f) continue
+      try {
+        await ai.assignPoolFileToChapter(props.chapterId, f.id)
+        ok++
+        f.chapterIds = Array.from(new Set([...(f.chapterIds || []).map(String), String(props.chapterId)]))
+      } catch (e) {
+        fail++
+        ui.toast((f.originalName || '文件') + '：' + (e.message || '关联失败'), 'err')
+      }
+    }
+    selectedPoolIds.value = []
+    if (ok > 0) ui.toast('已关联 ' + ok + ' 份资料' + (fail ? '，' + fail + ' 份失败' : ''), fail ? 'info' : 'ok')
+    if (fail === 0) poolOpen.value = false
+  } finally {
+    assigningPool.value = false
   }
 }
 </script>
@@ -171,6 +244,10 @@ async function assign(f) {
 .am-actions { margin-top: var(--space-sm); }
 .pool-title { margin-bottom: var(--space-sm); }
 .pool-hint { color: var(--text-secondary); font-size: var(--fs-sm); margin-bottom: var(--space-sm); }
+.pool-tools { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm); flex-wrap: wrap; }
+.pool-search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 160px; color: var(--text-muted); }
+.pool-search .input { width: 100%; height: 34px; }
+.pool-only { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
 .pool-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
 .pool-item {
   display: flex;
@@ -183,8 +260,12 @@ async function assign(f) {
   transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 .pool-item:hover { border-color: var(--color-primary); background: var(--color-primary-light); }
+.pool-item-disabled { cursor: default; opacity: 0.7; }
+.pool-item-disabled:hover { border-color: var(--border-light); background: transparent; }
 .pool-main { flex: 1; min-width: 0; }
 .pool-name { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pool-meta { font-size: var(--fs-xs); color: var(--text-muted); }
 .pool-cta { color: var(--color-primary); font-size: var(--fs-xs); }
+.pool-assigned { color: var(--text-muted); font-size: var(--fs-xs); }
+.pool-empty { text-align: center; font-size: var(--fs-sm); color: var(--text-muted); padding: var(--space-lg) 0; }
 </style>

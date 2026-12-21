@@ -623,8 +623,21 @@ export function migrateState(s) {
   if (typeof s.aiConfig.systemPrompt !== 'string') s.aiConfig.systemPrompt = ''
   if (!s.aiConfig.provider) s.aiConfig.provider = 'ecnu'
   if (!s.aiConfig.model) s.aiConfig.model = 'ecnu-plus'
+  // 服务端任务队列已固定开启，不再作为可选项暴露。
+  s.aiConfig.useServerQueue = true
   if (typeof s.aiConfig.thinking !== 'boolean') s.aiConfig.thinking = false
   if (typeof s.aiConfig.reasoningEffort !== 'string') s.aiConfig.reasoningEffort = ''
+  // 华师大模型默认开启思考，默认强度为「中」（ecnu-max 的模型默认强度为 high）。
+  // 只迁移一次，之后用户主动关闭的设定会被保留。
+  if (!s.aiConfig.reasoningDefaultsVersion) {
+    if (s.aiConfig.provider === 'ecnu') {
+      if (!s.aiConfig.reasoningEffort) {
+        s.aiConfig.reasoningEffort = s.aiConfig.model === 'ecnu-max' ? 'high' : 'medium'
+      }
+      s.aiConfig.thinking = true
+    }
+    s.aiConfig.reasoningDefaultsVersion = 1
+  }
   if (!s.aiConfig.providerKeys) {
     s.aiConfig.providerKeys = {}
     if (s.aiConfig.apiKey) s.aiConfig.providerKeys.ecnu = s.aiConfig.apiKey

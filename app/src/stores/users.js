@@ -11,6 +11,7 @@ import { setStoredUser } from '../services/api'
 import * as usersApi from '../services/usersApi'
 import * as filesApi from '../services/filesApi'
 import * as persistence from '../services/persistence'
+import { formatFileSize } from '../services/utils'
 
 export const useUsersStore = defineStore('users', () => {
   const user = useUserStore()
@@ -26,6 +27,7 @@ export const useUsersStore = defineStore('users', () => {
   // —— 文件池 ——
   const poolFiles = ref([])
   const chapterFiles = ref([])
+  const fileUsage = ref(null)
   const filesLoading = ref(false)
 
   // —— 管理员：用户 ——
@@ -122,22 +124,66 @@ export const useUsersStore = defineStore('users', () => {
     filesLoading.value = true
     try {
       const ch = data.getCh()
-      const [poolRes, chRes] = await Promise.all([
+      const [poolRes, chRes, usageRes] = await Promise.all([
         filesApi.listFiles({ pool: true }).catch(() => null),
-        ch ? filesApi.listFiles({ chapterId: ch.id }).catch(() => null) : Promise.resolve(null)
+        ch ? filesApi.listFiles({ chapterId: ch.id }).catch(() => null) : Promise.resolve(null),
+        filesApi.getFileUsage().catch(() => null)
       ])
       poolFiles.value = (poolRes && poolRes.files) || []
       chapterFiles.value = (chRes && chRes.files) || []
+      fileUsage.value = usageRes || null
     } finally {
       filesLoading.value = false
     }
   }
 
-  // 批量上传（单文件 ≤20MB；仅允许后端支持的类型，其余直接跳过提示）
+  // 把文件池文件同步进章节的本地资料列表（AI 出题时服务端会按章节关联读取），
+  // 仍以服务端关联表为准；这里只负责让资料管理界面立即看到变化。
+  function addPoolMaterialToChapter(file, chapterId) {
+    if (!file || !chapterId) return
+    if (!data.state.chapterMaterials) data.state.chapterMaterials = {}
+    const materials = data.state.chapterMaterials[chapterId] || (data.state.chapterMaterials[chapterId] = [])
+    const exists = materials.some((m) => m._poolFile &&
+      ((m._poolFileId != null && Number(m._poolFileId) === Number(file.id)) ||
+        (m.name === file.originalName && Number(m.size) === Number(file.fileSize))))
+    if (!exists) {
+      materials.push({
+        name: file.originalName,
+        size: file.fileSize,
+        addedAt: Date.now(),
+        id: 'pool_' + file.id,
+        _poolFile: true,
+        _poolFileId: file.id,
+      })
+    }
+    const ch = data.state.chapters[chapterId]
+    if (ch) ch._hasNewFilesSinceLastGen = true
+    data.saveState()
+  }
+
+  function removePoolMaterials(file, chapterId) {
+    if (!file || !data.state.chapterMaterials) return
+    const match = (m) => m && m._poolFile &&
+      ((m._poolFileId != null && Number(m._poolFileId) === Number(file.id)) ||
+        (m.name === file.originalName && Number(m.size) === Number(file.fileSize)))
+    const chapters = chapterId ? [chapterId] : Object.keys(data.state.chapterMaterials)
+    let changed = false
+    chapters.forEach((cid) => {
+      const list = data.state.chapterMaterials[cid]
+      if (!Array.isArray(list)) return
+      const kept = list.filter((m) => !match(m))
+      if (kept.length !== list.length) { data.state.chapterMaterials[cid] = kept; changed = true }
+    })
+    if (changed) data.saveState()
+  }
+
+  // 批量上传（单文件 ≤20MB；仅允许后端支持的类型，其余直接跳过提示）。
+  // options.chapterId 存在时上传即关联到该章节（不额外创建文件池副本）。
   const POOL_ALLOWED_EXTS = ['pdf', 'doc', 'docx', 'pptx', 'txt', 'md']
-  async function uploadFiles(fileList) {
+  async function uploadFiles(fileList, options = {}) {
     let success = 0
     let fail = 0
+    const targetChapterId = options.chapterId || null
     for (const file of fileList) {
       const ext = (file.name || '').split('.').pop().toLowerCase()
       if (POOL_ALLOWED_EXTS.indexOf(ext) === -1) {
@@ -150,52 +196,84 @@ export const useUsersStore = defineStore('users', () => {
         fail++
         continue
       }
+      if (fileUsage.value && file.size > fileUsage.value.remainingBytes) {
+        ui.toast(file.name + ' 超出文件池剩余空间（' +
+          formatFileSize(fileUsage.value.remainingBytes) + '），已跳过', 'err')
+        fail++
+        continue
+      }
       try {
-        await filesApi.uploadFile(file, null)
+        const res = await filesApi.uploadFile(file, targetChapterId)
         success++
+        const uploadedFile = res && res.file
+        if (uploadedFile && targetChapterId) addPoolMaterialToChapter(uploadedFile, targetChapterId)
       } catch (e) {
         fail++
         ui.toast((e && e.message) || file.name + ' 上传失败', 'err')
       }
     }
     await loadFiles()
+    const targetName = targetChapterId && data.state.chapters[targetChapterId]
+      ? data.state.chapters[targetChapterId].name
+      : ''
     if (fail > 0) ui.toast('上传完成：' + success + ' 个成功，' + fail + ' 个失败', 'info')
-    else if (success > 0) ui.toast('上传完成：' + success + ' 个成功', 'ok')
+    else if (success > 0) {
+      ui.toast(targetName
+        ? '已上传 ' + success + ' 个文件，并分发到「' + targetName + '」'
+        : '上传完成：' + success + ' 个成功', 'ok')
+    }
     return { success, fail }
   }
 
-  // 分配到当前章节 + 同步 chapterMaterials（供 AI 出题使用）
-  async function assignFile(fileId) {
-    const ch = data.getCh()
-    if (!ch) { ui.toast('请先选择章节', 'info'); return false }
+  // 分配到指定章节 + 同步 chapterMaterials（供 AI 出题使用）
+  async function assignFileToChapter(fileId, chapterId) {
+    if (!chapterId) { ui.toast('请先选择章节', 'info'); return false }
     try {
-      const res = await filesApi.assignFile(fileId, ch.id)
-      const f = res && res.file
-      if (f) {
-        if (!data.state.chapterMaterials) data.state.chapterMaterials = {}
-        const materials = data.state.chapterMaterials[ch.id] || (data.state.chapterMaterials[ch.id] = [])
-        if (!materials.some((m) => m._poolFile && m.id === ('pool_' + fileId))) {
-          materials.push({ name: f.originalName, size: f.fileSize, addedAt: Date.now(), id: 'pool_' + fileId, _poolFile: true })
-        }
-        ch._hasNewFilesSinceLastGen = true
-        data.saveState()
-      }
+      const res = await filesApi.assignFile(fileId, chapterId)
+      addPoolMaterialToChapter(res && res.file, chapterId)
       await loadFiles()
       return true
     } catch (e) {
-      ui.toast('分配失败: ' + e.message, 'err')
+      ui.toast('分发失败: ' + e.message, 'err')
       return false
     }
   }
 
+  // 分配到当前章节（快捷入口）。
+  async function assignFile(fileId) {
+    const ch = data.getCh()
+    if (!ch) { ui.toast('请先选择章节', 'info'); return false }
+    return assignFileToChapter(fileId, ch.id)
+  }
+
+  async function unassignFileFromChapter(fileId, chapterId) {
+    try {
+      const res = await filesApi.unassignFileFromChapter(fileId, chapterId)
+      if (res && res.file) removePoolMaterials(res.file, chapterId)
+      await loadFiles()
+      return true
+    } catch (e) { ui.toast('取消分发失败: ' + e.message, 'err'); return false }
+  }
+
   async function unassignFile(fileId) {
-    try { await filesApi.unassignFile(fileId); await loadFiles(); return true }
-    catch (e) { ui.toast('移除失败: ' + e.message, 'err'); return false }
+    const file = poolFiles.value.find((f) => Number(f.id) === Number(fileId)) || chapterFiles.value.find((f) => Number(f.id) === Number(fileId))
+    try {
+      const res = await filesApi.unassignFile(fileId)
+      if (res && res.file) removePoolMaterials(res.file)
+      else if (file) removePoolMaterials(file)
+      await loadFiles()
+      return true
+    } catch (e) { ui.toast('取消分发失败: ' + e.message, 'err'); return false }
   }
 
   async function deleteFile(fileId) {
-    try { await filesApi.deleteFile(fileId); await loadFiles(); return true }
-    catch (e) { ui.toast('删除失败: ' + e.message, 'err'); return false }
+    const file = poolFiles.value.find((f) => Number(f.id) === Number(fileId)) || chapterFiles.value.find((f) => Number(f.id) === Number(fileId))
+    try {
+      await filesApi.deleteFile(fileId)
+      if (file) removePoolMaterials(file)
+      await loadFiles()
+      return true
+    } catch (e) { ui.toast('删除失败: ' + e.message, 'err'); return false }
   }
 
   async function extendFile(fileId) {
@@ -361,13 +439,13 @@ export const useUsersStore = defineStore('users', () => {
   return {
     activeTab, isAdmin,
     accountBusy,
-    poolFiles, chapterFiles, filesLoading, currentChapter, storagePoints,
+    poolFiles, chapterFiles, fileUsage, filesLoading, currentChapter, storagePoints,
     users, usersLoading, userSearch, roleFilter, page, pageSize, totalUsers, totalPages, stats, adminSection, viewedUser, viewedUserLoading,
     notices, noticesLoading,
     backupHistory,
     setTab, resetTabs,
     saveAccount, uploadAvatarData,
-    loadFiles, uploadFiles, assignFile, unassignFile, deleteFile, extendFile,
+    loadFiles, uploadFiles, assignFile, assignFileToChapter, unassignFileFromChapter, unassignFile, deleteFile, extendFile,
     loadBackupHistory, downloadBackup, restoreFromText,
     loadUsers, setSearch, setRoleFilter, setPage, toggleBan, resetPassword, viewUser, closeViewedUser,
     loadNotices, saveNotice, toggleNoticeRow, removeNotice

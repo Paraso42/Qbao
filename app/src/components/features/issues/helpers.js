@@ -9,6 +9,28 @@ export function statusLabel(status) {
   return map[status] || status
 }
 
+export const ISSUE_CATEGORIES = [
+  { value: 'bug', label: '问题' },
+  { value: 'account', label: '账号' },
+  { value: 'content', label: '内容' },
+  { value: 'suggestion', label: '建议' },
+  { value: 'other', label: '其他' }
+]
+
+export function categoryLabel(category) {
+  const hit = ISSUE_CATEGORIES.find((item) => item.value === category)
+  return hit ? hit.label : '其他'
+}
+
+export function severityLabel(severity) {
+  return severity === 'blocking' ? '影响使用' : '一般'
+}
+
+export function platformLabel(platform) {
+  const map = { web: '网页', desktop: '桌面端', android: 'Android', ios: 'iOS' }
+  return map[platform] || '未知平台'
+}
+
 // 状态 → 提示文案（同 fbStatusHint）
 export function statusHint(status, isAdmin) {
   if (isAdmin) {

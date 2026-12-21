@@ -20,6 +20,8 @@ vi.mock('../services/filesApi', () => ({
   uploadFile: vi.fn(async () => ({ ok: true })),
   assignFile: vi.fn(async () => ({ file: {} })),
   unassignFile: vi.fn(async () => ({})),
+  unassignFileFromChapter: vi.fn(async () => ({})),
+  getFileUsage: vi.fn(async () => ({ usedBytes: 0, limitBytes: 500 * 1024 * 1024, remainingBytes: 500 * 1024 * 1024, fileCount: 0 })),
   deleteFile: vi.fn(async () => ({})),
   extendFile: vi.fn(async () => ({})),
   uploadAvatar: vi.fn(async () => ({ user: {} })),
@@ -57,6 +59,30 @@ describe('users store 核心流转 (P1.4)', () => {
     vi.clearAllMocks()
   })
   afterEach(() => { delete globalThis.localStorage })
+
+  it('loadFiles 会加载账号级用量；剩余空间不足时上传前跳过', async () => {
+    const users = useUsersStore()
+    const ui = useUiStore()
+    filesApi.getFileUsage.mockResolvedValueOnce({
+      usedBytes: 499 * 1024 * 1024,
+      limitBytes: 500 * 1024 * 1024,
+      remainingBytes: 1 * 1024 * 1024,
+      fileCount: 1,
+    })
+    await users.loadFiles()
+    expect(users.fileUsage.usedBytes).toBe(499 * 1024 * 1024)
+    const res = await users.uploadFiles([fakeFile('new.pdf', 2 * 1024 * 1024)])
+    expect(res).toEqual({ success: 0, fail: 1 })
+    expect(filesApi.uploadFile).not.toHaveBeenCalled()
+    expect(ui.toasts.some((t) => t.message.includes('剩余空间'))).toBe(true)
+  })
+
+  it('unassignFileFromChapter 调用单章节接口后重新载入文件列表', async () => {
+    const users = useUsersStore()
+    await users.unassignFileFromChapter(7, 'ch1')
+    expect(filesApi.unassignFileFromChapter).toHaveBeenCalledWith(7, 'ch1')
+    expect(filesApi.listFiles).toHaveBeenCalled()
+  })
 
   it('uploadFiles：类型/大小白名单过滤，非法文件跳过不调上传', async () => {
     const users = useUsersStore()

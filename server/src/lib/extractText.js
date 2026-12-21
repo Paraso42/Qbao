@@ -66,13 +66,28 @@ async function extractText(filePath, ext) {
       const unzip = require('unzipper');
       const extracted = await unzip.Open.file(filePath);
       let text = '';
-      for (const entry of extracted.files) {
-        if (entry.path.match(/^ppt\/slides\/slideshow\d+\.xml$/)) {
-          const xml = await entry.buffer().then((b) => b.toString('utf-8'));
-          const matches = xml.match(/<a:t[^>]*>([^<]+)<\/a:t>/g);
-          if (matches) {
-            matches.forEach((m) => { text += m.replace(/<a:t[^>]*>|<\/a:t>/g, '') + '\n'; });
-          }
+      // PPTX 的幻灯片 XML 在 ppt/slides/slideN.xml（不是 slideshowN.xml）；
+      // 按页码排序，避免压缩包内的文件顺序与放映顺序不一致。
+      const slides = extracted.files
+        .map((entry) => {
+          const m = /^ppt\/slides\/slide(\d+)\.xml$/.exec(entry.path);
+          return m ? { entry, index: Number(m[1]) } : null;
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.index - b.index);
+      for (const slide of slides) {
+        const xml = await slide.entry.buffer().then((b) => b.toString('utf-8'));
+        const matches = xml.match(/<a:t[^>]*>([^<]+)<\/a:t>/g);
+        if (matches) {
+          matches.forEach((m) => {
+            const line = m.replace(/<a:t[^>]*>|<\/a:t>/g, '')
+              .replace(/&amp;/g, '&')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&quot;/g, '"')
+              .replace(/&apos;/g, "'");
+            text += line + '\n';
+          });
         }
       }
       var pEmpty = !text.trim();
