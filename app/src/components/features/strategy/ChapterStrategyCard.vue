@@ -1,7 +1,8 @@
 <!-- 章节出题策略卡：题型数量 + 三比例（自 legacy strategy.js UI 迁移，直接绑定 strategy 对象） -->
 <template>
   <div class="card">
-    <div class="csc-head" role="button" :aria-expanded="String(!collapsed)" @click="collapsed = !collapsed">
+    <div class="csc-head" role="button" tabindex="0" :aria-expanded="String(!collapsed)"
+      @click="collapsed = !collapsed" @keydown.enter.prevent="collapsed = !collapsed" @keydown.space.prevent="collapsed = !collapsed">
       <h3>出题策略 — <span class="ch-name">{{ ch.name }}</span></h3>
       <span class="csc-caret"><Icon name="chevron-down" :size="14" :class="{ rotated: collapsed }" /></span>
     </div>
@@ -12,9 +13,10 @@
       <div v-for="t in types" :key="t.key" class="type-count-item">
         <label>{{ t.label }}</label>
         <div class="num-picker">
-          <button class="num-btn" @click="step(t.key, -1)">−</button>
-          <input v-model.number="strategy.typeCounts[t.key]" class="num-input" type="number" min="0" max="50" @change="changed">
-          <button class="num-btn" @click="step(t.key, 1)">+</button>
+          <button class="num-btn" type="button" :aria-label="'减少' + t.label + '数量'" @click="step(t.key, -1)">−</button>
+          <input v-model.number="strategy.typeCounts[t.key]" class="num-input" type="number" min="0" max="50"
+            :aria-label="t.label + '数量'" @change="changed">
+          <button class="num-btn" type="button" :aria-label="'增加' + t.label + '数量'" @click="step(t.key, 1)">+</button>
         </div>
       </div>
     </div>
@@ -22,17 +24,17 @@
     <h4>第二步：出题策略</h4>
     <p class="hint">三比例之和 = 100%（可直接输入百分比，向右自动补偿，末位向左）：</p>
     <div class="strategy-labels">
-      <span class="l-err"><i class="pct-dot"></i>针对错题 <input v-model.number="errPct" class="pct-input" type="number" min="0" max="100" @change="onPctInput(0)">%</span>
-      <span class="l-review"><i class="pct-dot"></i>滚动复习 <input v-model.number="reviewPct" class="pct-input" type="number" min="0" max="100" @change="onPctInput(1)">%</span>
-      <span class="l-new"><i class="pct-dot"></i>新考点 <input v-model.number="newPct" class="pct-input" type="number" min="0" max="100" @change="onPctInput(2)">%</span>
+      <span class="l-err"><i class="pct-dot"></i>针对错题 <input v-model.number="errPct" class="pct-input" type="number" min="0" max="100" aria-label="针对错题比例（%）" @change="onPctInput(0)">%</span>
+      <span class="l-review"><i class="pct-dot"></i>滚动复习 <input v-model.number="reviewPct" class="pct-input" type="number" min="0" max="100" aria-label="滚动复习比例（%）" @change="onPctInput(1)">%</span>
+      <span class="l-new"><i class="pct-dot"></i>新考点 <input v-model.number="newPct" class="pct-input" type="number" min="0" max="100" aria-label="新考点比例（%）" @change="onPctInput(2)">%</span>
     </div>
     <div class="dual-range-wrap">
       <div class="dual-track-bg"></div>
       <div class="dual-track-fill err" :style="errStyle"></div>
       <div class="dual-track-fill review" :style="reviewStyle"></div>
       <div class="dual-track-fill new" :style="newStyle"></div>
-      <input type="range" min="0" max="100" step="1" :value="strategy.errPct" @input="onErrSlider" @change="persist">
-      <input type="range" min="0" max="100" step="1" :value="strategy.errPct + strategy.reviewPct" @input="onCumSlider" @change="persist">
+      <input type="range" min="0" max="100" step="1" aria-label="调整错题比例" :value="strategy.errPct" @input="onErrSlider" @change="persist">
+      <input type="range" min="0" max="100" step="1" aria-label="调整滚动复习比例" :value="strategy.errPct + strategy.reviewPct" @input="onCumSlider" @change="persist">
     </div>
     <div class="strategy-values">
       <div class="sv-item err"><div class="sv-num">{{ strategy.errPct }}</div><div class="sv-label"><i class="sv-dot"></i>针对错题</div></div>

@@ -4,7 +4,7 @@
     <Transition name="chat">
       <div v-if="store.modalOpen" class="chat-overlay" @mousedown.self="store.closeChatModal()">
         <div class="chat-modal-box" role="dialog" aria-modal="true">
-          <button class="chat-close" @click="store.closeChatModal()" aria-label="关闭">
+          <button type="button" class="chat-close" @click="store.closeChatModal()" aria-label="关闭">
             <Icon name="x" :size="18" />
           </button>
           <div class="chat-modal-body" :class="{ 'chat-showing-room': store.isMobileShowingRoom }">
@@ -13,8 +13,8 @@
               <div class="chat-sidebar-header">
                 <span class="chat-sidebar-title"><Icon name="chat" :size="15" /> 好友</span>
                 <div class="chat-sidebar-actions">
-                  <button class="chat-icon-btn" title="添加好友" @click="openAddFriend()"><Icon name="user" :size="16" /></button>
-                  <button class="chat-icon-btn" title="创建群聊" @click="openCreateGroup()"><Icon name="users" :size="16" /></button>
+                  <button type="button" class="chat-icon-btn" title="添加好友" aria-label="添加好友" @click="openAddFriend()"><Icon name="user" :size="16" /></button>
+                  <button type="button" class="chat-icon-btn" title="创建群聊" aria-label="创建群聊" @click="openCreateGroup()"><Icon name="users" :size="16" /></button>
                 </div>
               </div>
               <div class="chat-search-bar">
@@ -24,9 +24,9 @@
               <ChatFriendList v-else-if="store.activeTab === 'friends'" />
               <ChatRequestList v-else />
               <div class="chat-sidebar-footer">
-                <button class="chat-tab-btn" :class="{ active: store.activeTab === 'rooms' }" @click="store.switchTab('rooms')">会话</button>
-                <button class="chat-tab-btn" :class="{ active: store.activeTab === 'friends' }" @click="store.switchTab('friends')">好友</button>
-                <button class="chat-tab-btn" :class="{ active: store.activeTab === 'requests' }" @click="store.switchTab('requests')">
+                <button type="button" class="chat-tab-btn" :class="{ active: store.activeTab === 'rooms' }" @click="store.switchTab('rooms')">会话</button>
+                <button type="button" class="chat-tab-btn" :class="{ active: store.activeTab === 'friends' }" @click="store.switchTab('friends')">好友</button>
+                <button type="button" class="chat-tab-btn" :class="{ active: store.activeTab === 'requests' }" @click="store.switchTab('requests')">
                   申请
                   <span v-if="store.pendingRequests > 0" class="chat-tab-badge">{{ store.pendingRequests }}</span>
                 </button>
@@ -36,7 +36,7 @@
             <div class="chat-main">
               <template v-if="store.openRoomId && store.currentRoom">
                 <div class="chat-header">
-                  <button class="chat-back-btn" @click="store.backToList()" aria-label="返回">
+                  <button type="button" class="chat-back-btn" @click="store.backToList()" aria-label="返回">
                     <Icon name="arrow-left" :size="18" />
                   </button>
                   <div class="chat-header-info">
@@ -78,7 +78,7 @@
           <div class="chat-user-search-name">{{ u.display_name || u.username }}</div>
           <div class="chat-user-search-username">@{{ u.username }}</div>
         </div>
-        <button class="chat-user-search-add" @click="onAddFriend(u)">添加</button>
+        <button type="button" class="chat-user-search-add" @click="onAddFriend(u)">添加</button>
       </div>
     </div>
     <div class="dialog-actions">
@@ -510,5 +510,13 @@ watch(() => store.modalOpen, (open) => {
   .chat-modal-body.chat-showing-room .chat-sidebar { display: none; }
   .chat-modal-body.chat-showing-room .chat-main { display: flex; }
   .chat-back-btn { display: flex !important; }
+  /* 聊天工具栏/导航达到 40px 一般触控目标；关闭按钮同步扩大到 40px。 */
+  .chat-close, .chat-icon-btn, .chat-back-btn { width: 40px; height: 40px; }
+  .chat-close { top: 8px; right: 8px; }
+  /* 右上角关闭按钮占 40px，侧栏操作/群设置的右内边距为其让位，避免遮住「创建群聊」等按钮。 */
+  .chat-sidebar-header, .chat-header { padding-right: 56px; }
+  .chat-tab-btn { min-height: 40px; }
+  .chat-user-search-add { min-width: 40px; min-height: 40px; padding: 8px 12px; font-size: 12px; }
+  .chat-member-select-item { min-height: 40px; }
 }
 </style>

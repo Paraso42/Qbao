@@ -11,7 +11,7 @@
           <div class="ecnu-onboard-copy">
             <strong>第一次使用学校模型？</strong>
             <p>Qbao 是个人项目，没有接入学校 OA，不能像 EduWork 一样一键配置。请到学校开放平台复制自己的 API Key，再粘贴到下方。</p>
-            <p>步骤：打开开放平台 → 复制 API Key → 粘贴到「API 密钥」→ 保存并测试连接。</p>
+            <p>步骤：打开开放平台 → 复制 API Key → 粘贴到「API 密钥」→ 测试连接（成功后自动保存）。</p>
           </div>
           <a class="btn btn-secondary btn-small" :href="CHAT_ECNU.keyUrl" target="_blank" rel="noopener noreferrer">获取 API Key</a>
         </div>
@@ -104,7 +104,7 @@
         <div class="ai-help">
           <p>1. 学校用户默认选择 ChatECNU（华师大）；一般推荐 ecnu-max（能力更强），ecnu-plus 更快、更省额度</p>
           <p>2. 打开学校开放平台，登录后生成或复制自己的 API Key，粘贴到上方「API 密钥」</p>
-          <p>3. 保存后点击「测试连接」，确认密钥可用</p>
+          <p>3. 粘贴密钥后点击「测试连接」；连接成功会自动保存当前配置（也可先点「保存配置」）</p>
           <p>4. 回到章节页面，上传复习资料并点击「开始出题」</p>
           <p class="ai-help-note">Qbao 是个人项目，未接入学校 OA，不会索取或保存你的学校账号密码。</p>
           <p class="ai-help-note">密钥仅保存在本机{{ IS_DESKTOP ? '（系统加密存储）' : '（浏览器混淆存储）' }}，不写入数据库、不随数据同步；测试或生成时会随请求头临时发送到 Qbao 后端，再转发给所选服务商。</p>
@@ -154,6 +154,7 @@ const reasoningEfforts = computed(() => {
   return m && m.thinking && Array.isArray(m.reasoningEfforts) ? m.reasoningEfforts : []
 })
 const keyPlaceholder = computed(() => {
+  ai.keyRevision.value // 保存/清除后本机密钥变化时，刷新输入框占位提示
   const saved = getAiApiKey(providerId.value)
   return saved ? '已保存 (长度 ' + saved.length + ' 字符)' : '粘贴 ' + (currentProvider.value ? currentProvider.value.name : '') + ' API Key'
 })
@@ -255,19 +256,25 @@ async function testConfig() {
   statusMsg.value = '正在通过后端测试连接…'
   statusType.value = 'info'
   testing.value = true
+  const typedKey = apiKeyInput.value.trim()
   try {
+    // 先验证（表单里新粘贴的 Key 优先生效），成功后才保存，避免错误 Key 覆盖有效配置。
+    const r = await ai.testConnection({
+      provider: providerId.value,
+      model: modelId.value,
+      apiKey: typedKey || undefined
+    })
     ai.saveAiConfig({
       provider: providerId.value,
       model: modelId.value,
-      apiKey: apiKeyInput.value,
+      apiKey: typedKey,
       systemPrompt: systemPrompt.value,
       selfCheck: selfCheck.value,
       useServerQueue: true,
       ...reasoningPayload()
     })
     apiKeyInput.value = ''
-    const r = await ai.testConnection()
-    statusMsg.value = '连接成功 (' + r.provider + '/' + r.model + ')，耗时 ' + (r.latencyMs || '?') + 'ms'
+    statusMsg.value = '连接成功 (' + r.provider + '/' + r.model + ')，耗时 ' + (r.latencyMs || '?') + 'ms；配置已保存'
     statusType.value = 'ok'
   } catch (e) {
     statusMsg.value = (e.message || '测试失败')

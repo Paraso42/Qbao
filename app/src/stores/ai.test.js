@@ -19,7 +19,7 @@ import { useDataStore } from './data'
 import { useUserStore } from './user'
 import { useUiStore } from './ui'
 import { getAiApiKey } from '../services/aiKeys'
-import { aiCheckEcnKey } from '../services/aiApi'
+import { aiCheckEcnKey, aiTest } from '../services/aiApi'
 
 function makeLocalStorageStub(seed = {}) {
   const map = new Map(Object.entries(seed))
@@ -155,6 +155,24 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
     const data = useDataStore()
     data.state.aiConfig.provider = 'ecnu'
     await expect(ai.testConnection()).rejects.toThrow('请先保存 API 密钥')
+  })
+
+  it('testConnection：设置页测试临时 Key 不覆盖已保存 Key，模型按表单选择', async () => {
+    const { ai } = setupStores()
+    ai.saveAiConfig({ provider: 'ecnu', model: 'ecnu-max', apiKey: 'sk-old-key-1234567890' })
+    const r = await ai.testConnection({
+      provider: 'ecnu',
+      model: 'ecnu-plus',
+      apiKey: 'Bearer sk-new-key-1234567890'
+    })
+    expect(aiTest).toHaveBeenCalledWith({
+      apiKey: 'sk-new-key-1234567890',
+      provider: 'ecnu',
+      model: 'ecnu-plus',
+      message: 'ping'
+    })
+    expect(getAiApiKey('ecnu')).toBe('sk-old-key-1234567890')
+    expect(r).toMatchObject({ provider: 'ecnu', model: 'ecnu-plus' })
   })
 
   it('出题前预检：没有 Key → 明确返回 AI_KEY_MISSING，不把空 Key 发给后端', async () => {

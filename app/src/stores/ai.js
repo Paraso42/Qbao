@@ -242,14 +242,17 @@ export const useAiStore = defineStore('ai', () => {
     data.saveState()
   }
 
-  async function testConnection() {
+  // 设置页可在保存前用表单中的临时 Key 测试；成功后再保存，避免错误 Key 覆盖已保存的有效 Key。
+  async function testConnection({ provider, model, apiKey } = {}) {
     const ac = aiConfig.value
-    const provider = ac.provider || 'ecnu'
-    const apiKey = getAiApiKey(provider)
-    if (!apiKey) throw new Error('请先保存 API 密钥')
-    const model = effectiveModel()
-    const res = await aiTest({ apiKey, provider, model, message: 'ping' })
-    return { ...res, provider, model }
+    const providerId = provider || ac.provider || 'ecnu'
+    const key = apiKey === undefined
+      ? getAiApiKey(providerId)
+      : normalizeAiApiKeyInput(apiKey)
+    if (!key) throw new Error('请先保存 API 密钥')
+    const modelId = model || (providerId === (ac.provider || 'ecnu') ? effectiveModel() : defaultModelFor(providerId))
+    const res = await aiTest({ apiKey: key, provider: providerId, model: modelId, message: 'ping' })
+    return { ...res, provider: providerId, model: modelId }
   }
 
   // —— 任务队列 ——

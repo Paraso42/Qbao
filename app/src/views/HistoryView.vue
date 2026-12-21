@@ -42,6 +42,17 @@
               <span v-if="!isRealAnswer(q)" class="hs-q-status">未作答</span>
               <span v-else-if="!isObjType(q.type)" class="hs-q-status hs-q-status-subj">主观已答</span>
             </p>
+            <div v-if="isRealAnswer(q) && isObjType(q.type) && Array.isArray(q.options)" class="hs-q-answers">
+              <span v-if="isOptionIndex(q.userAnswer, q.options)" class="hs-q-ans" :class="q.isCorrect === true ? 'ok' : 'bad'">
+                你的答案：{{ answerLetter(q.userAnswer) }}. <span v-html="renderMarkdown(String(q.options[q.userAnswer] ?? ''))"></span>
+              </span>
+              <span v-if="isOptionIndex(q.answer, q.options)" class="hs-q-ans hs-q-ans-correct">
+                标准答案：{{ answerLetter(q.answer) }}. <span v-html="renderMarkdown(String(q.options[q.answer] ?? ''))"></span>
+              </span>
+            </div>
+            <div v-else-if="isRealAnswer(q) && !isObjType(q.type)" class="hs-q-answers">
+              <span class="hs-q-ans hs-q-ans-user">你的答案：<span class="hs-q-ans-text">{{ q.userAnswer }}</span></span>
+            </div>
             <p v-if="q.explanation" class="hs-q-exp"><span v-html="renderMarkdown(q.explanation)"></span></p>
           </div>
           <button v-if="(qLimit[item.record.id] || 30) < sessionQuestions(item.record).length" class="hs-more" @click="qLimit[item.record.id] = (qLimit[item.record.id] || 30) + 30">
@@ -106,6 +117,14 @@ function toggle(id) {
 function isRealAnswer(q) {
   const ua = q && q.userAnswer
   return ua !== undefined && ua !== null && ua !== -1
+}
+
+function isOptionIndex(idx, options) {
+  return Number.isInteger(idx) && idx >= 0 && Array.isArray(options) && idx < options.length
+}
+
+function answerLetter(idx) {
+  return String.fromCharCode(65 + idx)
 }
 
 function questionNumber(record, q) {
@@ -180,6 +199,11 @@ function sessionQuestions(record) {
 .hs-q-status-subj { background: var(--color-primary-light); color: var(--color-primary); }
 .hs-q-text { font-size: var(--fs-sm); line-height: 1.6; }
 .hs-q-meta { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 2px; }
+.hs-q-answers { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 6px; font-size: var(--fs-xs); line-height: 1.6; }
+.hs-q-ans { color: var(--text-secondary); overflow-wrap: anywhere; }
+.hs-q-ans.ok, .hs-q-ans-correct { color: var(--color-success); }
+.hs-q-ans.bad { color: var(--color-danger); }
+.hs-q-ans-text { white-space: pre-wrap; }
 .hs-q-exp { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: 4px; line-height: 1.6; }
 .hs-more {
   width: 100%;

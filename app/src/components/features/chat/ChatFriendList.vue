@@ -13,8 +13,8 @@
       </div>
       <span class="chat-friend-online" :class="friend.online ? 'online' : 'offline'"></span>
       <div class="chat-friend-actions">
-        <button class="chat-friend-action-btn" @click.stop="store.createDirectRoom(friend.id)">发消息</button>
-        <button class="chat-friend-action-btn danger" @click.stop="store.deleteFriend(friend.id, friend.name)">删除</button>
+        <button type="button" class="chat-friend-action-btn" @click.stop="store.createDirectRoom(friend.id)">发消息</button>
+        <button type="button" class="chat-friend-action-btn danger" @click.stop="store.deleteFriend(friend.id, friend.name)">删除</button>
       </div>
     </div>
   </div>
@@ -75,8 +75,14 @@ function imgError(url) {
 .chat-friend-online.offline { background: var(--border-default); }
 .chat-friend-actions { display: flex; gap: 4px; }
 .chat-friend-action-btn {
-  font-size: 10px;
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.2;
   border: 1px solid var(--border-default);
   border-radius: 4px;
   background: var(--surface-card);

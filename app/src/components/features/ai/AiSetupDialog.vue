@@ -177,6 +177,8 @@ async function saveAndTest() {
     return
   }
 
+  // 用户已开始重新校验；入口处带入的旧报错不再代表当前状态。
+  ui.aiSetup.message = ''
   testing.value = true
   statusType.value = 'info'
   statusMsg.value = '正在向 ChatECNU 校验 API Key，不消耗出题额度…'
@@ -257,5 +259,8 @@ onBeforeUnmount(() => clearTimeout(closeTimer))
 @media (max-width: 560px) {
   .setup-models { grid-template-columns: 1fr; }
   .setup-actions { flex-wrap: wrap; }
+  /* 移动端主操作达到 44px 触控标准；密钥显隐按钮与输入框同高，便于点按。 */
+  .setup-actions .btn { min-height: 44px; flex: 1 1 140px; }
+  .setup-key-row .btn { min-width: 44px; min-height: 44px; }
 }
 </style>
