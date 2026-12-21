@@ -3,7 +3,8 @@
 const { app, BrowserWindow, ipcMain, shell, Menu, dialog, Notification, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { setupUpdater } = require('./updater');
+const { setupUpdater, configureUpdaterRuntime } = require('./updater');
+const updaterUtil = require('./updater-util');
 
 let mainWindow = null;
 let recreatingWindow = false; // save-server 重建窗口期间阻止 window-all-closed 退出应用
@@ -17,6 +18,15 @@ function loadRuntimeConfig() {
   if (process.env.QBAO_API_BASE) cfg.apiBase = process.env.QBAO_API_BASE;
   if (!cfg.apiBase) console.warn('[desktop] 未配置 apiBase，应用内首次运行可设置服务器地址');
   return cfg;
+}
+
+function readUserSettings() {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8'));
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  } catch (e) {
+    return {};
+  }
 }
 
 function createWindow() {
@@ -98,14 +108,14 @@ if (!gotLock) {
 // 系统级 IPC
 ipcMain.handle('qbao:get-version', () => app.getVersion());
 ipcMain.handle('qbao:save-server', async (_e, url, label) => {
-  let apiBase = String(url || '').trim();
-  if (!apiBase) return { ok: false, error: '地址为空' };
-  if (!/^https?:\/\//.test(apiBase)) return { ok: false, error: '地址需以 http:// 或 https:// 开头' };
-  if (!/\/api\/v1\/?$/.test(apiBase)) apiBase = apiBase.replace(/\/+$/, '') + '/api/v1';
-  const settings = { apiBase, serverLabel: String(label || '服务器') };
+  // 只替换服务器字段，保留同一 settings.json 里的 autoCheck / updateChannel 等设置
+  const merged = updaterUtil.mergeServerSettings(readUserSettings(), url, label);
+  if (!merged.ok) return { ok: false, error: merged.error };
   try {
-    fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify(settings, null, 2));
+    fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify(merged.settings, null, 2));
   } catch (e) { return { ok: false, error: e.message }; }
+  // 更新器只在启动时初始化一次；本会话内切换服务器后必须立即重绑更新源与渠道
+  configureUpdaterRuntime(loadRuntimeConfig());
   recreatingWindow = true;
   const win = BrowserWindow.getAllWindows()[0];
   if (win) win.destroy();

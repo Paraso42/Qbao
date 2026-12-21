@@ -21,6 +21,8 @@ let feedUrl = null;
 let disabled = true;
 let lastCheckAt = null;
 let downloading = false;
+// 强制更新自己会弹「重启并安装」，下载完成事件里的通用提示必须让位，避免双弹窗。
+let suppressDownloadedDialog = false;
 
 // 系统级通知（Windows 10/11 通知中心），失败仅告警不影响流程
 function notify(title, body) {
@@ -45,17 +47,25 @@ function sendRollback(status) {
 function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
-function readAutoCheck() {
+function readSettingsFile() {
   try {
     const s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    return s.autoCheck !== false;
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return {};
+    throw e;
+  }
+}
+function readAutoCheck() {
+  try {
+    return readSettingsFile().autoCheck !== false;
   } catch (e) {
     return true;
   }
 }
 function writeAutoCheck(v) {
   try {
-    const s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    const s = readSettingsFile();
     Object.assign(s, { autoCheck: !!v });
     fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
     return true;
@@ -86,9 +96,10 @@ async function fetchJson(url, timeoutMs) {
   }
 }
 
-function downloadUpdateWithProgress() {
+function downloadUpdateWithProgress(suppressReadyPrompt) {
   if (downloading) return Promise.resolve({ ok: false, error: '正在下载中' });
   downloading = true;
+  suppressDownloadedDialog = !!suppressReadyPrompt;
   return new Promise((resolve) => {
     const onDone = () => { cleanup(); resolve({ ok: true }); };
     const onError = (e) => { cleanup(); resolve({ ok: false, error: e && e.message ? e.message : '下载失败' }); };
@@ -96,10 +107,15 @@ function downloadUpdateWithProgress() {
       autoUpdater.removeListener('update-downloaded', onDone);
       autoUpdater.removeListener('error', onError);
       downloading = false;
+      suppressDownloadedDialog = false;
     };
     autoUpdater.once('update-downloaded', onDone);
     autoUpdater.once('error', onError);
-    autoUpdater.downloadUpdate().catch((e) => onError(e));
+    try {
+      autoUpdater.downloadUpdate().catch((e) => onError(e));
+    } catch (e) {
+      onError(e);
+    }
   });
 }
 
@@ -108,6 +124,7 @@ async function checkAndPrompt() {
   if (disabled || !feedUrl) return { hasUpdate: false, error: '未配置更新源' };
   lastCheckAt = new Date().toISOString();
   const current = app.getVersion();
+  let installedRetracted = false;
 
   // —— 撤回感知 + 强制升级判定（仅 stable 渠道；beta 永不强制）——
   if (runtime.updateChannel !== 'beta') {
@@ -115,6 +132,7 @@ async function checkAndPrompt() {
     if (mani && Array.isArray(mani.releases) && mani.releases.length > 0) {
       // 仅当清单显式标记 retracted 时才提示（旧实现把「已剪枝」误判为「已撤回」）
       if (util.isInstalledVersionRetracted(current, mani.releases)) {
+        installedRetracted = true;
         notify('Qbao 当前版本已被撤回', '该版本存在已知问题，请重新安装其他版本');
         const w = getWindowFn && getWindowFn();
         const res = await dialog.showMessageBox(w || undefined, {
@@ -130,7 +148,8 @@ async function checkAndPrompt() {
           const origin = originFromApiBase(runtime.apiBase);
           if (origin) shell.openExternal(origin + '/dl');
         }
-        return { hasUpdate: false, retracted: true };
+        // 不在此处 return：撤回提示只是警告，若服务器已有修复版，仍应继续走更新流程。
+        // 若没有可用更新，下面会以 retracted 状态结束，UI 不应误报“已是最新版本”。
       }
       const required = mani.required || null;
       if (required && util.shouldForceUpdate(current, required)) {
@@ -148,14 +167,23 @@ async function checkAndPrompt() {
           detail: '当前版本（' + current + '）已低于服务器要求的最低版本（' + required + '）。更新不会影响您的数据。',
         });
         send({ state: 'checking' });
+        let checkResult;
         try {
-          await autoUpdater.checkForUpdates();
+          checkResult = await autoUpdater.checkForUpdates();
         } catch (e) {
           // 原始错误串（含 HTTP 头/响应体）只进日志，界面给人话
           console.warn('[updater] 强制更新检查失败（原始错误）:', e && e.message);
-          return { hasUpdate: false, forced: true, error: util.friendlyFeedError(e && e.message) };
+          const msg = util.friendlyFeedError(e && e.message);
+          send({ state: 'error', message: msg });
+          return { hasUpdate: false, forced: true, retracted: installedRetracted || undefined, error: msg };
         }
-        const dl = await downloadUpdateWithProgress();
+        if (!checkResult || !checkResult.isUpdateAvailable) {
+          const msg = '服务器暂未提供可安装的更新，请稍后重试或联系管理员';
+          send({ state: 'error', message: msg });
+          return { hasUpdate: false, forced: true, retracted: installedRetracted || undefined, error: msg };
+        }
+        // 强制更新下载时跳过通用 update-downloaded 弹窗，由下面唯一一次强制更新弹窗收口。
+        const dl = await downloadUpdateWithProgress(true);
         if (dl.ok) {
           send({ state: 'downloaded', version: target });
           await dialog.showMessageBox(w || undefined, {
@@ -168,9 +196,11 @@ async function checkAndPrompt() {
             detail: '重启应用即可完成安装（数据不受影响）。',
           });
           autoUpdater.quitAndInstall(false, true);
-          return { hasUpdate: true, version: target, forced: true };
+          return { hasUpdate: true, version: target, forced: true, retracted: installedRetracted || undefined };
         }
-        return { hasUpdate: false, forced: true, error: dl.error ? util.friendlyFeedError(dl.error) : '强制更新下载失败，请稍后重试' };
+        const msg = dl.error ? util.friendlyFeedError(dl.error) : '强制更新下载失败，请稍后重试';
+        send({ state: 'error', message: msg });
+        return { hasUpdate: false, forced: true, retracted: installedRetracted || undefined, error: msg };
       }
     }
   }
@@ -184,12 +214,14 @@ async function checkAndPrompt() {
     const msg = util.friendlyFeedError(e && e.message);
     console.warn('[updater] 检查更新失败（原始错误）:', e && e.message);
     send({ state: 'error', message: msg });
-    return { hasUpdate: false, error: msg };
+    return { hasUpdate: false, error: msg, retracted: installedRetracted || undefined };
   }
-  const hasUpdate = !!(r && r.updateInfo && r.updateInfo.version && r.updateInfo.version !== current);
+  // 必须信 electron-updater 的 isUpdateAvailable；只比较“版本不同”会把滚回旧版的
+  // 撤回/回退渠道误报成“发现新版本”，诱发越级降级。
+  const hasUpdate = !!(r && r.isUpdateAvailable && r.updateInfo && r.updateInfo.version);
   if (!hasUpdate) {
-    send({ state: 'up-to-date' });
-    return { hasUpdate: false };
+    send({ state: installedRetracted ? 'retracted' : 'up-to-date' });
+    return { hasUpdate: false, retracted: installedRetracted || undefined };
   }
   notify('Qbao 新版本 ' + r.updateInfo.version, '可在「设置 → 桌面端 → 软件更新」下载');
   const w = getWindowFn && getWindowFn();
@@ -206,8 +238,11 @@ async function checkAndPrompt() {
     notify('正在下载更新', 'Qbao ' + r.updateInfo.version + ' 正在后台下载，完成后会提示安装');
     const dl = await downloadUpdateWithProgress();
     if (!dl.ok) send({ state: 'error', message: dl.error ? util.friendlyFeedError(dl.error) : '下载更新失败，请稍后重试' });
+  } else {
+    // 用户选择“稍后”，给设置面板一个明确终点，不能一直停在“正在检查更新…”。
+    send({ state: 'available', version: r.updateInfo.version });
   }
-  return { hasUpdate: true, version: r.updateInfo.version };
+  return { hasUpdate: true, version: r.updateInfo.version, retracted: installedRetracted || undefined };
 }
 
 // —— 历史版本自助回退：下载 + sha256 校验 + 唤起安装器 ——
@@ -278,8 +313,9 @@ async function downloadVersion(args) {
   return { ok: true, version: v.version };
 }
 
-function setupUpdater(getWindow, runtimeCfg) {
-  getWindowFn = getWindow;
+// 应用内切换服务器后重新绑定更新源；setupUpdater 只调用一次，
+// 运行时配置则可能随「保存服务器」变化多次。
+function configureRuntime(runtimeCfg) {
   runtime = Object.assign({ apiBase: '', updateChannel: 'stable' }, runtimeCfg || {});
   feedUrl = util.buildFeedUrl(runtime.apiBase, runtime.updateChannel);
   disabled = !feedUrl || !app.isPackaged;
@@ -288,15 +324,23 @@ function setupUpdater(getWindow, runtimeCfg) {
     return;
   }
   autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl, channel: 'latest' });
+}
+
+function setupUpdater(getWindow, runtimeCfg) {
+  getWindowFn = getWindow;
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
+  configureRuntime(runtimeCfg);
 
+  // 即使当前未配置服务器，也要注册 IPC 与定时器：
+  // 否则首次安装的用户在应用内填完服务器后，本会话内「检查更新」会无处理器可用，
+  // 直到整应用重启才恢复。
   // 清理历史回退临时目录
   try { fs.rmSync(path.join(app.getPath('userData'), 'rollback-tmp'), { recursive: true, force: true }); } catch (e) { /* ignore */ }
 
-  // 启动延迟检查 + 每 6h 定时（受自动检查开关控制）
+  // 启动延迟检查 + 每 6h 定时（受自动检查开关控制；未配置时静默跳过）
   const maybeCheck = () => {
-    if (readAutoCheck()) checkAndPrompt().catch((e) => console.warn('[updater] 检查失败:', e.message));
+    if (!disabled && readAutoCheck()) checkAndPrompt().catch((e) => console.warn('[updater] 检查失败:', e.message));
   };
   setTimeout(maybeCheck, 8000);
   setInterval(maybeCheck, 6 * 60 * 60 * 1000);
@@ -328,6 +372,7 @@ function setupUpdater(getWindow, runtimeCfg) {
 
   autoUpdater.on('download-progress', (p) => send({ state: 'progress', percent: Math.round(p.percent) }));
   autoUpdater.on('update-downloaded', async (info) => {
+    if (suppressDownloadedDialog) return;
     send({ state: 'downloaded', version: info.version });
     notify('Qbao 更新已就绪', '新版本 ' + info.version + ' 已下载完成，重启应用即可安装');
     const w = getWindowFn && getWindowFn();
@@ -348,4 +393,4 @@ function setupUpdater(getWindow, runtimeCfg) {
   });
 }
 
-module.exports = { setupUpdater };
+module.exports = { setupUpdater, configureUpdaterRuntime: configureRuntime };

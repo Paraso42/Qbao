@@ -6,12 +6,13 @@
 //   GET /api/v1/desktop/manifest?channel=stable|beta  版本清单（latest 在前，含 required/retracted/stopped）
 //   GET /api/v1/desktop/latest                         旧版兼容：最新稳定版元信息（字段不变）
 //   GET /api/v1/desktop/download?file=<fileName>       按文件下载（缺省=最新稳定版；Range/断点续传）
-//   GET /api/v1/desktop/update/:channel/latest.yml     桌面端 generic feed（electron-updater）
+//   GET /api/v1/desktop/update/:channel/latest.yml     桌面端 generic feed（由 manifest 最新未撤回版生成）
 //   GET /api/v1/desktop/update/:channel/:file          exe / *.exe.blockmap（差分更新）
 //   GET /api/v1/desktop/stats                          下载统计（版本×日 聚合，无 PII）
 //   GET /dl                                            公开下载落地页（中国大陆镜像站点）
 //   GET /download                                      短链 → /api/v1/desktop/download
-// 纪律：retracted 版本下载 → 410；stable 禁止 prerelease、beta 禁止 required/retracted（服务层强校验）；
+// 纪律：retracted 版本下载/更新文件 → 410；stable 禁止 prerelease、beta 禁止 required/retracted（服务层强校验）；
+//       feed 不能只读目录里的静态 latest.yml，否则撤回最新版后旧客户端仍会被推荐该版本；
 //       下载计数仅记 HTTP 200 完整请求（206 分片续传不重复计）。
 
 const fs = require('fs');
@@ -68,6 +69,24 @@ function serializeRelease(channel, r) {
     retracted: r.retracted ? { reason: r.retracted.reason, at: r.retracted.at || null } : null,
     stopped: isStopped(channel, r),
   };
+}
+
+// electron-updater generic feed 的 latest.yml。manifest 才是分发事实源：
+// 每次按最新未撤回版本即时生成，撤回后自动回退到上一可用版本，不依赖目录里
+// 可能已经过期的静态 latest.yml。字段与 electron-builder 产物保持兼容。
+function latestYmlFor(release) {
+  const releaseDate = String(release.releaseDate || '').replace(/'/g, "''");
+  return [
+    'version: ' + release.version,
+    'files:',
+    '  - url: ' + release.fileName,
+    '    sha512: ' + release.sha512,
+    '    size: ' + release.sizeBytes,
+    'path: ' + release.fileName,
+    'sha512: ' + release.sha512,
+    "releaseDate: '" + releaseDate + "'",
+    '',
+  ].join('\n');
 }
 
 module.exports = function desktopRoutes(app) {
@@ -169,15 +188,17 @@ module.exports = function desktopRoutes(app) {
     if (!CHANNELS.includes(req.params.channel)) {
       return res.status(404).json({ ok: false, error: '未知渠道' });
     }
-    const abs = path.join(downloadsDir(), req.params.channel, 'latest.yml');
-    if (!fs.existsSync(abs)) {
+    const { manifest } = tryGetManifest();
+    if (!manifest) {
       return res.status(404).json({ ok: false, error: '更新源尚未就绪' });
+    }
+    const top = topOf(req.params.channel);
+    if (!top) {
+      return res.status(404).json({ ok: false, error: '该渠道暂无可用版本' });
     }
     res.type('text/yaml');
     res.set('Cache-Control', 'no-cache');
-    res.sendFile(abs, (err) => {
-      if (err && !res.headersSent) res.status(404).end();
-    });
+    res.send(latestYmlFor(top));
   });
 
   // —— 桌面端 generic feed：exe / blockmap（差分更新）——
@@ -197,8 +218,12 @@ module.exports = function desktopRoutes(app) {
     }
     const target = isExe ? name : name.slice(0, -'.blockmap'.length);
     const list = releasesOf(channel) || [];
-    if (!list.some((r) => r.fileName === target)) {
+    const release = list.find((r) => r.fileName === target);
+    if (!release) {
       return res.status(404).json({ ok: false, error: '文件不存在' });
+    }
+    if (release.retracted) {
+      return res.status(410).json({ ok: false, error: '该版本已被撤回，不能作为更新源' });
     }
     const abs = path.join(downloadsDir(), channel, name);
     if (!fs.existsSync(abs)) {

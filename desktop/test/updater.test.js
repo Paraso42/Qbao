@@ -91,7 +91,7 @@ test('friendlyFeedError：各状态码 / 网络错误 / 空值的分流', () => 
   assert.match(util.friendlyFeedError('HttpError: 503'), /暂时不可用（HTTP 503）/);
   assert.match(util.friendlyFeedError('410 Gone'), /已下架/);
   assert.match(util.friendlyFeedError('429 Too Many Requests'), /请求过于频繁/);
-  assert.match(util.friendlyFeedError('getaddrinfo ENOTFOUND questionbox.cn'), /无法解析更新服务器地址/);
+  assert.match(util.friendlyFeedError('getaddrinfo ENOTFOUND update.qbao.example.com'), /无法解析更新服务器地址/);
   assert.match(util.friendlyFeedError('connect ETIMEDOUT update.qbao.example.com:443'), /连接更新服务器超时/);
   assert.match(util.friendlyFeedError('sha512 checksum mismatch'), /校验失败/);
   assert.strictEqual(util.friendlyFeedError(''), '检查更新失败，请稍后重试');
@@ -100,4 +100,28 @@ test('friendlyFeedError：各状态码 / 网络错误 / 空值的分流', () => 
   const long = 'x'.repeat(400);
   assert.strictEqual(util.friendlyFeedError(long).length, 161);
   assert.ok(util.friendlyFeedError(long).endsWith('…'));
+});
+
+test('normalizeServerApiBase：补齐 /api/v1、去尾斜杠、拒绝空值和非法协议', () => {
+  assert.deepStrictEqual(util.normalizeServerApiBase('https://qbao.example.com'), { ok: true, apiBase: 'https://qbao.example.com/api/v1' });
+  assert.deepStrictEqual(util.normalizeServerApiBase('https://qbao.example.com/'), { ok: true, apiBase: 'https://qbao.example.com/api/v1' });
+  assert.deepStrictEqual(util.normalizeServerApiBase('https://qbao.example.com/api/v1/'), { ok: true, apiBase: 'https://qbao.example.com/api/v1' });
+  assert.deepStrictEqual(util.normalizeServerApiBase('https://qbao.example.com/qbao'), { ok: true, apiBase: 'https://qbao.example.com/qbao/api/v1' });
+  assert.strictEqual(util.normalizeServerApiBase('').ok, false);
+  assert.strictEqual(util.normalizeServerApiBase('qbao.example.com').ok, false);
+  assert.strictEqual(util.normalizeServerApiBase('ftp://qbao.example.com').ok, false);
+});
+
+test('mergeServerSettings：换服务器时保留自动检查、更新渠道与其他设置', () => {
+  const existing = { apiBase: 'https://old.example.com/api/v1', serverLabel: '旧服务器', autoCheck: false, updateChannel: 'beta', somePreference: 42 };
+  const r = util.mergeServerSettings(existing, 'https://new.example.com/', '新服务器');
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.settings.apiBase, 'https://new.example.com/api/v1');
+  assert.strictEqual(r.settings.serverLabel, '新服务器');
+  assert.strictEqual(r.settings.autoCheck, false);
+  assert.strictEqual(r.settings.updateChannel, 'beta');
+  assert.strictEqual(r.settings.somePreference, 42);
+  assert.strictEqual(existing.apiBase, 'https://old.example.com/api/v1');
+  assert.strictEqual(util.mergeServerSettings(existing, '', 'x').ok, false);
+  assert.strictEqual(util.mergeServerSettings(null, 'https://new.example.com', '').settings.serverLabel, '服务器');
 });

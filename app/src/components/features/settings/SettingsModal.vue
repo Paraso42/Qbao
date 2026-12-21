@@ -633,6 +633,7 @@ function checkUpdates() {
     updateChecking.value = false
     if (!r) return
     if (r.error) { updateState.value = 'err'; updateMessage.value = r.error; return }
+    if (r.retracted && !r.hasUpdate) { updateState.value = 'err'; updateMessage.value = '当前版本已被撤回，请前往下载中心重装其他版本'; return }
     if (!r.hasUpdate) { updateState.value = 'ok'; updateMessage.value = '已是最新版本' }
   }).catch((e) => {
     updateChecking.value = false
@@ -672,6 +673,8 @@ function bindUpdateStatus() {
       updateMessage.value = '正在下载更新 ' + updatePercent.value + '%'
     }
     else if (s.state === 'downloaded') { updateState.value = 'ok'; updateMessage.value = '更新已下载完成，重启应用即可安装' }
+    else if (s.state === 'available') { updateState.value = 'info'; updateMessage.value = '发现新版本 v' + s.version + '，请再次点击「检查更新」下载' }
+    else if (s.state === 'retracted') { updateState.value = 'err'; updateMessage.value = '当前版本已被撤回，请前往下载中心重装其他版本' }
     else if (s.state === 'up-to-date') { updateState.value = 'ok'; updateMessage.value = '已是最新版本' }
     else if (s.state === 'error') { updateState.value = 'err'; updateMessage.value = (s.message || '检查失败') }
   })

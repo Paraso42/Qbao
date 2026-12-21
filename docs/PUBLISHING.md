@@ -22,6 +22,8 @@ scripts/publish-installer.js add --channel stable|beta
 > 桌面端的自动更新、设置页「下载中心」、`/dl` 落地页**全部只认 `downloads/manifest.json`**，
 > GitHub Release 只是云端归档。只做 ⑩（推 tag → CI 出包 → 核对三资产）而不做 ⑪（`add` 入库），
 > 客户端就会一直显示「已是最新」。30 秒自检：`curl -s https://<host>/api/v1/desktop/latest`。
+>
+> 更新 feed（`/api/v1/desktop/update/<channel>/latest.yml`）由服务器按 manifest 中该渠道最新的**未撤回**版本实时生成，不依赖渠道目录里的静态 `latest.yml`；撤回后 feed 会立即回退，无需再手工重写静态 latest.yml。
 
 ## 2. 渠道与版本纪律（与 DEVELOPMENT_FLOW.md §3A 一致）
 
@@ -91,7 +93,7 @@ node scripts/publish-installer.js promote --channel stable --version 3.35.0 --re
 ```bash
 node scripts/publish-installer.js retract --channel stable --version 3.35.0 --reason "启动闪退，请安装 3.34.2 或等待修复版"
 ```
-- 自动行为：manifest 标 retracted + 下载端点 410 + /dl 显示撤回横幅 + latest 回退上一可用版本 + 清除该版本 required + 已装用户桌面端弹「当前版本已被撤回」引导打开下载页。
+- 自动行为：manifest 标 retracted + 下载端点 410 + /dl 显示撤回横幅 + 更新 feed 从 manifest 实时回退到上一可用版本 + latest 回退上一可用版本 + 清除该版本 required + 已装用户桌面端弹「当前版本已被撤回」引导打开下载页。
 - **判定语义（R 系列修正，务必理解）**：桌面端的撤回弹窗**只认明确写在 manifest 里的 `retracted` 字段**。
   早前实现是「在清单里找不到当前版本 → 视为被撤回」，而发布工具按留存策略只保留最近若干版本
   （`--prune`/`add` 默认 `keep=3`），于是**落后 3 个版本以上的老用户会被误报「已被撤回」并看到强制阻断弹窗**。
@@ -117,7 +119,7 @@ node scripts/publish-installer.js retract --channel stable --version 3.35.0 --re
 | promote 报「只允许作用于最新可用版本」 | 已有更新版本发布 | 先评估新版本是否需要门槛 |
 | 下载返回 410 | 版本被 retract | 下载页已引导回退版本 |
 | 桌面端弹「当前版本已被撤回」 | 用户装了被撤回版本 | 打开下载页/历史版本重装其他版本 |
-| /update/stable/latest.yml 404 | 渠道目录缺 latest.yml | add 会保证写入；检查目录权限 |
+| /update/stable/latest.yml 404 | 该渠道 manifest 中没有可用的未撤回版本（或服务器尚未部署按 manifest 生成 feed 的版本） | 检查 manifest 与服务器版本；静态 latest.yml 不再作为更新源 |
 | 老用户桌面端弹「已被撤回」（该版本并未 retract） | 版本已被留存策略剪枝，旧逻辑把「不在清单」当成「被撤回」（R 系列已修） | 升级到修复后的客户端；服务端无需改动，剪枝是正常行为 |
 | 桌面端「检查更新」说已是最新、设置页/ `/dl` 仍是旧版本 | **漏做 ⑪ 搬包入库**：Release 有了但 `downloads/manifest.json` 没更新（manifest 才是分发事实源） | 按 §3 执行 `add` + §3.3 公网验证；`curl -s https://<host>/api/v1/desktop/latest` 应返回新版本 |
 

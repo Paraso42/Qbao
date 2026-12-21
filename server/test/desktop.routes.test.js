@@ -165,6 +165,30 @@ describe('桌面端统一分发 API v2 (manifest-first)', () => {
     expect((await request(app).get('/api/v1/desktop/update/foo/latest.yml')).status).toBe(404);
   });
 
+  it('update feed：按 manifest 最新未撤回版本生成，撤回后立即回退（忽略过期静态 latest.yml）', async () => {
+    const withdrawn = release('3.37.0', { retracted: { reason: '启动崩溃', at: '2026-09-06T00:00:00.000Z' } });
+    writeFixture(dir, { stable: [withdrawn, release('3.36.0')], beta: betaFixture });
+    // 模拟发布工具没有重写目录内 latest.yml 的旧状态
+    fs.writeFileSync(path.join(dir, 'stable', 'latest.yml'), 'version: 3.37.0\n');
+    const r = await request(app).get('/api/v1/desktop/update/stable/latest.yml');
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toContain('text/yaml');
+    expect(r.headers['cache-control']).toBe('no-cache');
+    expect(r.text).toContain('version: 3.36.0');
+    expect(r.text).not.toContain('version: 3.37.0');
+    expect(r.text).toContain('url: Qbao-Setup-3.36.0.exe');
+    expect(r.text).toContain('sha512: ' + SHA512_64);
+    expect(r.text).toContain('size: 2048');
+    expect(r.text).toContain("releaseDate: '2026-09-04T00:00:00.000Z'");
+  });
+
+  it('update files：逐版本校验撤回状态，已撤回 exe/blockmap 返回 410', async () => {
+    writeFixture(dir, { stable: stableFixture, beta: betaFixture });
+    expect((await request(app).get('/api/v1/desktop/update/stable/Qbao-Setup-3.36.0.exe')).status).toBe(200);
+    expect((await request(app).get('/api/v1/desktop/update/stable/Qbao-Setup-3.35.1.exe')).status).toBe(410);
+    expect((await request(app).get('/api/v1/desktop/update/stable/Qbao-Setup-3.35.1.exe.blockmap')).status).toBe(410);
+  });
+
   it('update/src: exe 与 blockmap 可下载；未知/穿越文件 404；HEAD 可用', async () => {
     writeFixture(dir, { stable: stableFixture, beta: betaFixture });
     const exe = await request(app).get('/api/v1/desktop/update/stable/Qbao-Setup-3.36.0.exe');

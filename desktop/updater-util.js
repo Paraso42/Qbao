@@ -100,6 +100,33 @@ const CF_ORIGIN_CODES = {
   526: 'CDN 源站证书无效',
 };
 
+// 应用内保存的服务器地址规整。为空/协议非法时返回错误，不抛异常；
+// 末尾统一去掉斜杠，并保证以 /api/v1 结束（与 main.js 的保存入口共用）。
+function normalizeServerApiBase(raw) {
+  const input = String(raw || '').trim();
+  if (!input) return { ok: false, error: '地址为空' };
+  if (!/^https?:\/\//.test(input)) return { ok: false, error: '地址需以 http:// 或 https:// 开头' };
+  let base = input.replace(/\/+$/, '');
+  if (!/^https?:\/\//.test(base)) return { ok: false, error: '地址需以 http:// 或 https:// 开头' };
+  if (!/\/api\/v1$/.test(base)) base += '/api/v1';
+  return { ok: true, apiBase: base };
+}
+
+// 保存服务器地址时保留 settings.json 里的其他用户设置（autoCheck / updateChannel 等）。
+// 旧实现只写 apiBase/serverLabel，会顺手抹掉自动检查开关和 beta 订阅。
+function mergeServerSettings(existing, url, label) {
+  const normalized = normalizeServerApiBase(url);
+  if (!normalized.ok) return normalized;
+  const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {};
+  return {
+    ok: true,
+    settings: Object.assign({}, base, {
+      apiBase: normalized.apiBase,
+      serverLabel: String(label || '服务器'),
+    }),
+  };
+}
+
 function httpStatusOf(message) {
   const s = String(message || '');
   const m = s.match(/error code:\s*(\d{3})/i) || s.match(/status code:?\s*(\d{3})/i) || s.match(/HttpError:\s*(\d{3})/i) || s.match(/^\s*(\d{3})\b/);
@@ -132,6 +159,8 @@ module.exports = {
   shouldForceUpdate,
   isInstalledVersionRetracted,
   validateDownloadArgs,
+  normalizeServerApiBase,
+  mergeServerSettings,
   httpStatusOf,
   friendlyFeedError,
 };
