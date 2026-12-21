@@ -1,0 +1,8 @@
+# Historical test-only fake keys from before the fixture shape cleanup.
+# The current tree uses the registered fake-key shapes; these five findings
+# come from old commits and are not real credentials.
+59ce9ca091d28988b236591cb4f46040e7413dc6:server/test/aiSelfCheck.retry.test.js:generic-api-key:45
+2f611f04d305ee38f54a649e2ec25649bb3522c8:server/test/aiGenerateFlow.e2e.test.js:generic-api-key:148
+2f611f04d305ee38f54a649e2ec25649bb3522c8:server/test/aiGenerateFlow.e2e.test.js:generic-api-key:210
+2f611f04d305ee38f54a649e2ec25649bb3522c8:server/test/aiGenerateFlow.e2e.test.js:generic-api-key:234
+2f611f04d305ee38f54a649e2ec25649bb3522c8:server/test/aiGenerateFlow.e2e.test.js:generic-api-key:258

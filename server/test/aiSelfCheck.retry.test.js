@@ -42,7 +42,7 @@ function installUpstream(responses) {
 }
 
 const provider = resolveProvider('ecnu');
-const ARGS = { provider, apiKey: 'sk-live-test-key-0123456789', model: 'ecnu-plus', modelConfig: { maxOutput: 4096 }, sourceText: '光合作用分为光反应与暗反应。' };
+const ARGS = { provider, apiKey: 'sk-test-key-0123456789', model: 'ecnu-plus', modelConfig: { maxOutput: 4096 }, sourceText: '光合作用分为光反应与暗反应。' };
 
 describe('AI 自动判定 —— 模型空转兜底重试', () => {
   let up = null;

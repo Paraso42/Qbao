@@ -156,7 +156,7 @@ describe('AI 出题全链路（任务队列）', () => {
 
     expect(created.status).toBe(202);
     expect(created.body.task.status).toBe('queued');
-    expect(JSON.stringify(created.body.task)).not.toContain('sk-live-test-key');
+    expect(JSON.stringify(created.body.task)).not.toContain('sk-test-key-0123456789');
 
     await drainWorker();
 

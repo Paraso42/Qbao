@@ -1,4 +1,6 @@
-## 未发布（重构中）
+## v3.37.8（正式版 · questionbox.cn）
+
+- **桌面更新链路加固**：修复更新器在首次启动、切换服务器/渠道和重建窗口后运行时配置未重新绑定的问题；补齐被撤回版本的识别、恢复与强制更新处理。服务端改为按 `downloads/manifest.json` 动态生成 `latest.yml`，撤回版本的安装包与 blockmap 返回 410，并从更新 feed 跳过；新增 Electron 运行时与 feed/撤回回归测试。
 
 - **游戏空间整体下线**：移除前端游戏入口与静态资源、成绩上报 API、弹猪乐钱包/对局、狼人杀联机服务与 `party/werewolf`、积分兑换规则、桌面端游戏子窗口与 QA 门禁；同步清理测试、CI 与部署文档。新增迁移 `021_drop_games.sql` 删除游戏成绩/弹珠表，历史积分台账保留用于审计。
 - **许可证改回 MIT**：Qbao 自研代码采用 MIT License（2026-12-18 起）；第三方组件（如 KaTeX）保留各自许可证。README、CONTRIBUTING、docs/LICENSING 与各 package.json 已同步。
@@ -9,7 +11,8 @@
 - **AI 限流错误可识别**：直连 `/ai/generate` 将本地并发队列满与上游 429 映射为 429（队列满带 `code`/`retryable:false`，上游 429 带 `retryable:true`），不再被兜成 500；前端 `fetchWithRetry` 对服务端明确标记的 `retryable:false` 不再重试，避免叠压已满队列。统一提示词补充防重复出题规则；`/health` 与 `/api/v1/health` 共用同一实现并同步 Caddy 注释。
 - **AI 补题链路收口**：补题改用共享默认提示词与 `responseFormatFor`，不再维护一份会漂移的旧提示词；DeepSeek 补题同步补上 `json_object` 对应的对象包装要求，避免「要数组、却强制 JSON 对象」的冲突。
 - **运行环境配置集中**：新增 `server/src/config/runtime.js`，统一读取 `PORT`、`JWT_SECRET`、`CORS_ORIGIN`、`AUTO_ADMIN`、`QBAO_*` 与 `GEMINI_API_KEY`；业务常量仍在 `config/files.js` / `config/points.js`，所有 getter 保持按调用时读取。
-- **测试与构建**：基线更新为 server 322 + app 309 + scripts 6 + desktop 7 = **644 例**；`vite build` 产物 **621.37 kB**（2026-12-18 本地复核）。
+- **CI 夹具对账**：把仍使用旧 `sk-live-test-key` 形状的两处测试夹具改为 `.gitleaks.toml` 已登记的 `sk-test-key-*` 形状；对仅存在于旧提交中的 5 条测试夹具误报登记 `.gitleaksignore` 指纹基线，未放宽规则豁免。
+- **测试与构建**：基线更新为 server 335 + app 321 + scripts 6 + desktop 14 = **676 例**；`vite build` 产物 **643.65 kB**（2026-12-21 本地复核）。
 - **工具调整**：`scripts/qa/smoke-stage.ps1` 改为只读巡检；CI 移除游戏产物冒烟。
 
 ## v3.37.7（正式版 · questionbox.cn）
