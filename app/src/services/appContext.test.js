@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest'
+import pkg from '../../package.json'
 import { buildIssueContext } from './appContext'
 
 describe('反馈自动上下文', () => {
   it('携带应用版本、白名单平台和页面名称', () => {
     const ctx = buildIssueContext('答题历史')
-    expect(ctx.version).toBe('3.37.8')
+    expect(ctx.version).toBe(pkg.version)
     expect(['web', 'desktop', 'android', 'ios']).toContain(ctx.platform)
     expect(ctx.page).toBe('答题历史')
     expect(JSON.stringify(ctx).length).toBeLessThan(200)
