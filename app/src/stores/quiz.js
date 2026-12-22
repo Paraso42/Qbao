@@ -308,6 +308,14 @@ export const useQuizStore = defineStore('quiz', () => {
     _firstSyncDone = false
     const ch = data.getCh()
     if (!ch) return
+    // 章节入口进入答题时，清掉可能遗留的大考卷指针。data.getActiveSet() 优先返回
+    // 考卷；不清会让章节的“开始答题”被旧考卷接管（R2-1）。考卷本身仍保留在
+    // generatedExams，可从“大考卷”历史里续答或查看报告。
+    if (data.state.currentExamId) {
+      data.state.currentExamId = null
+      data.saveState()
+    }
+    session.endedFromExam = false
     // 检测当前章节是否有正在流式注入的任务
     const runningStreamTask = (data.state.aiTaskQueue || []).find((t) => t.chapterId === ch.id && t.status === 'running')
     if (runningStreamTask && runningStreamTask.streamSetRef) {

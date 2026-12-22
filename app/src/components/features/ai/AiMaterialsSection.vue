@@ -125,12 +125,15 @@ function formatSize(bytes) { return ai.formatFileSize(bytes) }
 
 function pickFiles() { fileInput.value && fileInput.value.click() }
 function onPick(e) {
-  if (e.target.files && e.target.files.length) ai.addMaterialFiles(props.chapterId, e.target.files)
+  // FileList 是 input 的实时视图；先复制为数组再清空，否则异步读取时列表已空（R2-2）。
+  const files = e.target.files ? Array.from(e.target.files) : []
   e.target.value = ''
+  if (files.length) ai.addMaterialFiles(props.chapterId, files)
 }
 function onDrop(e) {
   dragging.value = false
-  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) ai.addMaterialFiles(props.chapterId, e.dataTransfer.files)
+  const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : []
+  if (files.length) ai.addMaterialFiles(props.chapterId, files)
 }
 
 async function loadPoolFiles() {

@@ -105,8 +105,11 @@ onBeforeUnmount(() => {
     height: 100dvh;
     overflow-y: auto;
   }
-  /* 键盘弹起时弹层顶部对齐，避免表单被软键盘遮挡 */
-  .dialog-overlay:has(.dialog-box:focus-within) { align-items: flex-start; padding-top: 24px; }
+  /* 键盘弹起时弹层顶部对齐，避免表单被软键盘遮挡。
+     只在内容包含表单控件时静态顶部对齐，不能用 :focus-within：
+     首次按下按钮会先让焦点进入弹窗，若此时才移动整个弹窗，按钮会在
+     mousedown 与 mouseup 之间移位，导致第一次点击被丢弃（R2-3）。 */
+  .dialog-overlay:has(input, textarea, select) { align-items: flex-start; padding-top: 24px; }
 }
 /* 窄屏（≤480）：更紧凑的弹窗内边距；操作按钮全宽均分 */
 @media (max-width: 480px) {

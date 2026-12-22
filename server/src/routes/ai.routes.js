@@ -26,6 +26,9 @@ const { AiQueueError } = require('../lib/aiConcurrencyGate');
 const { upstreamStatus, upstreamMessage, upstreamClientStatus } = require('../lib/aiErrors');
 const pointsService = require('../services/pointsService');
 const aiQuestionParser = require('../services/aiQuestionParser');
+// 文档解析统一走共享实现：文件池/题目队列都在用，避免这里再复制一份导致
+// PPTX（slideN.xml vs slideshowN.xml）等格式支持漂移（R2-5）。
+const { extractText } = require('../lib/extractText');
 
 // T6：AI 出题「成功计费」——仅当一次生成真正产出题目并返回成功时才扣费。
 // 失败/取消/解析失败路径不扣费；扣费 DB 瞬时错误仅记日志，不阻塞结果返回
@@ -123,94 +126,6 @@ const upload = multer({
   },
 });
 
-// Pre-check document parsing dependencies
-var mammothAvailable = false;
-try { require('mammoth'); mammothAvailable = true; } catch(e) {
-  console.error('CRITICAL: mammoth package not installed. DOCX files will fail to extract.');
-}
-var pdfParseAvailable = false;
-try { require('pdf-parse'); pdfParseAvailable = true; } catch(e) {
-  console.error('CRITICAL: pdf-parse package not installed. PDF files will fail to extract.');
-}
-var unzipperAvailable = false;
-try { require('unzipper'); unzipperAvailable = true; } catch(e) {
-  console.error('CRITICAL: unzipper package not installed. PPTX files will fail to extract.');
-}
-
-async function extractText(filePath, ext) {
-  // Image files — return empty with diagnostic info
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) {
-    return { type: 'text', content: '', extracted: true, empty: true };
-  }
-  // Plain text files
-  if (['txt', 'md'].includes(ext)) {
-    var txtContent = fs.readFileSync(filePath, 'utf-8');
-    return { type: 'text', content: txtContent, extracted: true, empty: !txtContent.trim() };
-  }
-  // PDF
-  if (ext === 'pdf') {
-    if (!pdfParseAvailable) {
-      return { type: 'text', content: '', extracted: false, error: 'pdf-parse 包未安装' };
-    }
-    try {
-      const pdf = require('pdf-parse');
-      const raw = fs.readFileSync(filePath);
-      const data = await pdf(raw);
-      if (!data.text || data.text.trim().length === 0) {
-        return { type: 'text', content: '', extracted: true, empty: true, warning: '未提取到文字内容' };
-      }
-      return { type: 'text', content: data.text, extracted: true, empty: false };
-    } catch (e) {
-      return { type: 'text', content: '', extracted: false, error: 'PDF解析失败: ' + e.message };
-    }
-  }
-  // DOCX
-  if (['docx'].includes(ext)) {
-    if (!mammothAvailable) {
-      return { type: 'text', content: '', extracted: false, error: 'mammoth 包未安装' };
-    }
-    try {
-      const mammoth = require('mammoth');
-      const result = await mammoth.extractRawText({ path: filePath });
-      var dEmpty = !result.value || !result.value.trim();
-      return { type: 'text', content: result.value || '', extracted: true, empty: dEmpty,
-        warning: dEmpty ? 'DOCX文件未提取到文字内容' : undefined };
-    } catch (e) {
-      return { type: 'text', content: '', extracted: false, error: 'DOCX解析失败: ' + e.message };
-    }
-  }
-  // DOC (old format, not supported)
-  if (ext === 'doc') {
-    return { type: 'text', content: '', extracted: false, error: '旧版.doc格式不支持，请转换为.docx后重新上传' };
-  }
-  // PPTX
-  if (['pptx'].includes(ext)) {
-    if (!unzipperAvailable) {
-      return { type: 'text', content: '', extracted: false, error: 'unzipper 包未安装' };
-    }
-    try {
-      const unzip = require('unzipper');
-      const extracted = await unzip.Open.file(filePath);
-      let text = '';
-      for (const entry of extracted.files) {
-        if (entry.path.match(/^ppt\/slides\/slideshow\d+\.xml$/)) {
-          const xml = await entry.buffer().then(b => b.toString('utf-8'));
-          const matches = xml.match(/<a:t[^>]*>([^<]+)<\/a:t>/g);
-          if (matches) {
-            matches.forEach(m => { text += m.replace(/<a:t[^>]*>|<\/a:t>/g, '') + '\n'; });
-          }
-        }
-      }
-      var pEmpty = !text.trim();
-      return { type: 'text', content: text || '', extracted: true, empty: pEmpty,
-        warning: pEmpty ? 'PPTX文件未提取到文字内容' : undefined };
-    } catch (e) {
-      return { type: 'text', content: '', extracted: false, error: 'PPTX解析失败: ' + e.message };
-    }
-  }
-  // Unknown type
-  return { type: 'unknown', extracted: false, error: '不支持的文件类型: .' + ext };
-}
 
 module.exports = function (app) {
   // List available providers and models

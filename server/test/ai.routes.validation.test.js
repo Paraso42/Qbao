@@ -192,4 +192,22 @@ describe('AI 路由参数与 Provider 校验', () => {
       expect(countFiles()).toBe(before);
     });
   });
+
+  it('/ai/upload 提取 PPTX 幻灯片文字（与文件池共用共享解析器）', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const res = await request(app)
+      .post('/api/v1/ai/upload')
+      .set('Authorization', 'Bearer ' + token)
+      .attach('files', fs.readFileSync(path.join(__dirname, 'fixtures', 'round2-biology.pptx')), {
+        filename: 'round2-biology.pptx',
+        contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      });
+
+    expect(res.status).toBe(200);
+    // 旧实现匹配 ppt/slides/slideshowN.xml，真实 PPTX 的 slideN.xml 提取为空；
+    // 这里锁定共享解析器的实际输出，防止路由再次复制出过期实现。
+    expect(res.body.text).toContain('Qbao 第二轮多格式资料测试（PPTX）');
+    expect(res.body.items).toEqual([{ name: 'round2-biology.pptx', type: 'text' }]);
+  });
 });

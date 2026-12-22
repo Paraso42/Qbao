@@ -283,6 +283,18 @@ describe('大考卷报告上下文 (round4.1)', () => {
     expect(data.state.currentExamId).toBe('exam1')
   })
 
+  it('startSession（章节入口）→ 清掉遗留未完成考卷指针，打开章节轮次', () => {
+    const { data, quiz } = setupWithExam()
+    expect(data.state.currentExamId).toBe('exam1')
+    quiz.startSession()
+    expect(data.state.currentExamId).toBeNull()
+    expect(quiz.session.modalOpen).toBe(true)
+    expect(quiz.session.view).toBe('quiz')
+    expect(quiz.activeSet.setId).toBe('c1')
+    expect(quiz.activeSet.isExam).toBeFalsy()
+    expect(quiz.currentQuestion.question).toBe('第一题')
+  })
+
   it('startExam / openExamReport 重置或设置结束上下文', () => {
     const { data, quiz } = setupWithExam()
     // 模拟上一次结束后关闭已清空 → 重新开始考卷

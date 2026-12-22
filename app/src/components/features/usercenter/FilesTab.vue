@@ -228,10 +228,11 @@ function targetChapterId() {
 }
 
 function onUpload(e) {
-  const files = e.target.files
+  // FileList 是实时视图，清空 input 会把它一起清空；必须先快照再 reset（R2-4）。
+  const files = e.target.files ? Array.from(e.target.files) : []
   e.target.value = ''
-  if (!files || files.length === 0) return
-  users.uploadFiles(Array.from(files), { chapterId: targetChapterId() })
+  if (files.length === 0) return
+  users.uploadFiles(files, { chapterId: targetChapterId() })
 }
 
 function onDrop(e) {
