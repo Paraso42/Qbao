@@ -18,6 +18,7 @@
 - server **381** + app **347** + scripts **6** + desktop **14** = **748 例通过**；app/server lint 均 0 error（153 / 118 warning）；`vite build` 成功，`dist/index.html` 704.17 kB（730,784 字节，SHA256 `ab24c2fb042589c6db3f5f7cd2350a9a6cb7ca9114832458711e2ca353f17b36`）。
 - 新增服务端 `ai.ecnuKeyCheck.test.js` 覆盖空 Key、非 ChatECNU、有效 Key、401、429、旧别名；新增 Provider 目录默认推荐断言与前端 ChatECNU 模型推荐断言；更新 AI 思考强度、直连/队列 401 与前端 Key 归一化/迁移回归。
 - **内测发布与验收（2026-12-21 至 2026-12-22）**：已部署 beta；beta 只读冒烟通过，ChatECNU 预检接口用有效 Key 返回 200、无效 Key 返回 422。浏览器实测新用户无 Key 时首页即显示引导卡，空白/历史无效 Key 点击「开始出题」均弹出配置向导并给出可操作反馈；配置向导新用户默认推荐 `ecnu-max`。两轮全量 QA（出题/做题/历史/导入/文件池/备份恢复/设置/反馈/群聊/响应式）确认并修复 11 项回归，修复后在 beta 复测通过；用户于 2026-12-22 明确验收。生产部署与正式发布随 v3.37.10 执行。
+- **发布记录（2026-12-22）**：v3.37.10 正式发布。生产已部署并通过 4/4 只读冒烟，静态包 SHA256 与本地一致（`ab24c2fb…`）；`main` 与 `v3.37.10` tag 已推送，CI、Pages、Release 工作流全部成功，GitHub Release 已公开。桌面端 stable 渠道已入库 3.37.10（保留 3.37.9 / 3.37.8，剪枝 3.37.7），manifest、`latest`、`latest.yml` 与 `/dl` 均指向新版本；公网完整下载 85,428,735 字节，SHA256 `9b0b3d33…` 与 GitHub Release 官方 digest 一致。验收用 beta 测试账号、测试群聊及测试文件已清理。
 
 ## v3.37.9（正式版 · questionbox.cn）
 
