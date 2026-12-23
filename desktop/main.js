@@ -1,10 +1,17 @@
 // Qbao 桌面端主进程
 // 职责：窗口管理、单实例、运行时配置注入、系统级操作（打开外链/更新）、凭据安全存储。
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog, Notification, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog, Notification, safeStorage, protocol, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { setupUpdater, configureUpdaterRuntime } = require('./updater');
 const updaterUtil = require('./updater-util');
+const { serveAppRequest } = require('./appProtocol');
+
+// 打包版通过 qbao-app://app 提供受控静态资源；必须在 app ready 之前注册。
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'qbao-app',
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
+}]);
 
 let mainWindow = null;
 let recreatingWindow = false; // save-server 重建窗口期间阻止 window-all-closed 退出应用
@@ -54,7 +61,7 @@ function createWindow() {
     // 开发模式：vite dev server 未启动时回退到本地构建产物（app/dist/index.html）
     if (!app.isPackaged && !devFallbackTried && typeof url === 'string' && url.startsWith('http')) {
       devFallbackTried = true;
-      mainWindow.loadFile(path.join(__dirname, '..', 'app', 'dist', 'index.html')).catch(() => {});
+      mainWindow.loadURL('qbao-app://app/index.html').catch(() => {});
       return;
     }
     console.error('[desktop] 页面加载失败:', code, desc, url || indexHtml);
@@ -62,7 +69,7 @@ function createWindow() {
     dialog.showErrorBox('Qbao 加载失败', '页面加载失败 (' + code + '): ' + desc);
   });
   if (app.isPackaged) {
-    mainWindow.loadFile(indexHtml);
+    mainWindow.loadURL('qbao-app://app/index.html').catch(() => { /* did-fail-load 统一处理 */ });
   } else {
     const devUrl = process.env.QBAO_DEV_URL || 'http://localhost:5173';
     mainWindow.loadURL(devUrl).catch(() => { /* did-fail-load 统一处理回退 */ });
@@ -75,12 +82,15 @@ function createWindow() {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  // T21: 导航防护 — 只允许本地页面（file:// 打包产物）与开发模式 dev URL，其余一律拦截
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowed = (app.isPackaged && url.startsWith('file://'))
+  // T21: 导航防护 — 打包版只允许 qbao-app://app 的受控资源，开发模式只允许 dev URL
+  const guardNavigation = (event, url) => {
+    const allowed = /^qbao-app:\/\/app\//.test(url)
       || (!app.isPackaged && /^http:\/\/(localhost|127\.0\.0\.1):5173/.test(url));
     if (!allowed) event.preventDefault();
-  });
+  };
+  mainWindow.webContents.on('will-navigate', guardNavigation);
+  mainWindow.webContents.on('will-redirect', guardNavigation);
+  mainWindow.webContents.on('will-attach-webview', (event) => event.preventDefault());
   recreatingWindow = false;
   mainWindow.on('closed', () => { mainWindow = null; });
 }
@@ -97,6 +107,12 @@ if (!gotLock) {
     Menu.setApplicationMenu(null); // 隐藏默认 File/Edit 菜单（应用内自带导航）
     app.setAppUserModelId('com.paraso42.qbao'); // Windows 通知/任务栏分组所需的 AppUserModelID
     const runtime = loadRuntimeConfig();
+    const distDir = app.isPackaged ? path.join(__dirname, 'app') : path.join(__dirname, '..', 'app', 'dist');
+    protocol.handle('qbao-app', (req) => serveAppRequest(req.url, distDir, loadRuntimeConfig().apiBase));
+    // 页面只需要写剪贴板；其余摄像头、麦克风、定位、通知权限一律拒绝。
+    const allowedPermissions = new Set(['clipboard-write', 'clipboard-sanitized-write']);
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(allowedPermissions.has(permission)));
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowedPermissions.has(permission));
     createWindow();
     // v3.35：更新源跟随用户配置的服务器（generic feed），运行时注入 runtime 供 updater 使用
     setupUpdater(() => mainWindow, runtime);

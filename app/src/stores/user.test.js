@@ -123,7 +123,24 @@ describe('v3.37.1 applyAuth 会话令牌钉扎 (user store)', () => {
     user.applyAuth({ token: 'tokA2', user: { id: 'u1', username: 'a' } })
     expect(api.getPinnedToken()).toBe('tokA2')
     expect(api.effectiveToken()).toBe('tokA2')
-    user.logout()
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await user.logout()).toBe(true)
     expect(api.getPinnedToken()).toBeNull()
+    expect(user.isOnline).toBe(false)
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/logout', expect.objectContaining({
+      method: 'POST',
+      headers: { Authorization: 'Bearer tokA2' },
+    }))
+  })
+
+  it('服务器会话撤销失败时本地仍退出，并返回 false 供界面提示', async () => {
+    const { useUserStore } = await import('./user')
+    const user = useUserStore()
+    user.applyAuth({ token: 'tokB2', user: { id: 'u1', username: 'a' } })
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    expect(await user.logout()).toBe(false)
+    expect(user.isOnline).toBe(false)
+    expect(user.token).toBeNull()
   })
 })

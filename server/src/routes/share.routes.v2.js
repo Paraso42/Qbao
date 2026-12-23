@@ -2,8 +2,8 @@
 
 const crypto = require('crypto');
 const { pool } = require('../db');
-const { requireAuth } = require('../middleware');
-const { hashPassword, comparePassword, verifyToken } = require('../auth');
+const { requireAuth, optionalAuth } = require('../middleware');
+const { hashPassword, comparePassword, needsRehash } = require('../auth');
 const pointsService = require('../services/pointsService');
 const { asyncHandler, ApiError } = require('../lib/errorHandler');
 const { validate } = require('../lib/validate');
@@ -48,7 +48,7 @@ module.exports = function (app) {
     res.json(r.rows);
   }));
 
-  app.get('/api/v1/share/:code', validate({ params: shareCodeParamsSchema, query: sharePasswordQuerySchema }), asyncHandler(async (req, res) => {
+  app.get('/api/v1/share/:code', validate({ params: shareCodeParamsSchema, query: sharePasswordQuerySchema }), optionalAuth, asyncHandler(async (req, res) => {
     const r = await pool.query('SELECT * FROM shared_banks WHERE share_code = $1', [req.params.code]);
     if (r.rows.length === 0) throw new ApiError(404, '分享不存在');
 
@@ -59,15 +59,17 @@ module.exports = function (app) {
       if (!req.query.password) throw new ApiError(403, '需要密码');
       const ok = await comparePassword(req.query.password, s.password);
       if (!ok) throw new ApiError(403, '密码错误');
+      if (needsRehash(s.password)) {
+        try {
+          await pool.query('UPDATE shared_banks SET password = $1 WHERE id = $2', [await hashPassword(req.query.password), s.id]);
+        } catch (e) {
+          console.warn('[share] password hash upgrade failed:', e.message);
+        }
+      }
     }
 
-    // 可选登录态：有有效 token 时记录下载者（用于分享奖励；分享无需登录仍可下载）
-    let downloaderId = null;
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.indexOf('Bearer ') === 0) {
-      const decoded = verifyToken(authHeader.slice(7));
-      if (decoded) downloaderId = decoded.sub;
-    }
+    // 可选登录态来自统一会话解析器：撤销、过期或封禁的凭证不会参与分享奖励。
+    const downloaderId = req.userId || null;
 
     const upd = await pool.query(
       'UPDATE shared_banks SET download_count = download_count + 1 WHERE id = $1 RETURNING download_count',

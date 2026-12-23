@@ -44,7 +44,7 @@
       <div class="ud-actions">
         <template v-if="users.viewedUser.role !== 'admin'">
           <div class="reset-pw">
-            <input v-model="resetPw" class="input" type="text" placeholder="新密码（至少 6 位）">
+            <input v-model="resetPw" class="input" type="password" placeholder="新密码（至少 10 位）" autocomplete="new-password">
             <button class="btn btn-primary btn-small" @click="onResetPw">重置密码</button>
           </div>
           <button class="btn btn-small" :class="users.viewedUser.isBanned ? 'btn-success' : 'btn-danger'" @click="users.toggleBan(users.viewedUser)">
@@ -210,7 +210,9 @@ function fmtTime(ts) { try { return new Date(ts).toLocaleString('zh-CN') } catch
 async function onResetPw() {
   if (users.viewedUser.role === 'admin') { ui.toast('管理员账号受保护，不可被重置密码', 'err'); return }
   const pw = resetPw.value
-  if (!pw || pw.length < 6) { ui.toast('密码至少6位', 'err'); return }
+  if (!pw || Array.from(pw.normalize('NFKC')).length < 10 || Array.from(pw.normalize('NFKC')).length > 128) {
+    ui.toast('密码长度需为 10–128 个字符', 'err'); return
+  }
   const ok = await ui.openConfirm('重置密码', '确定要为用户 #' + users.viewedUser.id + ' 重置密码吗？', '重置')
   if (!ok) return
   const done = await users.resetPassword(users.viewedUser.id, pw)

@@ -1,9 +1,8 @@
 'use strict';
 
 const request = require('supertest');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 
 describe('data 路由 AI Key 脱敏', () => {
   const app = createApp();

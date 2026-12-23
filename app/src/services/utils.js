@@ -4,7 +4,7 @@ import { API_BASE } from '../core/env'
 export function isObjType(t) { return t === 'single' || t === 'judge' }
 
 // 将服务端返回的相对媒体 URL（avatars/…、/avatars/…、uploads/…、/uploads/…）
-// 解析为可访问的绝对 URL：网页版取当前 origin，桌面版（file://）取 API_BASE origin。
+// 解析为可访问的绝对 URL：网页版取当前 origin，桌面版取 API_BASE origin。
 // 绝对 URL 仅放行白名单协议（http/https、图片 data:、blob:），其余带 scheme 的
 // 伪协议（javascript:/vbscript:/data:text/html 等）一律返回空串，防止被注入
 // 到 src/href（T4 整改）。无 scheme 的相对路径保持原语义。

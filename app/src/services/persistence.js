@@ -69,7 +69,7 @@ export function loadState() {
 // 内存 state 始终完整，仅持久化层分流 — 2000+ 题题库不再超 5MB、不再全量序列化卡顿。
 // ============================================================
 
-export const CHAPTER_BIG_FIELDS = ['questions', 'userAnswers', 'quizSets']
+export const CHAPTER_BIG_FIELDS = ['questions', 'userAnswers', 'quizSets', 'importBackups']
 export const STATE_BIG_FIELDS = ['generatedExams', 'history']
 
 // 浅拷贝剥离大字段 → 骨架（JSON.stringify 时引用会展开，体积 = 骨架大小）
@@ -103,7 +103,7 @@ export function hasBigFields(state) {
   const chs = state.chapters || {}
   for (const cid of Object.keys(chs)) {
     const ch = chs[cid]
-    if (ch && (Array.isArray(ch.questions) || Array.isArray(ch.quizSets))) return true
+    if (ch && (Array.isArray(ch.questions) || Array.isArray(ch.quizSets) || Array.isArray(ch.importBackups))) return true
   }
   return false
 }
@@ -115,13 +115,16 @@ function writeBigFieldsToIdb(state) {
     const chs = state.chapters || {}
     for (const cid of Object.keys(chs)) {
       const ch = chs[cid]
-      if (ch && (ch.questions || ch.quizSets)) {
+      if (ch && (ch.questions || ch.quizSets || ch.importBackups)) {
         // JSON round-trip：解除 Vue reactive proxy（IDB 结构化克隆不接受 Proxy）
-        chList.push({ cid, data: JSON.parse(JSON.stringify({
+        const data = {
           questions: ch.questions || [],
           userAnswers: ch.userAnswers || [],
           quizSets: ch.quizSets || [],
-        })) })
+        }
+        // 隐藏备份同样可能包含整套题面，不能留在 localStorage 骨架里。
+        if (Array.isArray(ch.importBackups)) data.importBackups = ch.importBackups
+        chList.push({ cid, data: JSON.parse(JSON.stringify(data)) })
       }
     }
     const globalData = JSON.parse(JSON.stringify({
@@ -381,6 +384,9 @@ export async function hydrateState(state) {
           ...set,
           userAnswers: toUndef(set.userAnswers),
         }))
+        if (!Array.isArray(ch.importBackups) && Array.isArray(d.importBackups)) {
+          ch.importBackups = d.importBackups
+        }
       }
     }
     if (global) {

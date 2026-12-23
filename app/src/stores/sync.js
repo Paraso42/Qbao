@@ -5,7 +5,17 @@ export const useSyncStore = defineStore('sync', {
   state: () => ({
     online: false,
     syncing: false,
-    lastSyncAt: null
+    lastSyncAt: null,
+    // v3.44 题库独立同步状态（与账号状态同步互不阻塞）
+    bank: {
+      syncing: false,
+      pending: false,
+      initialized: false,
+      rev: null,
+      lastSyncAt: null,
+      lastError: '',
+      overview: null
+    }
   }),
   getters: {
     label(state) {
@@ -21,6 +31,18 @@ export const useSyncStore = defineStore('sync', {
   actions: {
     setOnline(v) { this.online = v },
     setSyncing(v) { this.syncing = v },
-    markSynced() { this.lastSyncAt = Date.now() }
+    markSynced() { this.lastSyncAt = Date.now() },
+    setBankStatus(s) {
+      if (!s) return
+      if (typeof s.syncing === 'boolean') this.bank.syncing = s.syncing
+      if (typeof s.pending === 'boolean') this.bank.pending = s.pending
+      if (typeof s.initialized === 'boolean') this.bank.initialized = s.initialized
+      if (s.rev !== undefined) this.bank.rev = s.rev
+      if (typeof s.lastSyncAt === 'number') this.bank.lastSyncAt = s.lastSyncAt
+      if (s.lastError !== undefined) this.bank.lastError = s.lastError
+    },
+    setBankOverview(o) {
+      if (o) this.bank.overview = o
+    }
   }
 })

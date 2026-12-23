@@ -41,7 +41,7 @@ describe('persistence.saveState (T12)', () => {
       aiTaskQueue: [{ id: 't1', status: 'running', streamSetRef: { x: 1 } }],
       subjects: { s1: { id: 's1', name: '科目' } },
       chapters: {
-        c1: { id: 'c1', name: '章节', strategy: { errPct: 20 }, questions: [{ id: 1, question: 'Q1' }], userAnswers: [0], quizSets: [] },
+        c1: { id: 'c1', name: '章节', strategy: { errPct: 20 }, questions: [{ id: 1, question: 'Q1' }], userAnswers: [0], quizSets: [], importBackups: [{ questions: [{ question: '旧题' }] }] },
       },
       history: [{ id: 'h1', correct: 1 }],
     }
@@ -56,6 +56,7 @@ describe('persistence.saveState (T12)', () => {
     expect(saved.chapters.c1.questions).toBeUndefined()
     expect(saved.chapters.c1.userAnswers).toBeUndefined()
     expect(saved.chapters.c1.quizSets).toBeUndefined()
+    expect(saved.chapters.c1.importBackups).toBeUndefined()
     expect(saved.chapters.c1.strategy.errPct).toBe(20)
     expect(saved.history).toBeUndefined()
     expect(saved.srsData).toBeUndefined()

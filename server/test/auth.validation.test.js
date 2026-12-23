@@ -23,7 +23,7 @@ describe('auth 参数校验', () => {
   it('密码过短 → 422', async () => {
     const res = await request(app).post('/api/v1/auth/register').send({ username: 'abc', password: '123' });
     expect(res.status).toBe(422);
-    expect(res.body.error).toContain('6 位');
+    expect(res.body.error).toContain('10 个字符');
   });
 
   it('登录缺密码 → 422', async () => {

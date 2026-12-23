@@ -10,7 +10,7 @@ if (!API_KEY || API_KEY.length < 10) {
   process.exit(1);
 }
 
-// 模拟 JWT token
+// 可选：传入登录会话令牌
 const TEST_TOKEN = process.argv[4] || '';
 
 async function testApiGenerate(stream, strictFormat, label) {

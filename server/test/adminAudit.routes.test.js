@@ -1,9 +1,8 @@
 'use strict';
 
 const request = require('supertest');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 
 const AUDIT_ROW = {
   id: 11,

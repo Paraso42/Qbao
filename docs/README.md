@@ -7,6 +7,7 @@
 | 文档 | 说明 |
 |------|------|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 系统架构事实源：公网 HTTPS 链路 / 双环境路由与隔离 / 权限安全边界 / 分发架构 / 技术债登记 |
+| [BANK.md](BANK.md) | 结构化题库：拆表模型、分页/增量接口、删除墓碑、配额、客户端离线缓存与旧数据迁移 |
 | [DEPLOY.md](DEPLOY.md) | 部署：Caddy / systemd / PostgreSQL / 备份 / 升级 / 桌面端分发 |
 | [PUBLISHING.md](PUBLISHING.md) | 桌面端发布手册：manifest 入库、双渠道、强制更新、撤回、回滚 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 开发工作流、隐私分离规则、诊断脚本 |

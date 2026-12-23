@@ -233,6 +233,31 @@ export async function apiFetch(path, opts = {}) {
 // 成功 → 解析 json（空响应容错为 {}）。
 export async function apiHandle(res, fallback) {
   if (!res) throw new Error('请先登录')
-  if (!res.ok) throw new Error(await readApiErrorSafe(res, fallback || '请求失败，请检查网络'))
+  if (!res.ok) {
+    // 保留后端的 code/status，调用方才能区分「会话失效」与「敏感操作需要
+    // 重新验证当前密码」；后者不能清掉登录态。
+    let data = {}
+    try { data = await res.json() } catch (e) {}
+    const err = new Error((data && data.error) || fallback || '请求失败，请检查网络')
+    if (data && data.code) err.code = data.code
+    err.status = res.status
+    throw err
+  }
   return res.json().catch(() => ({}))
+}
+
+// 撤销当前登录会话。调用方应先清本地状态；这里尽力通知服务器，离线时不阻塞退出。
+export async function apiLogout(token, all) {
+  if (!token) return true
+  try {
+    const res = await fetch(API_BASE + (all ? '/auth/logout-all' : '/auth/logout'), {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token },
+      keepalive: true
+    })
+    // 401 说明令牌已经无效，撤销目标同样已达成；其它失败由调用方提示。
+    return !!res && (res.ok || res.status === 401)
+  } catch (e) {
+    return false
+  }
 }

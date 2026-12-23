@@ -174,6 +174,25 @@ describe('apiFetch / apiHandle / readApiErrorSafe (P2.3)', () => {
     await expect(mod.apiHandle(null, '兜底')).rejects.toThrow('请先登录')
   })
 
+  it('apiHandle：保留 403 reauth_required code 与状态（不能被当成 401 清登录态）', async () => {
+    const res = { ok: false, status: 403, json: async () => ({ error: '需要重新验证当前密码', code: 'reauth_required' }) }
+    await expect(mod.apiHandle(res, '兜底')).rejects.toMatchObject({
+      message: '需要重新验证当前密码',
+      code: 'reauth_required',
+      status: 403,
+    })
+    expect(mod.getToken()).toBe('tok')
+  })
+
+  it('apiLogout：成功或令牌已失效视为已撤销，网络失败返回 false', async () => {
+    globalThis.fetch = async () => ({ ok: true, status: 204 })
+    expect(await mod.apiLogout('tok', false)).toBe(true)
+    globalThis.fetch = async () => ({ ok: false, status: 401 })
+    expect(await mod.apiLogout('tok', true)).toBe(true)
+    globalThis.fetch = async () => { throw new Error('offline') }
+    expect(await mod.apiLogout('tok', false)).toBe(false)
+  })
+
   it('readApiErrorSafe：无 error 字段/无响应体时回退；readApiError 别名一致', async () => {
     expect(await mod.readApiErrorSafe({ ok: false, status: 500, json: async () => { throw new Error('x') } }, '兜底消息')).toBe('兜底消息')
     expect(await mod.readApiErrorSafe(null, '网络失败兜底')).toBe('网络失败兜底')

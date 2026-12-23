@@ -9,10 +9,9 @@
 const request = require('supertest');
 const fs = require('fs');
 const path = require('path');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestSession } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
-const { signToken: signMedia, verifyToken, TTL_MS, BUCKET_MS } = require('../src/lib/mediaToken');
+const { signToken: signMedia, verifySignature, TTL_MS, BUCKET_MS } = require('../src/lib/mediaToken');
 
 const CHAT_UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads', 'chat');
 
@@ -36,6 +35,7 @@ describe('列表缩略图与票据稳定性（v3.37.6）', () => {
   const app = createApp();
   const created = [];
   let token;
+  let sessionId;
 
   function track(p) { if (p) created.push(p); }
   function trackUrl(u) {
@@ -52,7 +52,9 @@ describe('列表缩略图与票据稳定性（v3.37.6）', () => {
 
   beforeEach(() => {
     process.env.JWT_SECRET = 'test-secret-0123456789';
-    token = signToken(1, 'user');
+    const session = issueTestSession(1);
+    token = session.token;
+    sessionId = session.sessionId;
     installFakePool([]);
   });
   afterEach(() => {
@@ -60,15 +62,15 @@ describe('列表缩略图与票据稳定性（v3.37.6）', () => {
   });
 
   it('票据落在时间桶里：同一张图连续签发的 URL 完全相同', () => {
-    const a = signMedia('chat_1_abc.png');
-    const b = signMedia('chat_1_abc.png');
+    const a = signMedia('chat_1_abc.png', sessionId);
+    const b = signMedia('chat_1_abc.png', sessionId);
     expect(a).toBe(b);
-    expect(verifyToken('chat_1_abc.png', a)).toBe(true);
+    expect(verifySignature('chat_1_abc.png', a)).toMatchObject({ sessionId });
   });
 
   it('桶对齐不缩短有效期：实际有效期在 60~90 分钟之间', () => {
-    const t = signMedia('chat_1_abc.png');
-    const exp = Number(t.split('.')[0]);
+    const t = signMedia('chat_1_abc.png', sessionId);
+    const exp = Number(t.split('.')[1]);
     const left = exp - Date.now();
     expect(left).toBeGreaterThanOrEqual(TTL_MS);
     expect(left).toBeLessThanOrEqual(TTL_MS + BUCKET_MS + 1000);
@@ -111,7 +113,7 @@ describe('列表缩略图与票据稳定性（v3.37.6）', () => {
     expect((await request(app).get('/api/v1/chat/files/' + fname)).status).toBe(401);
     expect((await request(app).get('/api/v1/chat/files/' + fname + '?t=' + t)).status).toBe(200);
     expect((await request(app).get('/api/v1/chat/files/' + fname + '?t=' + t + '&w=480')).status).toBe(200);
-    expect((await request(app).get('/api/v1/chat/files/' + fname + '?t=' + signMedia('other.png') + '&w=480')).status).toBe(401);
+    expect((await request(app).get('/api/v1/chat/files/' + fname + '?t=' + signMedia('other.png', sessionId) + '&w=480')).status).toBe(401);
   });
 
   it('没有 thumb 的老消息：?w=480 回退原图，不 404、不裂图', async () => {

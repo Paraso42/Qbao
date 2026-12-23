@@ -29,7 +29,7 @@ describe('管理员引导注册（T3：ADMIN_USERNAMES 驱动）', () => {
 
     const res = await request(app)
       .post('/api/v1/auth/register')
-      .send({ username: 'anyone', password: '123456', displayName: 'Anyone' });
+      .send({ username: 'anyone', password: 'Str0ngPassw0rd!', displayName: 'Anyone' });
 
     expect(res.status).toBe(200);
     expect(res.body.user.role).toBe('admin');
@@ -49,7 +49,7 @@ describe('管理员引导注册（T3：ADMIN_USERNAMES 驱动）', () => {
 
     const res = await request(app)
       .post('/api/v1/auth/register')
-      .send({ username: 'boss', password: '123456', displayName: 'Boss' });
+      .send({ username: 'boss', password: 'Str0ngPassw0rd!', displayName: 'Boss' });
 
     expect(res.status).toBe(200);
     expect(res.body.user.role).toBe('admin');
@@ -69,7 +69,7 @@ describe('管理员引导注册（T3：ADMIN_USERNAMES 驱动）', () => {
 
     const res = await request(app)
       .post('/api/v1/auth/register')
-      .send({ username: 'stranger', password: '123456', displayName: 'Stranger' });
+      .send({ username: 'stranger', password: 'Str0ngPassw0rd!', displayName: 'Stranger' });
 
     expect(res.status).toBe(200);
     expect(res.body.user.role).toBe('user');
@@ -87,7 +87,7 @@ describe('管理员引导注册（T3：ADMIN_USERNAMES 驱动）', () => {
 
     const res = await request(app)
       .post('/api/v1/auth/register')
-      .send({ username: 'seconduser', password: '123456', displayName: 'Second' });
+      .send({ username: 'seconduser', password: 'Str0ngPassw0rd!', displayName: 'Second' });
 
     expect(res.status).toBe(200);
     expect(res.body.user.role).toBe('user');
@@ -107,7 +107,7 @@ describe('管理员引导注册（T3：ADMIN_USERNAMES 驱动）', () => {
 
     const res = await request(app)
       .post('/api/v1/auth/register')
-      .send({ username: 'mystery', password: '123456', displayName: 'M' });
+      .send({ username: 'mystery', password: 'Str0ngPassw0rd!', displayName: 'M' });
 
     expect(res.status).toBe(200);
     expect(res.body.user.role).toBe('user');

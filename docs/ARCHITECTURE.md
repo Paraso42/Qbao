@@ -249,7 +249,10 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 
 ### 4.2 账号、角色与防互害模型（v2 权限体系）
 
-- 基础：JWT（30 天）+ bcrypt；`requireAuth` / `requireAdmin` 中间件；全局与登录限流。
+- 基础：服务端可撤销登录会话（不透明令牌，数据库只存 SHA-256，30 天绝对 / 14 天闲置）；密码使用 scrypt，
+  旧 bcrypt 登录后升级；`requireAuth` / `requireAdmin` / `requireRecentAuth` 中间件。
+- 敏感管理操作（重置密码、封禁、角色调整）要求本会话最近 10 分钟内重新验证当前密码；除显式公开入口外，
+  `/api/v1` 默认要求登录会话；全局、登录与账号失败限流共同防护。
 - **管理员来源只有两个**，环境天然隔离：
   1. 生产：后台脚本 `bootstrap_admin.js`（或首次引导 `ADMIN_USERNAMES` 环境变量）——只能由服务器操作者执行；
   2. 内测：`.env` 开启 `AUTO_ADMIN=1` → 注册即 admin（便于内测管理功能）。**生产严禁开启 AUTO_ADMIN。**
@@ -269,13 +272,16 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 ### 4.3 数据与凭据安全
 
 - 上传：类型白名单 + 魔数嗅探 + 附件下载头；/uploads、/avatars 一律反代到 API（不经静态直出）。
-- `.env` 权限 600；JWT_SECRET 强随机且 ≥32 字符（启动强校验）；PG 仅 localhost。
+- `.env` 权限 600；`QBAO_MASTER_KEY` 强随机且 ≥32 字节，必须显式配置（启动强校验）；旧 `JWT_SECRET`
+  只保留给回滚窗口，不能代替新主密钥；PG 仅 localhost。
 - AI Key 由用户自管，经请求头 `x-ai-api-key` 透传，服务端不落库；桌面端凭据以 DPAPI（safeStorage）加密。
 - **媒体票据（R1）**：聊天图片（`GET /api/v1/chat/files/:filename`）与工单截图（`GET /api/v1/issues/images/:filename`）
   是正文里以 `<img src>` 引用的资源，而 `<img>` 无法携带 `Authorization` 头——只加 `requireAuth` 会让全部历史图片裂图。
-  采用的方案是**签名短票据**：服务端在响应出网时把 `?t=<exp>.<hmacBase64url>` 追加到媒体 URL 上，
-  票据由 `HMAC(JWT_SECRET, 'qbao:media-token:v1')` 派生的键对「文件名 + 过期时间」签名（TTL 1 小时），
-  因此不可移用到另一个文件；端点接受「Bearer 头 **或** 有效票据」二者之一，其余一律 401。
+  采用的方案是**绑定会话的签名短票据**：服务端在响应出网时把
+  `?t=v2.<exp>.<sessionId>.<hmacBase64url>` 追加到媒体 URL 上；票据由 `QBAO_MASTER_KEY` 派生的 HKDF 子密钥
+  对「文件名 + 会话 ID + 过期时间」签名（TTL 1–1.5 小时按桶对齐），因此不可移用到另一个文件或会话。
+  端点接受「Bearer 头 **或** 有效票据」二者之一；使用票据时仍查询 `user_sessions` 与 `users`，会话被撤销、
+  过期或账号被封禁都会立即拒绝，其余一律 401。
   DB 只存干净路径（写入前剥离 `?t=`，读取时重新签发），既避免票据过期后历史行失效，也顺带修复了历史脏行。
   `quiz_data.images` 走的是另一条链路（同源静态），不在本机制内。
 - 已知安全债：API 进程以 root 运行（历史单机惯例），改进方向见 §9（降权为专用低权用户）。
@@ -285,7 +291,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 ### 5.1 形态与产物（同源同构）
 
 - 前端为 **Vue 3 + Vite + Pinia** 工程，`vite-plugin-singlefile` 构建 → `app/dist/index.html`（内嵌全部 JS/CSS，约 550KB）。
-- 同一份产物三种用法：Caddy 托管（网页）；Electron 桌面以 file:// 内嵌（免部署，preload 注入 `window.__QBAO_RUNTIME__` 提供 apiBase/updateChannel）；
+- 同一份产物三种用法：Caddy 托管（网页）；Electron 桌面通过受控的 `qbao-app://app` 协议内嵌（免部署，preload 注入 `window.__QBAO_RUNTIME__` 提供 apiBase/updateChannel）；
   手机壳工程 mobile/（Capacitor）加载线上 URL（正式包 com.qbao.app / 内测包 com.qbao.beta，可共存安装）。
 - API 基址运行时解析（`core/env.js`）：网页形态同源 `/api/v1`；桌面形态用注入的 apiBase；壳应用打包时固定服务器 URL。
 - 下载落地页 `/dl`（服务端动态渲染）；前端静态产物随构建拷入各环境 app/。
@@ -296,27 +302,31 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 |---|---|
 | views/ + components/features/* | 视图与业务组件（答题/看板/聊天/反馈/用户中心/设置/下载中心/题库等） |
 | stores/ | Pinia store（数据/答题/会话/同步/UI/积分/用户等） |
-| services/ | 纯逻辑：subjectStats 统计引擎（单一权威源）、sync 同步引擎、chatVirtual、importExport、persistence、secureStore、API 封装族、desktopRelease |
+| services/ | 纯逻辑：subjectStats 统计引擎（单一权威源）、sync 账号状态同步引擎、bankModel/bankSync 结构化题库同步、chatVirtual、importExport、persistence、secureStore、API 封装族、desktopRelease |
 | core/ | 启动引导 boot.js（跨标签守卫）、运行时环境 env.js |
 
 数据底座：`persistence.js`（localStorage 骨架 + IndexedDB 大字段分流 + 配额自愈）、`stateDb.js`（IDB 行键按账号分区）、
-`sync.js`（rev 乐观锁：空推跳过、409 实体级并集合并重推、keepalive 补推）。账号隔离：登录门禁 + 属主钉扎 + 跨标签守卫（E2E 验证零串账）。
+`sync.js`（账号状态 rev 乐观锁：空推跳过、409 实体级并集合并重推、keepalive 补推）、`bankModel.js`/`bankSync.js`（题库独立分页读取与增量同步）。
+账号隔离：登录门禁 + 属主钉扎 + 跨标签守卫（E2E 验证零串账）。题库同步细节见 [BANK.md](BANK.md)。
 
 ### 5.3 后端分层（server/）
 
 - Express 4 + pg 连接池；路由全部 asyncHandler + zod 校验；限流中间件。
-- 路由模块（16 个，v2 后缀为现行版）：auth、users.v2、data、backup.v2、points、ai、aiTasks、quiz、chat.v2、files.v2、issues.v2、
+- 路由模块（18 个，v2 后缀为现行版）：auth、users.v2、data（旧客户端兼容）、account（非题库账号状态）、bank（结构化题库）、backup.v2、points、ai、aiTasks、quiz、chat.v2、files.v2、issues.v2、
   notices.v2、share.v2、apps（手机分发）、desktop（桌面分发/落地页）、clientErrors（客户端错误上报）。
 - 领域服务：pointsService（积分台账）、aiTaskWorker（任务队列 SKIP LOCKED）、desktopManifest/apps（清单校验）等。
-- 配置：环境读取集中在 `config/runtime.js`（PORT/JWT_SECRET/CORS_ORIGIN/AUTO_ADMIN/QBAO_* /GEMINI_API_KEY），上传与媒体常量在 `config/files.js`，积分规则在 `config/points.js`。
+- 配置：环境读取集中在 `config/runtime.js`（PORT/QBAO_MASTER_KEY/CORS_ORIGIN/AUTO_ADMIN/QBAO_* /GEMINI_API_KEY），上传与媒体常量在 `config/files.js`，积分规则在 `config/points.js`。
 - AI 代理层：providers/ 统一工厂（openaiCompatible 覆盖 ecnu/deepseek/openai + gemini 适配器），能力目录 catalog.js；直连与任务链共用 `aiQuestionContext.js`（上下文/提示词/图片消息）、`aiQuestionRequest.js`（结构化输出与 JSON 纠错重试）与 `aiResponseFormat.js`（响应格式映射）；成功才计费。
-- 数据：核心业务状态整包存 user_data.state_json JSONB（rev 乐观锁）；会话/聊天/反馈/文件/分享/工单各有表。
+- 数据：旧客户端仍把整包业务状态存 `user_data.state_json`（rev 乐观锁）；新客户端改为账号状态 `/account` + 结构化题库 `/bank`（`user_account_state` / `user_bank_questions` / `user_bank_rounds` / `user_bank_meta`，独立 rev）。会话/聊天/反馈/文件/分享/工单各有表。
 
 ### 5.4 数据模型要点
 
-`users`（账号/角色）、`user_data`（业务状态 JSONB）、`backups`、`shared_banks`、`ai_request_log`、`answer_sessions`、
+`users`（账号/角色）、`user_data`（旧客户端业务状态 JSONB，保留兼容）、`user_account_state`（新账号状态，独立 rev）、
+`user_bank_questions`（每题一行，`payload`/答案/版本/墓碑）、`user_bank_rounds`（`question_ids` 引用 qid，不重复题面）、
+`user_bank_meta`（题库独立 rev 与延迟迁移标记）、`backups`、`shared_banks`、`ai_request_log`、`answer_sessions`、
 `user_files`、`issues/issue_messages`、`points_ledger`（积分台账）、`desktop_download_stats` 等；
 建表基线 `server/init.sql` + 版本化迁移 `server/sql/NNN_*.sql`（schema_migrations 追踪，见 §3.3 与 docs/DEVELOPMENT.md §7）。
+题库拆表由 `024_user_bank.sql` 完成，旧 `user_data` 原样保留；旧/新接口不互相桥接，详见 [BANK.md](BANK.md)。
 
 ### 5.5 积分系统
 
@@ -350,7 +360,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 | 配置 | 位置 | 进 Git |
 |---|---|---|
 | 模板/默认值 | server/.env.example、scripts/stage.env.example.ps1、mobile/capacitor.config.ts 环境覆盖 | ✅ |
-| 服务器实例 .env | 各环境 server/.env（每实例独立 PORT/PGDATABASE/JWT_SECRET/CORS/AUTO_ADMIN…） | ❌（仅服务器） |
+| 服务器实例 .env | 各环境 server/.env（每实例独立 PORT/PGDATABASE/QBAO_MASTER_KEY/CORS/AUTO_ADMIN…） | ❌（仅服务器） |
 | 真实环境对照表 | local/ENV.md | ❌ |
 | 部署参数（SSH/密钥/远端目录/服务名） | local/stage.env.ps1 | ❌ |
 | 服务器配置（Caddy/systemd/ufw） | 服务器 /etc/… 与 ufw 规则 | ❌ |
@@ -396,7 +406,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 ### P0 — 安全与正确性
 
 1. CORS ~~反射任意 Origin~~ **（已白名单）**；2. 上传 ~~缺 MIME 白名单~~ **（已完成：扩展名+魔数+附件头+去静态映射）**；
-3. 全量同步冲突 ~~last-write-wins~~ **（rev 乐观锁 + 409 实体级合并）**；遗留：按字段时间戳精确裁决、按实体拆表、全量 PUT 放大；
+3. 全量同步冲突 ~~last-write-wins~~ **（rev 乐观锁 + 409 实体级合并）**；题库已拆表并改为分页/增量（024、`bankModel/bankSync`），章节/科目删除也走账号墓碑；遗留：账号状态仍整包 PUT、按字段时间戳精确裁决；
 4. ~~路由手工 try/catch~~ **（ApiError + asyncHandler + 全局兜底，auth/data/quiz 已迁移）**；其余路由仍手工，逐步迁移；
 5. ~~直接信任入参~~ **（zod：src/lib/validate.js + src/schemas/，auth/data/quiz 已接入）**；其余路由待接入；
 6. ~~上传目录不一致~~ **（收敛到各环境 uploads/，prepare_dirs.sh 初始化属主）**。
@@ -433,7 +443,7 @@ ufw 默认拒绝入站，仅放行 22/80/443 tcp 与 443 udp（QUIC），并显�
 
 | # | 问题（复查发现） | 处置 |
 |---|---|---|
-| R1 | 聊天图片/工单截图下载端点仅 `requireAuth`，但前端用 `<img src>` 取图**无法带 Authorization 头** | 端点改为「Bearer 或**签名短票据**」双通道：出网时服务端签发 `?t=<exp>.<hmac>`（HMAC(JWT_SECRET) 派生键，TTL 1h），入库前剥离、读取时重签，兼容历史脏行。见 §4.3 媒体票据 |
+| R1 | 聊天图片/工单截图下载端点仅 `requireAuth`，但前端用 `<img src>` 取图**无法带 Authorization 头** | 端点改为「Bearer 或**签名短票据**」双通道：出网时服务端签发 `?t=<exp>.<hmac>`（HMAC(JWT_SECRET) 派生键，TTL 1h），入库前剥离、读取时重签，兼容历史脏行。见 §4.3 媒体票据（票据现已升级为绑定会话的 v2，以 §4.3 为准） |
 | R2 | 全新建库（`init.sql` + 迁移）缺 `users.role/is_banned/avatar_url/last_login_at/last_active_at`，且代码引用的 `notices` 表**全仓无 DDL** | 迁移 `018_v3.41_identity_notices.sql` 补齐；新增 `schema.drift.test.js` 双向守卫（列存在 + 代码引用的表必须有 DDL） |
 | R3 | `run_migration.js` 不报编号缺口，线上 `schema_migrations` 有幽灵版本时无告警 | 新增 `--verify`：列仓库编号缺口（允许）+ 告警「已应用但仓库无文件」的版本 |
 | R4 | `files.routes.v2.js` 四个端点被注册两次（Express 只命中后者），前者为旧实现 | 删除旧副本，保留含章节关联与 `in_pool` 复位的完整实现 |
@@ -496,3 +506,4 @@ T10 beforeunload keepalive、T11 AI 任务自动续跑、T12 持久化配额治�
 - 2026-12-18：**AI 出题链路收口与并发限流加固**——直连与任务链共用上下文/请求/响应格式层（R15）；补题共用默认提示词与响应格式，DeepSeek 补题同步要求对象包装；队列满与上游 429 在直连路由返回可识别 429，前端不再对 `retryable:false` 叠压重试（R17）。DoD 基线刷新为 server 319 例 / 54 文件、app 309 例 / 29 文件。
 - 2026-12-18：**数据同步并发首写加固**（R16）——`PUT` rev=1 原子 upsert、`PATCH` 首写冲突统一 409；DoD 基线同上。
 - 2026-12-18：**运行环境配置集中**——新增 `server/src/config/runtime.js`，统一读取 PORT/JWT_SECRET/CORS_ORIGIN/AUTO_ADMIN/QBAO_*/GEMINI_API_KEY；配置项均按调用时读取，测试可动态切换；DoD 基线刷新为 server 322 例 / 55 文件。
+- 2026-12-23 v3.44：**结构化题库与独立同步**——新增 `024_user_bank.sql` 拆出账号状态与题库表；题库按 qid/rid 稳定行存储，轮次仅引用 qid；新增 `/account`、`/bank` 分页读取/增量写入/删除墓碑/配额接口；客户端增加 `bankModel/bankSync`，题库与账号状态分开同步，保留 IndexedDB 离线题库缓存；旧 `user_data` 与新接口不桥接。细节见 [BANK.md](BANK.md)。DoD 基线刷新为 server 445 例 / 69 文件、app 387 例 / 36 文件（2026-12-23）。

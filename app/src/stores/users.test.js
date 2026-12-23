@@ -13,6 +13,7 @@ vi.mock('../services/usersApi', () => ({
   updateNotice: vi.fn(async () => ({ ok: true })),
   toggleNotice: vi.fn(async () => ({})),
   deleteNotice: vi.fn(async () => ({})),
+  reauth: vi.fn(async () => ({ ok: true })),
   getUsersApi: undefined,
 }))
 vi.mock('../services/filesApi', () => ({
@@ -114,6 +115,34 @@ describe('users store 核心流转 (P1.4)', () => {
     expect(usersApi.updateNotice).toHaveBeenCalledWith('n1', {
       content: '更新', type: 'update', duration: 4500, link: 'https://x.example', expire_at: '2099-01-01',
     })
+  })
+
+  it('敏感管理操作遇到 reauth_required：验证当前密码后只重试一次，成功后刷新', async () => {
+    const users = useUsersStore()
+    const ui = useUiStore()
+    const err = Object.assign(new Error('需要重新验证'), { code: 'reauth_required' })
+    usersApi.setUserBan.mockRejectedValueOnce(err).mockResolvedValueOnce({ ok: true, message: '已封禁' })
+    ui.openConfirm = vi.fn(async () => true)
+    ui.openPrompt = vi.fn(async () => 'Current-Pass-12345')
+    usersApi.reauth.mockResolvedValueOnce({ ok: true })
+    const ok = await users.toggleBan({ id: 7, role: 'user', isBanned: false, displayName: 'Bob' })
+    expect(ok).toBe(true)
+    expect(ui.openPrompt).toHaveBeenCalledTimes(1)
+    expect(usersApi.reauth).toHaveBeenCalledWith('Current-Pass-12345')
+    expect(usersApi.setUserBan).toHaveBeenCalledTimes(2)
+    expect(usersApi.setUserBan).toHaveBeenLastCalledWith(7, true)
+  })
+
+  it('取消重新验证时不再重试敏感操作', async () => {
+    const users = useUsersStore()
+    const ui = useUiStore()
+    usersApi.setUserBan.mockRejectedValueOnce(Object.assign(new Error('需要重新验证'), { code: 'reauth_required' }))
+    ui.openConfirm = vi.fn(async () => true)
+    ui.openPrompt = vi.fn(async () => null)
+    const ok = await users.toggleBan({ id: 7, role: 'user', isBanned: false, displayName: 'Bob' })
+    expect(ok).toBe(false)
+    expect(usersApi.setUserBan).toHaveBeenCalledTimes(1)
+    expect(usersApi.reauth).not.toHaveBeenCalled()
   })
 
   it('restoreFromText：migrate 后整体回档并修正当前科目/章节指针', () => {

@@ -3,9 +3,8 @@
 const request = require('supertest');
 const fs = require('fs');
 const path = require('path');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 const { pool } = require('../src/db');
 
 describe('files 路由参数校验', () => {

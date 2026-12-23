@@ -3,9 +3,9 @@
 const fs = require('fs');
 const path = require('path');
 const request = require('supertest');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken, testSession } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
+const { pool } = require('../src/db');
 
 const AVATAR_DIR = path.join(__dirname, '../..', 'uploads', 'avatars');
 
@@ -64,7 +64,7 @@ describe('users 路由参数校验', () => {
     expect(res.status).toBe(422);
   });
 
-  it('头像上传合法 data URL → 200 并返回 avatars/<id>.jpg，写盘文件随后清理', async () => {
+  it('头像上传合法 data URL → 200 并返回随机 webp 路径，写盘文件随后清理', async () => {
     // 1x1 红色像素 JPEG
     const base64 =
       '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a' +
@@ -72,12 +72,15 @@ describe('users 路由参数校验', () => {
       'AAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
     const dataUrl = 'data:image/jpeg;base64,' + base64;
     const uid = 987654321; // 专用测试用户 id，避免覆盖真实用户头像
-    const avatarFile = path.join(AVATAR_DIR, uid + '.jpg');
+    let storedUrl;
     const testToken = signToken(uid, 'user');
 
     installFakePool([
-      [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
-      [/UPDATE users SET avatar_url/, async () => ({ rows: [{ id: uid, avatar_url: 'avatars/' + uid + '.jpg' }] })],
+      [/SELECT avatar_url FROM users/, async () => ({ rows: [{ avatar_url: null }] })],
+      [/UPDATE users SET avatar_url/, async (_sql, params) => {
+        storedUrl = params[0];
+        return { rows: [{ id: uid, avatar_url: storedUrl }] };
+      }],
     ]);
 
     const res = await request(app)
@@ -86,7 +89,10 @@ describe('users 路由参数校验', () => {
       .send({ avatar: dataUrl });
 
     expect(res.status).toBe(200);
-    expect(res.body.user.avatarUrl).toBe('avatars/' + uid + '.jpg');
+    expect(storedUrl).toMatch(/^avatars\/[0-9a-f-]{36}\.webp$/);
+    expect(res.body.user.avatarUrl).toBe(storedUrl);
+    expect(storedUrl).not.toContain(String(uid));
+    const avatarFile = path.join(AVATAR_DIR, path.basename(storedUrl));
     expect(fs.existsSync(avatarFile)).toBe(true);
     // 测试头像文件清理（uploads/ 为运行时数据，不入库）
     try { fs.unlinkSync(avatarFile); } catch (_) {}
@@ -123,7 +129,7 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
     const res = await request(app)
       .put('/api/v1/users/3')
       .set('Authorization', 'Bearer ' + adminToken)
-      .send({ password: 'x123456' });
+      .send({ password: 'x1234567890' });
     expect(res.status).toBe(403);
     expect(res.body.error).toContain('管理员');
   });
@@ -156,10 +162,36 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
     expect(res.body.user.isBanned).toBe(true);
   });
 
-  it('被后台降级后，旧管理员 Token 立即只按普通用户处理 → 403', async () => {
+  it('管理列表只返回用户 DTO，数据库里的密码哈希/会话令牌等字段不会透出', async () => {
     installFakePool([
-      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'user', is_banned: false }] })],
+      [/SELECT COUNT\(\*\) FROM users/, async () => ({ rows: [{ count: '1' }] })],
+      [/SELECT id, username, display_name, role, created_at, avatar_url/, async () => ({
+        rows: [{
+          id: 5, username: 'carl', display_name: 'Carl', role: 'user',
+          created_at: null, avatar_url: null, last_login_at: null, last_active_at: null,
+          is_banned: false, storage_points: 0, is_online: false,
+          password_hash: 'scrypt$secret', token: 'qbs_secret', email: 'private@example.test',
+        }]
+      })],
     ]);
+    const res = await request(app)
+      .get('/api/v1/users')
+      .set('Authorization', 'Bearer ' + adminToken);
+    expect(res.status).toBe(200);
+    expect(res.body.users).toHaveLength(1);
+    const user = res.body.users[0];
+    expect(Object.keys(user).sort()).toEqual([
+      'avatarUrl', 'createdAt', 'displayName', 'id', 'isBanned', 'isOnline',
+      'lastActiveAt', 'lastLoginAt', 'role', 'storagePoints', 'username',
+    ]);
+    expect(JSON.stringify(res.body)).not.toContain('scrypt$');
+    expect(JSON.stringify(res.body)).not.toContain('qbs_secret');
+    expect(JSON.stringify(res.body)).not.toContain('private@example.test');
+  });
+
+  it('被后台降级后，旧管理员 Token 立即只按普通用户处理 → 403', async () => {
+    testSession(adminToken).role = 'user';
+    installFakePool([]);
     const res = await request(app)
       .get('/api/v1/users')
       .set('Authorization', 'Bearer ' + adminToken);
@@ -167,9 +199,10 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
   });
 
   it('被降级且封禁的旧管理员 Token 命中封禁检查 → 403', async () => {
-    installFakePool([
-      [/SELECT role, is_banned FROM users/, async () => ({ rows: [{ role: 'user', is_banned: true }] })],
-    ]);
+    const s = testSession(adminToken);
+    s.role = 'user';
+    s.is_banned = true;
+    installFakePool([]);
     const res = await request(app)
       .get('/api/v1/users')
       .set('Authorization', 'Bearer ' + adminToken);
@@ -177,10 +210,9 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
     expect(res.body.error).toContain('封禁');
   });
 
-  it('管理员角色校验数据库失败时拒绝访问 → 503', async () => {
-    installFakePool([
-      [/SELECT role, is_banned FROM users/, async () => { throw new Error('db down') }],
-    ]);
+  it('会话与用户状态查询失败时拒绝访问 → 503', async () => {
+    installFakePool([]);
+    pool.query = async () => { throw new Error('db down') };
     const res = await request(app)
       .get('/api/v1/users')
       .set('Authorization', 'Bearer ' + adminToken);
@@ -217,7 +249,23 @@ describe('管理员保护（防互害 / 防提权，2026-09）', () => {
     expect(res.status).toBe(200);
     expect(res.body.user.role).toBe('user');
     expect(auditParams[1]).toBe('user.role_demote');
-    expect(JSON.parse(auditParams[4])).toEqual({ username: 'root', fromRole: 'admin', toRole: 'user' });
+    expect(JSON.parse(auditParams[4])).toEqual({ username: 'root', fromRole: 'admin', toRole: 'user', sessionsRevoked: true });
+  });
+
+  it('敏感操作没有近期重新验证 → 403 reauth_required，并记录被拒绝的尝试', async () => {
+    let deniedAudit;
+    installFakePool([
+      [/INSERT INTO admin_audit_log/, async (sql, params) => { deniedAudit = params; return { rows: [] } }],
+    ]);
+    const freshButNotElevated = signToken(9, 'admin', { reauthenticated: false });
+    const res = await request(app)
+      .patch('/api/v1/users/5/ban')
+      .set('Authorization', 'Bearer ' + freshButNotElevated)
+      .send({ banned: true });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('reauth_required');
+    expect(deniedAudit[1]).toBe('security.reauth_required');
+    expect(deniedAudit[4]).toContain('user.ban');
   });
 
   it('重置普通用户密码会写操作记录，但日志不包含新密码或哈希', async () => {

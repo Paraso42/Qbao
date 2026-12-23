@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import {
   getToken, getStoredUser, setToken, setStoredUser, clearStoredAuth,
   pinToken, unpinToken,
-  apiLogin, apiRegister
+  apiLogin, apiRegister, apiLogout
 } from '../services/api'
 import { getStateOwnerUid, hadAnonymousMutations } from '../services/persistence'
 import { setAccountSwitching } from '../services/sync'
@@ -59,12 +59,15 @@ export const useUserStore = defineStore('user', {
       this.applyAuth(data)
       return data
     },
-    logout() {
+    async logout(options = {}) {
+      const token = this.token
       this.token = null
       this.user = null
       this.isOnline = false
       unpinToken()
       clearStoredAuth()
+      // 先清本地，保证弱网/离线也能立即退出；随后尽力撤销服务器会话。
+      return await apiLogout(token, !!(options && options.all))
     },
     isAdmin() {
       return !!(this.user && this.user.role === 'admin')

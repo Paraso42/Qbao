@@ -10,9 +10,8 @@
 const request = require('supertest');
 const fs = require('fs');
 const path = require('path');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 
 const CHAT_UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads', 'chat');
 const ISSUE_UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads', 'issues');
@@ -81,7 +80,7 @@ describe('上传通道安全（T2）', () => {
     expect(res.status).toBe(200);
     expect(res.body.url).toMatch(/^\/api\/v1\/chat\/files\/chat_/);
     // P0-1：上传响应必须带短时效签名 ticket（图片以 <img src> 渲染，带不了 Authorization 头）
-    expect(res.body.url).toMatch(/\?t=\d+\.[A-Za-z0-9_-]+$/);
+    expect(res.body.url).toMatch(/\?t=v2\.\d+\.[A-Za-z0-9-]+\.[A-Za-z0-9_-]+$/);
     track(path.join(CHAT_UPLOAD_DIR, path.basename(res.body.url.split('?')[0])));
   });
 
@@ -115,7 +114,7 @@ describe('上传通道安全（T2）', () => {
       .attach('image', png, 'ok.png');
     expect(res.status).toBe(200);
     expect(res.body.url).toMatch(/^\/api\/v1\/issues\/images\/issue_/);
-    expect(res.body.url).toMatch(/\?t=\d+\.[A-Za-z0-9_-]+$/);
+    expect(res.body.url).toMatch(/\?t=v2\.\d+\.[A-Za-z0-9-]+\.[A-Za-z0-9_-]+$/);
     track(path.join(ISSUE_UPLOAD_DIR, path.basename(res.body.url.split('?')[0])));
   });
 

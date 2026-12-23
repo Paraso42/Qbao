@@ -87,9 +87,10 @@ const navItems = computed(() => {
 async function onLogout() {
   const ok = await ui.openConfirm('退出登录', '确定退出登录？数据将保留在本地。', '退出')
   if (!ok) return
-  user.logout()
+  const revoked = await user.logout()
   ui.closeUserCenter()
-  ui.toast('已退出登录', 'info')
+  if (revoked) ui.toast('已退出登录', 'info')
+  else ui.toast('已在本机退出，但未能通知服务器撤销登录会话', 'err', 6000)
 }
 
 // 打开时回到账号 tab（同 legacy 每次打开默认账号页）

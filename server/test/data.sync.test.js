@@ -1,9 +1,8 @@
 'use strict';
 
 const request = require('supertest');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 
 describe('data 同步（rev 乐观锁）', () => {
   const app = createApp();
@@ -129,14 +128,20 @@ describe('data 同步（rev 乐观锁）', () => {
     expect(res.body.rev).toBe(1);
   });
 
-  it('缺少 state_json → 422（校验先于鉴权）', async () => {
-    const res = await request(app).put('/api/v1/data').send({ rev: 1 });
+  it('缺少 state_json → 422（先有会话再校验参数）', async () => {
+    const res = await request(app)
+      .put('/api/v1/data')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ rev: 1 });
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('state_json');
   });
 
   it('PATCH 缺 section → 422', async () => {
-    const res = await request(app).patch('/api/v1/data/section').send({ data: { a: 1 } });
+    const res = await request(app)
+      .patch('/api/v1/data/section')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ data: { a: 1 } });
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('section');
   });

@@ -4,8 +4,8 @@
 // ============================================================
 import { fetchWithAuth, apiHandle } from './api'
 
-// 头像 base64 dataURL 上限 5MB（服务端同样校验，客户端先拦）
-const MAX_AVATAR_BYTES = 5 * 1024 * 1024
+// 头像 base64 dataURL 上限 1MB（服务端解码后同样按 1MB 校验并重新编码）
+const MAX_AVATAR_BYTES = 1024 * 1024
 
 // 近似计算 base64 dataURL 的实际字节数（去掉 data:...;base64, 前缀）
 function _base64Bytes(dataUrl) {
@@ -28,8 +28,13 @@ export async function updateMe(body) {
 // PUT /users/me/avatar  { avatar: dataURL }
 export async function uploadAvatar(dataUrl) {
   if (typeof dataUrl !== 'string' || dataUrl.indexOf('data:') !== 0) throw new Error('头像数据无效')
-  if (_base64Bytes(dataUrl) > MAX_AVATAR_BYTES) throw new Error('头像图片不能超过 5MB')
+  if (_base64Bytes(dataUrl) > MAX_AVATAR_BYTES) throw new Error('头像图片不能超过 1MB')
   return apiHandle(await fetchWithAuth('/users/me/avatar', { method: 'PUT', body: JSON.stringify({ avatar: dataUrl }) }), '头像上传失败')
+}
+
+// POST /auth/reauth — 敏感管理操作前重新验证当前密码（10 分钟有效）
+export async function reauth(password) {
+  return apiHandle(await fetchWithAuth('/auth/reauth', { method: 'POST', body: JSON.stringify({ password }) }), '验证失败')
 }
 
 // GET /users?search=&role=&page=&limit=

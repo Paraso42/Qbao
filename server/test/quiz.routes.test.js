@@ -1,9 +1,8 @@
 'use strict';
 
 const request = require('supertest');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 
 describe('quiz 路由校验与错误', () => {
   const app = createApp();
@@ -16,24 +15,34 @@ describe('quiz 路由校验与错误', () => {
   });
 
   it('提交会话缺 chapterId → 422', async () => {
-    const res = await request(app).post('/api/v1/quiz/session').send({ questions: [] });
+    const res = await request(app)
+      .post('/api/v1/quiz/session')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ questions: [] });
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('chapterId');
   });
 
   it('非法 status → 422', async () => {
-    const res = await request(app).post('/api/v1/quiz/session').send({ chapterId: 'ch1', status: 'done' });
+    const res = await request(app)
+      .post('/api/v1/quiz/session')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ chapterId: 'ch1', status: 'done' });
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('status');
   });
 
   it('列表 status 参数非法 → 422', async () => {
-    const res = await request(app).get('/api/v1/quiz/sessions?status=done');
+    const res = await request(app)
+      .get('/api/v1/quiz/sessions?status=done')
+      .set('Authorization', 'Bearer ' + token);
     expect(res.status).toBe(422);
   });
 
   it('会话 id 非数字 → 422', async () => {
-    const res = await request(app).get('/api/v1/quiz/session/abc');
+    const res = await request(app)
+      .get('/api/v1/quiz/session/abc')
+      .set('Authorization', 'Bearer ' + token);
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('id');
   });

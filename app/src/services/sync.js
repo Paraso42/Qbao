@@ -185,9 +185,94 @@ function mergeChapter(localCh, cloudCh, tombSigs) {
   return out
 }
 
+// 账号状态（/account）不保存题库大字段；题库由 bankSync 独立同步。
+export function stripBankForAccount(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return state
+  const out = { ...state }
+  const chapters = (state.chapters && typeof state.chapters === 'object') ? state.chapters : {}
+  const cleanChapters = {}
+  Object.keys(chapters).forEach((cid) => {
+    const ch = chapters[cid]
+    if (!ch || typeof ch !== 'object' || Array.isArray(ch)) {
+      cleanChapters[cid] = ch
+      return
+    }
+    const clean = {}
+    Object.keys(ch).forEach((k) => {
+      if (k !== 'questions' && k !== 'userAnswers' && k !== 'quizSets' && k !== 'importBackups') clean[k] = ch[k]
+    })
+    cleanChapters[cid] = clean
+  })
+  out.chapters = cleanChapters
+  // 流式 AI 任务可能持有 ch.quizSets 中某个轮次的引用；它的真实题目在题库接口，
+  // 不能在账号状态里再传一份。传输/合并副本去掉引用，本地仍保留。
+  if (Array.isArray(state.aiTaskQueue)) {
+    out.aiTaskQueue = state.aiTaskQueue.map((task) => {
+      if (!task || typeof task !== 'object' || Array.isArray(task)) return task
+      const clean = { ...task }
+      delete clean.streamSetRef
+      delete clean._ssr
+      return clean
+    })
+  }
+  return out
+}
+
+/**
+ * 账号状态合并：只合并题目之外的内容，保留本地题库（由独立的 bankSync 负责）。
+ * 否则账号全量合并会以空题库覆盖本地、或在推送时把整库带上云端。
+ */
+export function mergeAccountStates(localState, cloudState) {
+  const local = stripBankForAccount(localState)
+  const cloud = stripBankForAccount(cloudState)
+  const result = mergeStates(local, cloud)
+  const merged = result.state
+  const localChapters = (localState && localState.chapters) || {}
+  if (merged && merged.chapters && typeof merged.chapters === 'object') {
+    Object.keys(localChapters).forEach((cid) => {
+      const localCh = localChapters[cid]
+      const target = merged.chapters[cid]
+      if (!localCh || typeof localCh !== 'object' || !target) return
+      if (Array.isArray(localCh.questions)) target.questions = localCh.questions
+      if (Array.isArray(localCh.userAnswers)) target.userAnswers = localCh.userAnswers
+      if (Array.isArray(localCh.quizSets)) target.quizSets = localCh.quizSets
+      // 导入替换时生成的本地隐藏备份不属于云端账号状态，保留在本机，不随同步传输。
+      if (Array.isArray(localCh.importBackups)) target.importBackups = localCh.importBackups
+    })
+  }
+  // 活跃流式任务的轮次引用也只属于本机；合并结果重新挂回，避免答题流中断。
+  if (Array.isArray(localState && localState.aiTaskQueue) && Array.isArray(merged && merged.aiTaskQueue)) {
+    const refs = new Map()
+    localState.aiTaskQueue.forEach((t) => {
+      if (t && t.id && t.streamSetRef) refs.set(t.id, t.streamSetRef)
+    })
+    merged.aiTaskQueue.forEach((t) => {
+      if (t && t.id && refs.has(t.id)) t.streamSetRef = refs.get(t.id)
+    })
+  }
+  return result
+}
+
+function mergeTombstoneIds(cloudList, localList) {
+  const out = []
+  const seen = new Set()
+  ;[...(Array.isArray(cloudList) ? cloudList : []), ...(Array.isArray(localList) ? localList : [])].forEach((id) => {
+    if (typeof id !== 'string' || !id || seen.has(id)) return
+    seen.add(id)
+    out.push(id)
+  })
+  return out.slice(-2000)
+}
+
 export function mergeStates(localState, cloudState) {
   const m = JSON.parse(JSON.stringify(cloudState || {}))
   const L = localState || {}
+  const deletedChapterIds = mergeTombstoneIds(m.deletedChapterIds, L.deletedChapterIds)
+  const deletedSubjectIds = mergeTombstoneIds(m.deletedSubjectIds, L.deletedSubjectIds)
+  if (deletedChapterIds.length > 0) m.deletedChapterIds = deletedChapterIds
+  else delete m.deletedChapterIds
+  if (deletedSubjectIds.length > 0) m.deletedSubjectIds = deletedSubjectIds
+  else delete m.deletedSubjectIds
   ;['currentSubjectId', 'currentChapterId', 'currentExamId', 'lastScreen', 'darkMode',
     'aiConfig', 'settings', 'userSettings', 'notices'].forEach(function (k) {
     if (typeof L[k] !== 'undefined' && L[k] !== null) m[k] = L[k]
@@ -267,6 +352,41 @@ export function mergeStates(localState, cloudState) {
       }
     })
     m.chapters = c
+  }
+  // 删除墓碑优先于并集：被任何一端删除的章节/科目，其他设备必须同步移除。
+  if (deletedChapterIds.length > 0 || deletedSubjectIds.length > 0) {
+    const chapterKeep = new Set(deletedChapterIds)
+    if (m.chapters) {
+      Object.keys(m.chapters).forEach((id) => {
+        if (chapterKeep.has(id)) delete m.chapters[id]
+      })
+    }
+    if (m.subjects) {
+      if (deletedSubjectIds.length > 0) {
+        const subjectKeep = new Set(deletedSubjectIds)
+        Object.keys(m.subjects).forEach((id) => { if (subjectKeep.has(id)) delete m.subjects[id] })
+      }
+      // chapterIds 只保留真实存在且未被墓碑删除的章节，避免当前章节/侧栏出现死引用。
+      Object.keys(m.subjects).forEach((sid) => {
+        const s = m.subjects[sid]
+        if (!s || !Array.isArray(s.chapterIds)) return
+        s.chapterIds = s.chapterIds.filter((cid) => m.chapters && m.chapters[cid] && !chapterKeep.has(cid))
+      })
+    }
+    if (Array.isArray(m.subjectOrder)) {
+      m.subjectOrder = m.subjectOrder.filter((sid) => m.subjects && m.subjects[sid])
+    }
+    if (!m.currentSubjectId || !m.subjects || !m.subjects[m.currentSubjectId]) {
+      m.currentSubjectId = (m.subjectOrder && m.subjectOrder[0])
+        || (m.subjects && Object.keys(m.subjects)[0])
+        || null
+    }
+    if (!m.currentChapterId || !m.chapters || !m.chapters[m.currentChapterId]) {
+      const currentSubject = m.subjects && m.subjects[m.currentSubjectId]
+      m.currentChapterId = (currentSubject && Array.isArray(currentSubject.chapterIds) && currentSubject.chapterIds[0])
+        || (m.chapters && Object.keys(m.chapters)[0])
+        || null
+    }
   }
   if (Array.isArray(L.history) && Array.isArray(m.history)) {
     const have = {}
@@ -381,12 +501,12 @@ export function createSyncEngine(ctx) {
     if (!canSync()) return { changed: false, addedCount: 0 }
     if (!ctx.isOnline() || !effectiveToken()) return { changed: false, addedCount: 0 }
     try {
-      const res = await fetchWithAuth('/data')
+      const res = await fetchWithAuth('/account')
       if (!res || !res.ok) return { changed: false, addedCount: 0 }
       const cloud = await res.json().catch(() => null)
       if (!cloud || !cloud.state_json) return { changed: false, addedCount: 0 }
       const cloudState = migrateState(cloud.state_json)
-      const mergedRes = mergeStates(ctx.getState(), cloudState)
+      const mergedRes = mergeAccountStates(ctx.getState(), cloudState)
       const merged = mergedRes.state
       if (typeof cloud.rev === 'number' && cloud.rev > 0) _syncRev = cloud.rev
       let changed = false
@@ -398,7 +518,7 @@ export function createSyncEngine(ctx) {
         persistMergedState(merged)
         _lastPullAt = Date.now()
         if (mergedRes.conflictAddedCount > 0 && ctx.notify) {
-          ctx.notify('已从云端同步其他设备新增的 ' + mergedRes.conflictAddedCount + ' 道题目')
+          ctx.notify('已从云端同步其他设备新增的 ' + mergedRes.conflictAddedCount + ' 项账号内容')
         }
         if (typeof ctx.onMerged === 'function') { try { ctx.onMerged() } catch (e) {} }
         return { changed: true, addedCount: mergedRes.conflictAddedCount }
@@ -415,7 +535,7 @@ export function createSyncEngine(ctx) {
     let pushJson = null
     try {
       stripAiSecretsFromState(ctx.getState())
-      pushJson = JSON.stringify(ctx.getState())
+      pushJson = JSON.stringify(stripBankForAccount(ctx.getState()))
     } catch (e) { pushJson = null }
     return {
       pushJson,
@@ -430,7 +550,7 @@ export function createSyncEngine(ctx) {
       const payload = (typeof _syncRev === 'number' && _syncRev > 0)
         ? '{"state_json":' + pushJson + ',"rev":' + _syncRev + '}'
         : '{"state_json":' + pushJson + '}'
-      const res = await fetchWithAuth('/data', { method: 'PUT', body: payload })
+      const res = await fetchWithAuth('/account', { method: 'PUT', body: payload })
       if (!res) return { unauthorized: true } // 401 → 已登出
       if (res.ok) {
         const data = await res.json().catch(() => ({}))
@@ -453,11 +573,11 @@ export function createSyncEngine(ctx) {
     _syncInFlight = true
     updateStatus()
     try {
-      // 推送前先校验云端版本（轻量 /data/rev）：云端有其他端新写入才拉全量合并，
+      // 推送前先校验云端版本（轻量 /account/rev）：云端有其他端新写入才拉全量合并，
       // 杜绝"旧状态带最新 rev 直接覆盖云端"导致的数据丢失，同时避免每次全量传输。
       let cloudRev = null
       try {
-        const revRes = await fetchWithAuth('/data/rev')
+        const revRes = await fetchWithAuth('/account/rev')
         if (revRes && revRes.ok) {
           const r = await revRes.json().catch(() => null)
           if (r && typeof r.rev === 'number' && r.rev > 0) cloudRev = r.rev
@@ -484,22 +604,19 @@ export function createSyncEngine(ctx) {
       if (out.unauthorized) { updateStatus(); return } // 已登出，pending 由登出流程清理
       if (out.conflict) {
         console.warn('[sync] 409 conflict, merging with cloud')
-        const cur = await fetchWithAuth('/data')
+        const cur = await fetchWithAuth('/account')
         if (cur && cur.ok) {
           const cloud = await cur.json().catch(() => null)
           if (cloud && cloud.state_json) {
-            const mergedRes = mergeStates(ctx.getState(), migrateState(cloud.state_json))
+            // 账号冲突只合并题库之外的字段；题目由 bankSync 独立合并，绝不能在这里整库覆盖。
+            const mergedRes = mergeAccountStates(ctx.getState(), migrateState(cloud.state_json))
             const merged = mergedRes.state
             ctx.replaceState(merged)
             persistMergedState(merged)
             if (typeof cloud.rev === 'number') _syncRev = cloud.rev
             if (typeof ctx.onMerged === 'function') { try { ctx.onMerged() } catch (e) {} }
             if (ctx.notify) {
-              if (mergedRes.conflictAddedCount > 0) {
-                ctx.notify('检测到其他设备同时出题，已合并双方题目（新增 ' + mergedRes.conflictAddedCount + ' 题）')
-              } else {
-                ctx.notify('检测到其他设备的数据，已自动合并')
-              }
+              ctx.notify('检测到其他设备的账号数据，已自动合并')
             }
           }
           // 合并后以最新 rev 重推（内容已并入云端数据）
@@ -513,7 +630,7 @@ export function createSyncEngine(ctx) {
         scheduleSyncRetry()
         return
       }
-      console.error('[sync] PUT /data failed:', out.status)
+      console.error('[sync] PUT /account failed:', out.status)
       setSyncPending(true)
       scheduleSyncRetry()
     } catch (e) {
@@ -555,9 +672,9 @@ export function createSyncEngine(ctx) {
     if (!canSync()) return
     if (_syncInFlight || !ctx.isOnline() || !effectiveToken()) return
     try {
-      const res = await fetchWithAuth('/data/rev')
+      const res = await fetchWithAuth('/account/rev')
       if (!res || !res.ok) {
-        // 旧服务器无 /data/rev 接口 → 退化为全量拉取合并
+        // 旧服务器无 /account/rev 接口 → 退化为全量拉取合并
         if (res && res.status === 404) await pullAndMerge()
         return
       }
@@ -608,7 +725,7 @@ export function createSyncEngine(ctx) {
         const payload = (typeof _syncRev === 'number' && _syncRev > 0)
           ? '{"state_json":' + pp.pushJson + ',"rev":' + _syncRev + '}'
           : '{"state_json":' + pp.pushJson + '}'
-        fetchWithAuth('/data', { method: 'PUT', body: payload, keepalive: true }).catch(() => {})
+        fetchWithAuth('/account', { method: 'PUT', body: payload, keepalive: true }).catch(() => {})
       } catch (e) { /* best-effort */ }
     }
     window.addEventListener('beforeunload', flushOnUnload)

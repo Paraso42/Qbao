@@ -360,13 +360,42 @@ export const useUsersStore = defineStore('users', () => {
   function setRoleFilter(r) { roleFilter.value = r; page.value = 1; loadUsers() }
   function setPage(p) { page.value = p; loadUsers() }
 
+  // 敏感管理操作：后端会要求本会话在 10 分钟内验证过当前密码。遇到
+  // reauth_required 时弹一次密码框，验证成功后只重试这一次。
+  async function promptReauth() {
+    const password = await ui.openPrompt('重新验证当前密码', '', {
+      password: true,
+      message: '该操作需要确认当前密码。验证成功后 10 分钟内无需再次输入。'
+    })
+    if (password === null) return false
+    if (!password) { ui.toast('请输入当前密码', 'err'); return false }
+    try {
+      await usersApi.reauth(password)
+      return true
+    } catch (e) {
+      ui.toast((e && e.code === 'password_incorrect' ? '当前密码错误' : '验证失败') + (e && e.message ? '：' + e.message : ''), 'err')
+      return false
+    }
+  }
+
+  async function withRecentAuth(task) {
+    try {
+      return await task()
+    } catch (e) {
+      if (!e || e.code !== 'reauth_required') throw e
+      if (!(await promptReauth())) return undefined
+      return await task()
+    }
+  }
+
   async function toggleBan(u) {
     if (u.role === 'admin') { ui.toast('管理员账号受保护，不可被封禁（防管理员互害）', 'err'); return false }
     const action = u.isBanned ? '解封' : '封禁'
     const ok = await ui.openConfirm('确认' + action, '确定要' + action + '用户 ' + (u.displayName || u.username) + ' 吗？', action)
     if (!ok) return false
     try {
-      const res = await usersApi.setUserBan(u.id, !u.isBanned)
+      const res = await withRecentAuth(() => usersApi.setUserBan(u.id, !u.isBanned))
+      if (res === undefined) return false
       await loadUsers()
       ui.toast((res && res.message) || ('已' + action), 'ok')
       return true
@@ -378,7 +407,8 @@ export const useUsersStore = defineStore('users', () => {
 
   async function resetPassword(uid, password) {
     try {
-      await usersApi.updateUser(uid, { password })
+      const res = await withRecentAuth(() => usersApi.updateUser(uid, { password }))
+      if (res === undefined) return false
       ui.toast('密码已重置', 'ok')
       return true
     } catch (e) {

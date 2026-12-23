@@ -4,9 +4,8 @@
 // 注：调整接口内部使用 pool.connect 独立事务，此处通过临时替换 connect 模拟。
 
 const request = require('supertest');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 const { pool } = require('../src/db');
 
 const LEDGER_ROW = {

@@ -7,6 +7,7 @@ import { useUserStore } from '../stores/user'
 import { useSyncStore } from '../stores/sync'
 import { useUiStore } from '../stores/ui'
 import { createSyncEngine } from '../services/sync'
+import { createBankSyncEngine } from '../services/bankSync'
 import { setPersistWarningHook, hydrateState, setStateSource, flushBigFieldsNow, getStateOwnerUid, isAccountStorageCrossChange } from '../services/persistence'
 import { getToken, pinToken, setAuthStaleHook } from '../services/api'
 import { setAccountSwitching } from '../services/sync'
@@ -16,8 +17,10 @@ import { useAiStore } from '../stores/ai'
 import { applyFontSizes } from './fontSizes'
 
 let engine = null
+let bankEngine = null
 
 export function getSyncEngine() { return engine }
+export function getBankSyncEngine() { return bankEngine }
 
 export function initApp(pinia) {
   const data = useDataStore(pinia)
@@ -49,7 +52,25 @@ export function initApp(pinia) {
     // 未完成的任务继续执行（修复“出题中途刷新后永远卡在排队”）
     onMerged: () => { if (aiStoreRef) { try { aiStoreRef.reconcileQueue() } catch (e) { console.warn('[boot] reconcileQueue failed:', e && e.message) } } }
   })
-  data.setSyncHook(() => engine.scheduleSync())
+  bankEngine = createBankSyncEngine({
+    getState: () => data.state,
+    isOnline: () => user.isOnline,
+    accountId: () => getStateOwnerUid(),
+    notify: (msg, level, ms) => ui.toast(msg, level || 'info', ms || 5000),
+    onStatus: (s) => syncStore.setBankStatus(s),
+    onOverview: (o) => syncStore.setBankOverview(o),
+    onQuota: (data) => {
+      if (data && data.usage) syncStore.setBankOverview({
+        ...(syncStore.bank.overview || {}),
+        ...data.usage,
+        limits: data.limits || (syncStore.bank.overview && syncStore.bank.overview.limits),
+      })
+    },
+  })
+  data.setSyncHook(() => {
+    engine.scheduleSync()
+    bankEngine.scheduleSync()
+  })
 
   syncStore.setOnline(user.isOnline)
 
@@ -73,7 +94,10 @@ export function initApp(pinia) {
         ui.toast('云端数据恢复失败，已暂停同步以避免覆盖，请刷新重试', 'err', 10000)
       }).finally(() => {
         engine.setSyncingReady(true)
-        if (user.isOnline) engine.resumePendingSync()
+        if (user.isOnline) {
+          engine.resumePendingSync()
+          bankEngine.resumePendingSync()
+        }
         // 刷新后直接处于章节页而非切章进入 → 也恢复该章服务端进行中的答题会话
         if (user.isOnline) quiz.restoreQuizFromServer(false)
       })
@@ -84,7 +108,10 @@ export function initApp(pinia) {
     if (online) {
       engine.setSyncingReady(true)
       // P1.3：登录账号变化后重载该账号的 AI Key（桌面端按 uid 分账号加密存储）
-      initSecureKeyStore().catch(() => {}).then(() => restoreFromCloud().then(() => engine.resumePendingSync()))
+      initSecureKeyStore().catch(() => {}).then(() => restoreFromCloud().then(() => {
+        engine.resumePendingSync()
+        bankEngine.resumePendingSync()
+      }))
     }
   })
 
@@ -93,6 +120,9 @@ export function initApp(pinia) {
   engine.bindVisibilityLifecycle()
   // T10: 页面关闭前 keepalive 尽力推送未同步数据
   engine.bindUnloadKeepalive()
+  // 题库独立轮询/前台拉取：账号版本号变化不再触发整库读取。
+  bankEngine.startPolling(20000)
+  bankEngine.bindLifecycle()
 
   // 答题引擎：页面生命周期同步（beforeunload/visibilitychange）
   const quiz = useQuizStore(pinia)
@@ -132,8 +162,19 @@ export function initApp(pinia) {
 // 修复：旧逻辑仅在本地无缓存时恢复，导致"桌面端生成 → 网页端本地缓存旧 → 永不显示"。
 async function restoreFromCloud() {
   const user = useUserStore()
+  const syncStore = useSyncStore()
+  const ui = useUiStore()
   if (!user.isOnline || !getToken()) return
   await engine.pullAndMerge()
+  // 账号状态已经就绪后再初始化题库；题库失败不阻塞账号同步，但界面要可见。
+  try {
+    const ok = await bankEngine.initialize()
+    if (!ok) syncStore.setBankStatus({ initialized: false, lastError: '题库尚未同步' })
+  } catch (e) {
+    console.error('[boot] 云端题库恢复失败:', e)
+    syncStore.setBankStatus({ initialized: false, lastError: (e && e.message) || '题库同步失败' })
+    ui.toast('题库恢复失败，本次答题仍使用本地缓存；联网后会自动重试', 'err', 10000)
+  }
 }
 
 function applyDarkMode() {

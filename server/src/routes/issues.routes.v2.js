@@ -273,7 +273,7 @@ module.exports = function (app) {
     if (!req.file) throw new ApiError(422, '请选择图片文件');
     // T2：magic bytes 二次校验（fileFilter 只拦扩展名，此处验真实内容）
     await validateIssueImage(req.file);
-    res.json({ url: signUrl('/api/v1/issues/images/' + req.file.filename), name: req.file.originalname, size: req.file.size });
+    res.json({ url: signUrl('/api/v1/issues/images/' + req.file.filename, req.sessionId), name: req.file.originalname, size: req.file.size });
   }));
 
   // 鉴权：Bearer 头 或 短时效签名 ticket（工单图片场景）。
@@ -333,7 +333,7 @@ module.exports = function (app) {
        ORDER BY im.created_at ASC`,
       [id]
     );
-    issue.messages = sanitizeMessageRows(msgResult.rows);
+    issue.messages = sanitizeMessageRows(msgResult.rows, req.sessionId);
 
     if (req.userRole === 'admin') {
       await pool.query('UPDATE issues SET has_new_for_admin = false WHERE id = $1', [id]);
@@ -372,7 +372,7 @@ module.exports = function (app) {
       await pool.query('UPDATE issues SET has_new_for_admin = true, updated_at = now() WHERE id = $1', [id]);
     }
 
-    res.status(201).json(sanitizeMessageRows(msgResult.rows)[0]);
+    res.status(201).json(sanitizeMessageRows(msgResult.rows, req.sessionId)[0]);
   }));
 
   app.patch('/api/v1/issues/:id/status', validate({ params: issueIdParamsSchema, body: issueStatusSchema }), requireAuth, asyncHandler(async (req, res) => {

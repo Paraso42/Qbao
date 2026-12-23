@@ -8,6 +8,8 @@ const { pool } = require('./src/db');
 const { notFoundHandler, errorHandler } = require('./src/lib/errorHandler');
 const { isMediaRequest } = require('./src/lib/mediaLimits');
 const { MEDIA_DOWNLOAD_MAX_PER_MIN } = require('./src/config/files');
+const { requireApiSession } = require('./src/middleware');
+const { enforceJsonArrayLimit } = require('./src/lib/bodyLimits');
 const runtime = require('./src/config/runtime');
 
 // 组装 Express 应用（不监听端口）：server.js 启动进程与 supertest 测试共用。
@@ -15,13 +17,16 @@ function createApp() {
   const app = express();
 
   app.set('trust proxy', 1);
-  // CORS 白名单：同源请求与桌面端 file://（Origin: null）放行；
-  // 其余来源需匹配 CORS_ORIGIN 环境变量（逗号分隔）。同源请求无需 ACAO 头，不受影响。
+  // CORS 白名单：同源请求与已发布桌面端的新协议来源放行。旧桌面端以
+  // file:// 加载，浏览器会发送 Origin: null；它只由部署方在过渡窗口显式
+  // 开启，完成强制更新后必须关闭。
   const corsWhitelist = runtime.corsOrigins();
+  const firstPartyOrigins = ['qbao-app://app'];
   app.use(cors({
     origin: function (origin, cb) {
-      if (!origin || origin === 'null') return cb(null, true);
-      if (corsWhitelist.includes(origin)) return cb(null, true);
+      if (!origin) return cb(null, true);
+      if (origin === 'null') return cb(null, runtime.allowLegacyNullOrigin());
+      if (firstPartyOrigins.includes(origin) || corsWhitelist.includes(origin)) return cb(null, true);
       cb(null, false);
     }
   }));
@@ -54,6 +59,20 @@ function createApp() {
   app.use('/api/v1/chat/files', mediaLimiter);
   app.use('/api/v1/issues/images', mediaLimiter);
 
+  app.use('/api/v1', (req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    // 认证、用户资料、管理员数据不进入浏览器或中间代理缓存；媒体与下载有
+    // 各自的缓存策略，不在这里覆盖。
+    if (!/^\/api\/v1\/(chat\/files|issues\/images|desktop|apps)\//.test(req.originalUrl || req.url)) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    next();
+  });
+  app.use(requireApiSession);
+  app.use(enforceJsonArrayLimit);
+
   // 两个健康检查入口共用同一实现：Caddy 反代（/api → :3000）与直连探活
   // 的返回契约必须一致，避免以后只改一处造成巡检结果漂移。
   async function healthHandler(req, res) {
@@ -69,6 +88,8 @@ function createApp() {
 
   require('./src/routes/auth.routes')(app);
   require('./src/routes/data.routes')(app);
+  require('./src/routes/account.routes')(app);
+  require('./src/routes/bank.routes')(app);
   require('./src/routes/backup.routes.v2')(app);
   require('./src/routes/ai.routes')(app);
   require('./src/routes/aiTasks.routes')(app);

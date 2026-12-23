@@ -33,7 +33,7 @@
         <label class="lg-label">显示名称</label>
         <input v-model="regForm.displayName" class="input" type="text" placeholder="可选" autocomplete="nickname">
         <label class="lg-label">密码</label>
-        <input v-model="regForm.password" class="input" type="password" placeholder="至少 6 个字符" autocomplete="new-password">
+        <input v-model="regForm.password" class="input" type="password" placeholder="10–128 个字符" autocomplete="new-password">
         <label class="lg-label">确认密码</label>
         <input v-model="regForm.password2" class="input" type="password" placeholder="再次输入密码" autocomplete="new-password">
         <p v-if="error" class="lg-error">{{ error }}</p>
@@ -81,7 +81,13 @@ async function doRegister() {
   error.value = ''
   if (!regForm.username.trim()) { error.value = '请输入用户名'; return }
   if (regForm.username.trim().length < 3) { error.value = '用户名至少 3 个字符'; return }
-  if (regForm.password.length < 6) { error.value = '密码至少 6 位'; return }
+  const normalizedPw = regForm.password.normalize('NFKC')
+  const pwLength = Array.from(normalizedPw).length
+  if (pwLength < 10) { error.value = '密码至少 10 个字符'; return }
+  if (pwLength > 128) { error.value = '密码最多 128 个字符'; return }
+  if (normalizedPw.toLowerCase() === regForm.username.trim().normalize('NFKC').toLowerCase()) {
+    error.value = '密码不能与用户名相同'; return
+  }
   if (regForm.password !== regForm.password2) { error.value = '两次输入的密码不一致'; return }
   busy.value = true
   try {

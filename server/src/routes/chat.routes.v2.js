@@ -584,7 +584,7 @@ module.exports = function (app) {
     params.push(limit);
 
     const result = await pool.query(query, params);
-    res.json({ messages: sanitizeMessageRows(result.rows.reverse()) });
+    res.json({ messages: sanitizeMessageRows(result.rows.reverse(), req.sessionId) });
   }));
 
   app.post('/api/v1/chat/rooms/:roomId/messages', validate({ params: chatIdParamsSchema, body: sendMessageSchema }), requireAuth, asyncHandler(async (req, res) => {
@@ -648,7 +648,7 @@ module.exports = function (app) {
     const msg = result.rows[0];
     msg.sender_name = userResult.rows[0] ? userResult.rows[0].display_name : '';
     msg.sender_username = userResult.rows[0] ? userResult.rows[0].username : '';
-    sanitizeMessageRows([msg]);
+    sanitizeMessageRows([msg], req.sessionId);
 
     res.status(201).json({ message: msg });
   }));
@@ -702,7 +702,7 @@ module.exports = function (app) {
     });
 
     res.json({
-      url: signUrl('/api/v1/chat/files/' + main.filename),
+      url: signUrl('/api/v1/chat/files/' + main.filename, req.sessionId),
       name: main.originalname,
       size: main.size,
       mimeType: main.mimetype,

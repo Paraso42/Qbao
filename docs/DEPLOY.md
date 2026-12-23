@@ -26,7 +26,7 @@
 
 ## 2. 环境要求
 
-- Node.js ≥ 18（线上实测 v26.x）、PostgreSQL ≥ 13（线上 14）、Caddy 2（自动 HTTPS；自托管可用任意反向代理）。
+- Node.js ≥ 20.9（头像处理依赖 sharp 0.35；线上实测 v26.x）、PostgreSQL ≥ 13（线上 14）、Caddy 2（自动 HTTPS；自托管可用任意反向代理）。
 - 域名 + 可公网校验的 DNS（Caddy 走 ACME HTTP-01 自动签发证书）。
 - **内核 TCP 拥塞控制必须是 BBR（v3.37.6，实测差 12~21 倍，缺了它图片就是「发不动也打不开」）**：
 
@@ -63,9 +63,9 @@ node scripts/run_migration.js --verify
 
 # 3) 配置环境变量
 cd {PROD_ROOT}/server
-cp .env.example .env   # 必填：PGPASSWORD、JWT_SECRET；按需填各 AI Key
+cp .env.example .env   # 必填：PGPASSWORD、QBAO_MASTER_KEY；按需填各 AI Key
 chmod 600 .env
-openssl rand -hex 32   # 生成 JWT_SECRET
+openssl rand -hex 32   # 生成 QBAO_MASTER_KEY（≥32 字节；未配置会拒绝启动）
 
 # 4) 安装并启动
 npm ci --omit=dev
@@ -86,6 +86,12 @@ npm start              # 生产请改用 systemd 单元（见 §4B.2 第 5 步�
         @static { not path /api /api/* /uploads/* /avatars/* /dl /dl/* /download }
         route @static {
                 root * {PROD_ROOT}/app/dist   # 线上实例 = {PROD_ROOT}/app（解包目录）
+                header {
+                        Content-Security-Policy "frame-ancestors 'none'"
+                        X-Content-Type-Options "nosniff"
+                        Referrer-Policy "strict-origin-when-cross-origin"
+                        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+                }
                 try_files {path} {path}/ /index.html
                 file_server
         }
@@ -106,6 +112,29 @@ npm start              # 生产请改用 systemd 单元（见 §4B.2 第 5 步�
 > 要点：`@static` 的 `not path` 列表必须与 `@dyn` 的列表**严格互补**——漏掉某个动态前缀，
 > 该路径就会被静态兜底吞掉（返回 index.html 而不是 API 响应）。
 > 改配置后先 `caddy validate --config /etc/caddy/Caddyfile` 再 `systemctl reload caddy`。
+
+### 4.1 账号安全与前端加载注意事项
+
+- **运行环境**：后端与头像处理需要 Node.js ≥ 20.9（sharp 0.35）；先升级 Node，再执行下面的迁移。
+- **升级必做**：执行 `node scripts/run_migration.js` 应用 `023_security_sessions.sql`；在 `.env` 填入
+  `QBAO_MASTER_KEY`（`openssl rand -hex 32`，至少 32 字节）。缺少该键时后端会拒绝启动。
+- **结构化题库迁移（v3.44）**：上线新服务端前必须执行 024（`node scripts/run_migration.js` 自动应用）创建
+  `user_account_state` / `user_bank_questions` / `user_bank_rounds` / `user_bank_meta`。迁移只建表，
+  旧 `user_data.state_json` 在账号首次访问新接口时懒迁移，旧表保留。
+  新客户端走 `/api/v1/account` + `/api/v1/bank`，旧客户端仍走 `/api/v1/data`；两套接口**不互相桥接**，
+  混用期间旧端的题库修改不会出现在新端，反之亦然。切换前请先备份数据库，在内测完成一次真实账号迁移与多端冒烟。
+  配额可用 `BANK_MAX_*` 环境变量覆盖（默认 10 万题 / 64 MiB / 单题 512 KiB，详见 [BANK.md](BANK.md)）；
+  不要用 `BANK_MAX_BYTES` 低于现有数据后期待新客户端还能写入——超限时只有纯删除批次会被放行。
+- **旧登录态会失效**：新版本使用数据库中的可撤销会话，不再签发 JWT。升级后所有客户端都需要重新登录。
+- **CORS**：网页同源访问不需要额外配置；桌面端新版本固定使用 `qbao-app://app`，已内置放行。
+  `CORS_ORIGIN` 只填写额外允许的来源（逗号分隔）。旧桌面端以 `file://` 加载时来源是 `null`，
+  迁移期间若尚未强制更新完，可临时设置 `QBAO_ALLOW_LEGACY_NULL_ORIGIN=1`；全部升级后删除该配置。
+- **CSP**：前端构建会在 `index.html` 中写入基于最终内联脚本的哈希并禁止 `script-src 'unsafe-inline'`。
+  反向代理不得重写或剥离该 meta；上面 Caddy 示例额外下发的 `frame-ancestors 'none'` 必须保留在响应头，
+  因为该指令在 meta 中无效。不要手工把 `unsafe-inline` 加回 script-src。
+- **桌面端资源**：打包版通过受控的 `qbao-app://app` 标准协议加载静态产物，不再使用 `file://`；
+  入口页的 CSP 由主进程按用户配置的 API 服务器动态收紧 `connect-src`。
+- **HTTPS**：媒体票据随 URL 传递，必须全程 HTTPS；日志系统不应记录查询串或 Authorization 头。
 
 ## 4B. 内测环境（beta）部署 —— 双环境纪律
 
@@ -132,7 +161,7 @@ sudo -u postgres createdb -O <db_user> qbao_beta
 
 # 3) 内测环境变量（.env）
 cp -n {PROD_ROOT}/server/.env {BETA_ROOT}/server/.env   # 或从 .env.example 起
-#   必改：PORT=3100、PGDATABASE=qbao_beta、JWT_SECRET=新随机值（openssl rand -hex 32）、CORS_ORIGIN=https://{BETA_HOST}
+#   必改：PORT=3100、PGDATABASE=qbao_beta、QBAO_MASTER_KEY=新随机值（openssl rand -hex 32）、CORS_ORIGIN=https://{BETA_HOST}
 #   AI Key 留空；chmod 600 .env
 #   内测网全员管理员：追加 AUTO_ADMIN=1（注册即 admin，仅内测可开；生产严禁）
 
@@ -382,7 +411,7 @@ rsync -a {PROD_ROOT}/uploads/ {BACKUP_DIR}/uploads/
 
 香港主机若需重建（服务与数据库同机，这是唯一线上主机）：
 
-1. 重装基础环境：Node.js ≥ 18、PostgreSQL ≥ 13、**Caddy 2**、swap（小内存主机建议 1G）。
+1. 重装基础环境：Node.js ≥ 20.9、PostgreSQL ≥ 13、**Caddy 2**、swap（小内存主机建议 1G）。
    **并重放 §2 的 BBR 内核参数**（`/etc/sysctl.d/99-qbao-net.conf` 与 `/etc/modules-load.d/qbao-net.conf`）——
    漏掉这一步不会报任何错，但跨境单流吞吐会掉到 1/12，表现为「图片发得极慢、打开聊天极慢」。
 2. 按 §3–4 完成建库与部署（init.sql + `run_migration.js`）。
@@ -444,7 +473,13 @@ route /download { redir * /api/v1/desktop/download 302 }
 
 ## 9. 安全清单
 
-- 修改数据库默认口令；`.env` 权限 600，JWT_SECRET 使用强随机值。
+- 修改数据库默认口令；`.env` 权限 600，`QBAO_MASTER_KEY` 使用强随机值（`openssl rand -hex 32`）。
+- 已应用 `023_security_sessions.sql`；升级前的旧 JWT 立即失效，所有客户端需重新登录。下线该版本前保留
+  `JWT_SECRET` 仅用于回滚，不能配置在缺少 `QBAO_MASTER_KEY` 的新进程上。
+- CORS：网页同源和 `qbao-app://app` 无需配置；`CORS_ORIGIN` 仅列额外可信来源。过渡结束立即移除
+  `QBAO_ALLOW_LEGACY_NULL_ORIGIN=1`。
+- 前端生产构建不得含 `script-src 'unsafe-inline'`；Caddy/反向代理保留构建生成的 CSP meta，并以响应头补
+  `frame-ancestors 'none'` 与 `X-Content-Type-Options: nosniff`。
 - 防火墙仅开放 22/80/443（含 443/udp），并显式 deny 3000/3100；数据库仅 localhost。
 - SSH：禁用密码登录，仅密钥；如需更严可把 `PermitRootLogin` 从 `yes` 改为 `prohibit-password`。
 - AI API Key 由用户在前端自行配置，服务端不留存（`x-ai-api-key` 请求头透传）。

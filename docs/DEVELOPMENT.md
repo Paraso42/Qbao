@@ -52,7 +52,7 @@ Qbao/
 # 后端
 cd server
 npm install
-cp .env.example .env     # 配置数据库与 JWT_SECRET
+cp .env.example .env     # 配置数据库与 QBAO_MASTER_KEY（至少 32 字节）
 npm run dev              # node --watch，改动自动重启
 
 # 前端（Vue 3 + Vite 工程）
@@ -81,7 +81,7 @@ npm run dev                          # 加载 Vite dev server；未启动时自�
 # 直接测 ECNU 出题（流式/非流式 + response_format 组合）
 node server/scripts/diagnose_ai.js <api_key> [model]
 # 端到端测 /api/v1/ai/generate（需本地后端跑在 3001）
-node server/scripts/diagnose_api.js <api_key> [model] [jwt_token]
+node server/scripts/diagnose_api.js <api_key> [model] [session_token]
 ```
 
 ## 6. 测试与 CI

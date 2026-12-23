@@ -5,18 +5,20 @@
 
 const request = require('supertest');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 const { pool } = require('../src/db');
 const { getProvider } = require('../src/providers');
 const { AiQueueError } = require('../src/lib/aiConcurrencyGate');
 
 const app = createApp();
+const { issueTestToken: signToken, respondTestSessionQuery } = require('./helpers');
 const ecnu = getProvider('ecnu');
 const originalChatCompletions = ecnu.chatCompletions;
 
 function installPool() {
   const db = { logs: [] };
   const query = async (sql, params = []) => {
+    const sessionResponse = respondTestSessionQuery(sql, params);
+    if (sessionResponse) return sessionResponse;
     const s = String(sql);
     if (/SELECT is_banned FROM users/.test(s)) return { rows: [] };
     if (/INSERT INTO ai_request_log/.test(s)) {

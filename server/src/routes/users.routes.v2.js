@@ -2,12 +2,16 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const sharp = require('sharp');
 const { pool } = require('../db');
-const { hashPassword, comparePassword, signToken } = require('../auth');
+const { hashPassword, comparePassword, passwordPolicyError } = require('../auth');
+const sessionService = require('../services/sessionService');
+const loginGuard = require('../services/loginGuard');
 const {
   requireAuth,
   requireAdmin,
-  invalidateBannedCache,
+  requireRecentAuth,
 } = require('../middleware');
 const { asyncHandler, ApiError } = require('../lib/errorHandler');
 const { validate } = require('../lib/validate');
@@ -23,6 +27,8 @@ const { recordAdminAction } = require('../services/adminAuditService');
 
 const AVATAR_DIR = path.join(__dirname, '../../../uploads/avatars');
 if (!fs.existsSync(AVATAR_DIR)) fs.mkdirSync(AVATAR_DIR, { recursive: true });
+const MAX_AVATAR_BYTES = 1024 * 1024;
+const MAX_AVATAR_DIMENSION = 4096;
 
 function userRow(row) {
   return {
@@ -57,6 +63,48 @@ function parseStats(stateJson) {
   }
 }
 
+// 头像不直接信任客户端文件：先限制解码体积和像素数，再按真实内容解码，
+// 去掉动画与元数据后统一输出 webp，文件名随机且与用户 ID 不相关。
+async function normalizeAvatarDataUrl(avatar) {
+  if (typeof avatar !== 'string') throw new ApiError(422, '头像数据无效');
+  const matches = avatar.match(/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!matches) throw new ApiError(422, '头像必须是 jpeg/png/gif/webp 的 base64 图片');
+  const buf = Buffer.from(matches[2], 'base64');
+  if (buf.length === 0) throw new ApiError(422, '头像数据无效');
+  if (buf.length > MAX_AVATAR_BYTES) throw new ApiError(422, '头像文件不能超过 1MB');
+  try {
+    const input = sharp(buf, { limitInputPixels: MAX_AVATAR_DIMENSION * MAX_AVATAR_DIMENSION, animated: false });
+    const meta = await input.metadata();
+    if (!['jpeg', 'png', 'gif', 'webp'].includes(meta.format)) throw new Error('unsupported image');
+    if ((meta.width || 0) * (meta.height || 0) > MAX_AVATAR_DIMENSION * MAX_AVATAR_DIMENSION) throw new Error('image too large');
+    if ((meta.pages || 1) > 1) throw new ApiError(422, '不支持动态头像，请上传静态图片');
+    return await sharp(buf, { limitInputPixels: MAX_AVATAR_DIMENSION * MAX_AVATAR_DIMENSION, animated: false })
+      .rotate()
+      .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 85 })
+      .toBuffer();
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError(422, '头像图片无法解析');
+  }
+}
+
+function localAvatarFile(avatarUrl) {
+  if (typeof avatarUrl !== 'string' || !avatarUrl) return '';
+  const clean = avatarUrl.split('?')[0];
+  if (clean.indexOf('avatars/') !== 0) return '';
+  const name = path.basename(clean);
+  if (!/^[a-zA-Z0-9._-]+\.(webp|jpe?g|png|gif)$/i.test(name)) return '';
+  return path.join(AVATAR_DIR, name);
+}
+
+function removeAvatarFile(avatarUrl) {
+  const file = localAvatarFile(avatarUrl);
+  if (file && file.startsWith(AVATAR_DIR + path.sep)) {
+    try { fs.unlinkSync(file); } catch (_) {}
+  }
+}
+
 module.exports = function (app) {
   app.get('/api/v1/users/me', requireAuth, asyncHandler(async (req, res) => {
     const r = await pool.query(
@@ -87,6 +135,9 @@ module.exports = function (app) {
     const updates = [];
     const params = [];
     let i = 0;
+    const current = await pool.query('SELECT username, password_hash FROM users WHERE id = $1', [req.userId]);
+    if (current.rows.length === 0) throw new ApiError(404, '用户不存在');
+    const currentUser = current.rows[0];
 
     if (displayName !== undefined) {
       i++;
@@ -94,66 +145,102 @@ module.exports = function (app) {
       params.push(displayName.trim());
     }
 
+    let passwordChanged = false;
     if (newPassword) {
       if (!password) throw new ApiError(422, '请提供当前密码');
-      const rp = await pool.query('SELECT password_hash FROM users WHERE id = $1', [req.userId]);
-      if (rp.rows.length === 0) throw new ApiError(404, '用户不存在');
-      const ok = await comparePassword(password, rp.rows[0].password_hash);
-      if (!ok) throw new ApiError(401, '当前密码错误');
+      const throttleName = 'self-password:' + req.userId;
+      const blocked = await loginGuard.checkLoginThrottle(throttleName, req.ip || '');
+      if (blocked.blocked) {
+        res.set('Retry-After', String(Math.max(1, Math.ceil(blocked.retryAfterMs / 1000))));
+        return res.status(429).json({ error: '尝试过于频繁，请稍后再试' });
+      }
+      const ok = await comparePassword(password, currentUser.password_hash);
+      if (!ok) {
+        try { await loginGuard.recordLoginFailure(throttleName, req.ip || ''); } catch (_) {}
+        // 登录会话仍有效，只是这次敏感操作未获重新验证；不要用 401 让客户端误清登录态。
+        throw new ApiError(403, '当前密码错误', { code: 'password_incorrect' });
+      }
+      await loginGuard.clearLoginFailures(throttleName, req.ip || '');
+      const policyError = passwordPolicyError(newPassword, currentUser.username);
+      if (policyError) throw new ApiError(422, policyError);
       i++;
       updates.push('password_hash = $' + i);
       params.push(await hashPassword(newPassword));
+      passwordChanged = true;
     }
 
     if (updates.length === 0) throw new ApiError(422, '没有需要更新的字段');
     params.push(req.userId);
 
-    const result = await pool.query(
-      'UPDATE users SET ' + updates.join(', ') + ' WHERE id = $' + params.length + ' RETURNING id, username, display_name, role, avatar_url',
-      params
-    );
-    if (result.rows.length === 0) throw new ApiError(404, '用户不存在');
+    let updated;
+    if (passwordChanged) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const result = await client.query(
+          'UPDATE users SET ' + updates.join(', ') + ' WHERE id = $' + params.length + ' RETURNING id, username, display_name, role, avatar_url',
+          params
+        );
+        if (result.rows.length === 0) throw new ApiError(404, '用户不存在');
+        await sessionService.revokeOtherSessions(req.userId, req.sessionId, 'password_changed', client);
+        await client.query('COMMIT');
+        updated = result.rows[0];
+      } catch (e) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw e;
+      } finally {
+        client.release();
+      }
+      try { await sessionService.markReauthenticated(req.sessionId); } catch (_) {}
+    } else {
+      const result = await pool.query(
+        'UPDATE users SET ' + updates.join(', ') + ' WHERE id = $' + params.length + ' RETURNING id, username, display_name, role, avatar_url',
+        params
+      );
+      if (result.rows.length === 0) throw new ApiError(404, '用户不存在');
+      updated = result.rows[0];
+    }
 
-    const u = result.rows[0];
-    const token = signToken(u.id, u.role);
+    const u = updated;
     res.json({
       user: { id: u.id, username: u.username, displayName: u.display_name, role: u.role, avatarUrl: u.avatar_url || null },
-      token,
     });
   }));
 
   app.put('/api/v1/users/me/avatar', validate({ body: avatarBodySchema }), requireAuth, asyncHandler(async (req, res) => {
-    const { avatar } = req.body;
-    let avatarPath = null;
+    if (!Object.prototype.hasOwnProperty.call(req.body, 'avatar')) throw new ApiError(422, '缺少 avatar 字段');
+    const avatar = req.body.avatar;
+    let storedUrl = null;
+    let newFile = '';
 
-    if (typeof avatar === 'string' && avatar.startsWith('data:')) {
-      const matches = avatar.match(/^data:image\/(jpeg|png|gif|webp);base64,(.+)$/);
-      if (!matches) throw new ApiError(422, '头像必须是 jpeg/png/gif/webp 的 base64 data URL');
-
-      const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
-      const buf = Buffer.from(matches[2], 'base64');
-      if (buf.length > 5 * 1024 * 1024) throw new ApiError(422, '头像文件不能超过 5MB');
-
-      const fileName = req.userId + '.' + ext;
-      const filePath = path.join(AVATAR_DIR, fileName);
-
-      const oldFiles = fs.readdirSync(AVATAR_DIR);
-      oldFiles.forEach((f) => {
-        if (f.startsWith(String(req.userId) + '.')) {
-          try { fs.unlinkSync(path.join(AVATAR_DIR, f)); } catch (_) {}
-        }
-      });
-      fs.writeFileSync(filePath, buf);
-      avatarPath = 'avatars/' + fileName;
+    if (avatar !== null && avatar !== '') {
+      const normalized = await normalizeAvatarDataUrl(avatar);
+      newFile = path.join(AVATAR_DIR, crypto.randomUUID() + '.webp');
+      const temp = newFile + '.tmp';
+      fs.writeFileSync(temp, normalized, { mode: 0o600 });
+      fs.renameSync(temp, newFile);
+      storedUrl = 'avatars/' + path.basename(newFile);
     }
 
-    const storedUrl = avatarPath || avatar;
-    const result = await pool.query(
-      'UPDATE users SET avatar_url = $1 WHERE id = $2 RETURNING id, avatar_url',
-      [storedUrl, req.userId]
-    );
-    if (result.rows.length === 0) throw new ApiError(404, '用户不存在');
-    res.json({ user: { id: result.rows[0].id, avatarUrl: storedUrl } });
+    const before = await pool.query('SELECT avatar_url FROM users WHERE id = $1', [req.userId]);
+    if (before.rows.length === 0) {
+      if (newFile) removeAvatarFile(storedUrl);
+      throw new ApiError(404, '用户不存在');
+    }
+    let result;
+    try {
+      result = await pool.query(
+        'UPDATE users SET avatar_url = $1 WHERE id = $2 RETURNING id, avatar_url',
+        [storedUrl, req.userId]
+      );
+      if (result.rows.length === 0) throw new ApiError(404, '用户不存在');
+    } catch (e) {
+      if (newFile) removeAvatarFile(storedUrl);
+      throw e;
+    }
+    // 只有新值成功落库后才清理旧文件；旧值可能是历史 data/http URL，不碰外部资源。
+    if (before.rows[0].avatar_url && before.rows[0].avatar_url !== storedUrl) removeAvatarFile(before.rows[0].avatar_url);
+    res.json({ user: { id: result.rows[0].id, avatarUrl: result.rows[0].avatar_url || null } });
   }));
 
   app.patch('/api/v1/users/me/active', requireAuth, asyncHandler(async (req, res) => {
@@ -242,11 +329,9 @@ module.exports = function (app) {
     });
   }));
 
-  app.put('/api/v1/users/:id', validate({ params: userIdParamsSchema, body: adminUpdateUserSchema }), requireAdmin, asyncHandler(async (req, res) => {
+  app.put('/api/v1/users/:id', validate({ params: userIdParamsSchema, body: adminUpdateUserSchema }), requireAdmin, requireRecentAuth('user.update'), asyncHandler(async (req, res) => {
     const uid = req.params.id;
     const { displayName, role, password } = req.body;
-    // 防提权 / 防管理员互害（2026-09）：角色仅能由后台脚本调整（正式服管理员只能后台改写授予）；
-    // 管理员密码不可被其他管理员重置（含内测服全员管理员场景）。
     const isSelf = Number(uid) === req.userId;
     const client = await pool.connect();
     let updatedUser;
@@ -262,11 +347,13 @@ module.exports = function (app) {
       if (password && target.role === 'admin' && !isSelf) {
         throw new ApiError(403, '不能重置管理员账号的密码（防管理员互害）');
       }
+      if (password) {
+        const policyError = passwordPolicyError(password, target.username);
+        if (policyError) throw new ApiError(422, policyError);
+      }
 
       const roleChanged = role !== undefined && role !== target.role;
       if (roleChanged) {
-        // 锁住全部管理员行再判断数量：两个管理员同时自降级时，后到的事务
-        // 会在前一事务提交后读到最新角色，不会把最后一名管理员一起降掉。
         const admins = await client.query("SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE");
         const hasOtherAdmin = admins.rows.some((row) => Number(row.id) !== Number(uid));
         if (!hasOtherAdmin) {
@@ -289,6 +376,9 @@ module.exports = function (app) {
       );
       if (result.rows.length === 0) throw new ApiError(404, '用户不存在');
 
+      if (password || roleChanged) {
+        await sessionService.revokeAllUserSessions(uid, password ? 'admin_password_reset' : 'role_changed', client);
+      }
       if (displayName !== undefined) {
         await recordAdminAction(client, {
           actorId: req.userId,
@@ -304,7 +394,7 @@ module.exports = function (app) {
           action: 'user.password_reset',
           targetType: 'user',
           targetId: String(uid),
-          detail: { username: target.username },
+          detail: { username: target.username, sessionsRevoked: true },
         });
       }
       if (roleChanged) {
@@ -313,7 +403,7 @@ module.exports = function (app) {
           action: 'user.role_demote',
           targetType: 'user',
           targetId: String(uid),
-          detail: { username: target.username, fromRole: target.role, toRole: role },
+          detail: { username: target.username, fromRole: target.role, toRole: role, sessionsRevoked: true },
         });
       }
 
@@ -326,12 +416,11 @@ module.exports = function (app) {
       client.release();
     }
 
-    invalidateBannedCache(uid);
     const u = updatedUser;
     res.json({ user: { id: u.id, username: u.username, displayName: u.display_name, role: u.role, avatarUrl: u.avatar_url || null } });
   }));
 
-  app.patch('/api/v1/users/:id/ban', validate({ params: userIdParamsSchema, body: banUserSchema }), requireAdmin, asyncHandler(async (req, res) => {
+  app.patch('/api/v1/users/:id/ban', validate({ params: userIdParamsSchema, body: banUserSchema }), requireAdmin, requireRecentAuth('user.ban'), asyncHandler(async (req, res) => {
     const uid = req.params.id;
     const client = await pool.connect();
     let bannedUser;
@@ -342,13 +431,17 @@ module.exports = function (app) {
 
       const u = ur.rows[0];
       if (u.role === 'admin') throw new ApiError(403, '管理员账号不受封禁管理（防管理员互害，仅后台可处理）');
+      if (Number(uid) === Number(req.userId)) throw new ApiError(403, '不能封禁自己');
       await client.query('UPDATE users SET is_banned = $1 WHERE id = $2', [req.body.banned, uid]);
+      if (req.body.banned) {
+        await sessionService.revokeAllUserSessions(uid, 'banned', client);
+      }
       await recordAdminAction(client, {
         actorId: req.userId,
         action: req.body.banned ? 'user.ban' : 'user.unban',
         targetType: 'user',
         targetId: String(uid),
-        detail: { username: u.username, banned: !!req.body.banned },
+        detail: { username: u.username, banned: !!req.body.banned, sessionsRevoked: !!req.body.banned },
       });
       await client.query('COMMIT');
       bannedUser = u;
@@ -359,7 +452,6 @@ module.exports = function (app) {
       client.release();
     }
 
-    invalidateBannedCache(uid);
     const u = bannedUser;
     res.json({
       user: { id: u.id, username: u.username, isBanned: req.body.banned },

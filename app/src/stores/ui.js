@@ -14,7 +14,7 @@ export const useUiStore = defineStore('ui', {
     importOpen: false,
     toasts: [],
     confirm: { open: false, title: '', message: '', okText: '', resolve: null },
-    prompt: { open: false, title: '', value: '', resolve: null },
+    prompt: { open: false, title: '', message: '', value: '', password: false, resolve: null },
     quizShare: { open: false, data: null }
   }),
   actions: {
@@ -59,9 +59,17 @@ export const useUiStore = defineStore('ui', {
     },
     closeConfirm() { this.confirm.open = false },
     // Promise 化的输入框（替代原生 prompt / showInlinePrompt）
-    openPrompt(title, value) {
+    openPrompt(title, value, opts) {
+      const o = opts || {}
       return new Promise((resolve) => {
-        this.prompt = { open: true, title, value: value || '', resolve }
+        this.prompt = {
+          open: true,
+          title,
+          message: o.message || '',
+          value: value || '',
+          password: !!o.password,
+          resolve
+        }
       })
     },
     closePrompt() { this.prompt.open = false },

@@ -39,6 +39,7 @@
 |---|---|---|---|
 | `app/public/vendor/katex/` | KaTeX 0.16.9（数学公式渲染） | KaTeX/KaTeX | MIT |
 | `package.json` 声明的依赖 | Vue、Pinia、Vite、Express、PostgreSQL 客户端等 | 各自项目 | 以各包声明为准（MIT / Apache-2.0 / ISC 等） |
+| `server` devDependency | @electric-sql/pglite（嵌入式 PostgreSQL，仅测试使用） | electric-sql/pglite | Apache-2.0 |
 | `mobile/` 中 CAP 生成的工程文件 | Capacitor | ionic-team/capacitor | MIT |
 
 - 分发时请遵守各依赖的许可证要求（保留 NOTICE 与许可证文本等）。

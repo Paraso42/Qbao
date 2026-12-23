@@ -7,12 +7,12 @@
 
 const request = require('supertest');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 const { pool } = require('../src/db');
 const { processNextAiTask } = require('../src/services/aiTaskService');
 const { getAiTask } = require('../src/services/aiTaskService');
 
 const app = createApp();
+const { issueTestToken: signToken, respondTestSessionQuery } = require('./helpers');
 
 const UPSTREAM = 'https://chat.ecnu.edu.cn/open/api/v1/chat/completions';
 
@@ -20,6 +20,8 @@ const UPSTREAM = 'https://chat.ecnu.edu.cn/open/api/v1/chat/completions';
 function installStatefulPool() {
   const db = { tasks: [], nextId: 1 };
   const query = async (sql, params = []) => {
+    const sessionResponse = respondTestSessionQuery(sql, params);
+    if (sessionResponse) return sessionResponse;
     const s = String(sql);
     if (/SELECT is_banned FROM users/.test(s)) return { rows: [] };
     if (/INSERT INTO ai_generation_locks/.test(s)) return { rows: [{ id: 1 }], rowCount: 1 };

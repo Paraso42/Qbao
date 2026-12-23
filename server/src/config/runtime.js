@@ -25,6 +25,16 @@ function jwtSecret() {
   return env('JWT_SECRET');
 }
 
+// 新代码只使用主密钥派生用途隔离的子密钥。JWT_SECRET 仅作为测试环境
+// 和部署回滚窗口的兼容来源；生产启动检查要求显式配置 QBAO_MASTER_KEY。
+function masterKey() {
+  return env('QBAO_MASTER_KEY') || env('JWT_SECRET');
+}
+
+function allowLegacyNullOrigin() {
+  return env('QBAO_ALLOW_LEGACY_NULL_ORIGIN') === '1';
+}
+
 function corsOrigins() {
   return env('CORS_ORIGIN')
     .split(',')
@@ -57,6 +67,8 @@ module.exports = {
   env,
   port,
   jwtSecret,
+  masterKey,
+  allowLegacyNullOrigin,
   corsOrigins,
   autoAdminEnabled,
   shutdownGraceMs,

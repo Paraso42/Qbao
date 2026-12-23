@@ -1,9 +1,8 @@
 'use strict';
 
 const request = require('supertest');
-const { installFakePool } = require('./helpers');
+const { installFakePool, issueTestToken: signToken } = require('./helpers');
 const { createApp } = require('../app');
-const { signToken } = require('../src/auth');
 
 describe('notices 路由参数校验', () => {
   const app = createApp();
@@ -23,6 +22,7 @@ describe('notices 路由参数校验', () => {
   it('新增公告内容为空 → 422', async () => {
     const res = await request(app)
       .post('/api/v1/notices')
+      .set('Authorization', 'Bearer ' + signToken(9, 'admin'))
       .send({ content: '' });
 
     expect(res.status).toBe(422);

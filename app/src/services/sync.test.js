@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mergeStates, createSyncEngine, getSyncPending, setSyncPending, setAccountSwitching, persistMergedState } from './sync'
+import { mergeStates, stripBankForAccount, mergeAccountStates, createSyncEngine, getSyncPending, setSyncPending, setAccountSwitching, persistMergedState } from './sync'
 import * as persistenceMod from './persistence'
 import { pinToken, unpinToken } from './api'
 
@@ -32,11 +32,11 @@ function installFetchMock(opts = {}) {
     const method = options.method || 'GET'
     const authH = (options.headers && options.headers.Authorization) || null
     if (authH) st.authHeaders.push(authH)
-    if (p.endsWith('/data/rev')) {
+    if (p.endsWith('/account/rev')) {
       st.revCount++
       return { ok: true, status: 200, json: async () => ({ rev: st.cloudRev }) }
     }
-    if (p.endsWith('/data') && method === 'PUT') {
+    if (p.endsWith('/account') && method === 'PUT') {
       st.putCount++
       st.putBodies.push(options.body)
       if (st.conflictLeft > 0) {
@@ -46,7 +46,7 @@ function installFetchMock(opts = {}) {
       st.cloudRev++
       return { ok: true, status: 200, json: async () => ({ rev: st.cloudRev }) }
     }
-    if (p.endsWith('/data')) {
+    if (p.endsWith('/account')) {
       st.getCount++
       return { ok: true, status: 200, json: async () => ({ state_json: st.cloudState, rev: st.cloudRev }) }
     }
@@ -220,23 +220,22 @@ describe('createSyncEngine 写收敛 (P1.2)', () => {
         aiConfig: {},
       },
     })
-    const { engine, holder, notified } = await makeEngine(storage)
+    const { engine, holder } = await makeEngine(storage)
     engine.setRev(2)
     holder.state.chapters.c1.questions = [{ id: 1, question: '本地刚答的题', type: 'single', options: ['a', 'b', 'c', 'd'], answer: 1, tag: 'x', strategy: 'new' }]
     holder.state.chapters.c1.userAnswers = [1]
     engine.setSyncingReady(true)
     await engine.flushSync()
-    // 第一次 PUT 409 → GET /data → 合并重推
+    // 第一次 PUT 409 → GET /account → 合并重推
     expect(fm.putCount).toBe(2)
     expect(fm.getCount).toBe(1)
     const pushed = JSON.parse(fm.putBodies[1])
     expect(pushed.rev).toBe(2)
-    const qs = pushed.state_json.chapters.c1.questions.map((q) => q.question)
-    expect(qs).toContain('本地刚答的题')
-    expect(qs).toContain('云端并发出的题')
+    // 账号状态只同步题库之外的数据；题目由 /bank 独立合并，不随 PUT 上传。
+    expect(pushed.state_json.chapters.c1.questions).toBeUndefined()
+    expect(holder.state.chapters.c1.questions.map((q) => q.question)).toContain('本地刚答的题')
+    expect(holder.state.chapters.c1.questions.map((q) => q.question)).not.toContain('云端并发出的题')
     expect(getSyncPending()).toBe(false)
-    expect(notified.length).toBeGreaterThan(0)
-    expect(notified.join('')).toContain('合并')
   })
 })
 
@@ -702,5 +701,148 @@ describe('v3.37.1 多标签页账号钉扎', () => {
     await engine.pullAndMerge()
     expect(storage.getItem('quizEngineState_cloud_u1')).toBeTruthy()
     expect(storage.getItem('quizEngineState_cloud_u2')).toBeNull()
+  })
+
+  it('账号推送剔除题库与隐藏备份，但本地仍完整保留', async () => {
+    const fm = installFetchMock()
+    const { engine, holder } = await makeEngine(storage)
+    const localQ = { question: '本地题', _qid: 'q1' }
+    const backup = { questions: [{ question: '历史备份题' }] }
+    holder.state.chapters.c1.questions = [localQ]
+    holder.state.chapters.c1.userAnswers = [1]
+    holder.state.chapters.c1.quizSets = [{ questions: [localQ], userAnswers: [1], _rid: 'r1' }]
+    holder.state.chapters.c1.importBackups = [backup]
+    engine.setSyncingReady(true)
+    await engine.flushSync()
+    const pushed = JSON.parse(fm.putBodies[0]).state_json
+    expect(pushed.chapters.c1.name).toBe('章一')
+    expect(pushed.chapters.c1.questions).toBeUndefined()
+    expect(pushed.chapters.c1.userAnswers).toBeUndefined()
+    expect(pushed.chapters.c1.quizSets).toBeUndefined()
+    expect(pushed.chapters.c1.importBackups).toBeUndefined()
+    expect(holder.state.chapters.c1.questions[0]).toBe(localQ)
+    expect(holder.state.chapters.c1.importBackups[0]).toBe(backup)
+  })
+
+  it('账号推送剔除流式任务里的轮次引用，但本地仍保留该引用', async () => {
+    const fm = installFetchMock()
+    const { engine, holder } = await makeEngine(storage)
+    const localQ = { question: '流式题', _qid: 'q_stream' }
+    const streamSet = { questions: [localQ], userAnswers: [1], _rid: 'r_stream' }
+    holder.state.aiTaskQueue = [{ id: 't1', status: 'running', streamSetRef: streamSet }]
+    engine.setSyncingReady(true)
+    await engine.flushSync()
+    const pushed = JSON.parse(fm.putBodies[0]).state_json
+    expect(pushed.aiTaskQueue[0].streamSetRef).toBeUndefined()
+    expect(pushed.aiTaskQueue[0].id).toBe('t1')
+    expect(holder.state.aiTaskQueue[0].streamSetRef).toBe(streamSet)
+  })
+
+  it('章节删除墓碑压过并集：云端章节和科目引用一起移除，当前章节回退到现存章节', () => {
+    const local = {
+      subjects: { s1: { id: 's1', name: '科目', chapterIds: ['c1'] } },
+      chapters: { c1: { id: 'c1', name: '本地章' } },
+      deletedChapterIds: ['c_deleted'],
+      currentSubjectId: 's1',
+      currentChapterId: 'c_deleted',
+    }
+    const cloud = {
+      subjects: { s1: { id: 's1', name: '科目', chapterIds: ['c1', 'c_deleted'] } },
+      chapters: {
+        c1: { id: 'c1', name: '云端章' },
+        c_deleted: { id: 'c_deleted', name: '另一台设备已删章' },
+      },
+      currentSubjectId: 's1',
+      currentChapterId: 'c_deleted',
+    }
+    const { state } = mergeStates(local, cloud)
+    expect(state.chapters.c_deleted).toBeUndefined()
+    expect(state.subjects.s1.chapterIds).toEqual(['c1'])
+    expect(state.deletedChapterIds).toEqual(['c_deleted'])
+    expect(state.currentChapterId).toBe('c1')
+  })
+
+  it('科目删除墓碑移除整个科目及其章节引用，保留其他科目', () => {
+    const local = {
+      subjects: {
+        s1: { id: 's1', name: '保留', chapterIds: ['c1'] },
+        s2: { id: 's2', name: '已删', chapterIds: ['c2'] },
+      },
+      subjectOrder: ['s1', 's2'],
+      chapters: { c1: { id: 'c1', name: '保留章' } },
+      deletedSubjectIds: ['s2'],
+      deletedChapterIds: ['c2'],
+      currentSubjectId: 's2',
+      currentChapterId: 'c2',
+    }
+    const cloud = {
+      subjects: {
+        s1: { id: 's1', name: '保留', chapterIds: ['c1'] },
+        s2: { id: 's2', name: '已删', chapterIds: ['c2'] },
+      },
+      subjectOrder: ['s1', 's2'],
+      chapters: { c1: { id: 'c1', name: '保留章' }, c2: { id: 'c2', name: '已删章' } },
+      currentSubjectId: 's2',
+      currentChapterId: 'c2',
+    }
+    const { state } = mergeStates(local, cloud)
+    expect(state.subjects.s2).toBeUndefined()
+    expect(state.chapters.c2).toBeUndefined()
+    expect(state.subjectOrder).toEqual(['s1'])
+    expect(state.currentSubjectId).toBe('s1')
+    expect(state.currentChapterId).toBe('c1')
+    expect(state.deletedSubjectIds).toEqual(['s2'])
+    expect(state.deletedChapterIds).toEqual(['c2'])
+  })
+
+  it('账号合并后重新挂回本地活跃流式任务的轮次引用', () => {
+    const streamSet = { questions: [{ question: '流式题' }] }
+    const local = {
+      chapters: {}, subjects: {},
+      aiTaskQueue: [{ id: 't1', status: 'running', streamSetRef: streamSet }],
+    }
+    const cloud = {
+      chapters: {}, subjects: {},
+      aiTaskQueue: [{ id: 't1', status: 'running' }, { id: 't2', status: 'pending' }],
+    }
+    const { state } = mergeAccountStates(local, cloud)
+    const task = state.aiTaskQueue.find((t) => t.id === 't1')
+    expect(task.streamSetRef).toBe(streamSet)
+    expect(state.aiTaskQueue.some((t) => t.id === 't2')).toBe(true)
+  })
+
+  it('账号合并只采用本地题库字段，云端遗留题库字段不会覆盖本地', () => {
+    const localQ = { question: '本地题' }
+    const cloudQ = { question: '云端旧题' }
+    const local = {
+      subjects: { s1: { id: 's1', name: '本地名称', chapterIds: ['c1'] } },
+      chapters: {
+        c1: {
+          id: 'c1', name: '本地章', questions: [localQ], userAnswers: [1],
+          quizSets: [{ questions: [localQ] }], importBackups: [{ old: true }],
+        },
+      },
+      history: [{ id: 'h-local' }],
+    }
+    const cloud = {
+      subjects: { s1: { id: 's1', name: '云端名称', chapterIds: ['c1'] } },
+      chapters: {
+        c1: {
+          id: 'c1', name: '云端章', questions: [cloudQ], userAnswers: [0],
+          quizSets: [{ questions: [cloudQ] }], importBackups: [{ old: false }],
+        },
+      },
+      history: [{ id: 'h-cloud' }],
+    }
+    const stripped = stripBankForAccount(local)
+    expect(stripped.chapters.c1.questions).toBeUndefined()
+    // 不修改入参
+    expect(local.chapters.c1.questions[0]).toBe(localQ)
+    const { state } = mergeAccountStates(local, cloud)
+    expect(state.chapters.c1.questions[0]).toBe(localQ)
+    expect(state.chapters.c1.userAnswers).toEqual([1])
+    expect(state.chapters.c1.quizSets[0].questions[0]).toBe(localQ)
+    expect(state.chapters.c1.importBackups[0]).toEqual({ old: true })
+    expect(state.history.some((h) => h.id === 'h-cloud')).toBe(true)
   })
 })

@@ -67,14 +67,14 @@ Qbao 解决学习中最常见的问题：**资料很多、题源很少、练完�
 
 ### 自托管部署
 
-环境要求：Node.js ≥ 18、PostgreSQL ≥ 13、Caddy（线上静态托管与 TLS 终结；自托管可用任意反向代理）。
+环境要求：Node.js ≥ 20.9（头像处理依赖 sharp 0.35；线上已实测 v26.x）、PostgreSQL ≥ 13、Caddy（线上静态托管与 TLS 终结；自托管可用任意反向代理）。
 
 ```bash
 # 1) 后端
 git clone git@github.com:Paraso42/Qbao.git
 cd Qbao/server
 npm ci
-cp .env.example .env            # 配置 PGPASSWORD / JWT_SECRET / AI Key
+cp .env.example .env            # 配置 PGPASSWORD / QBAO_MASTER_KEY / AI Key
 psql -U postgres -d qbao -f init.sql
 node scripts/run_migration.js   # 版本化迁移（schema_migrations 自动追踪）
 npm start                       # 默认 3000 端口
@@ -96,7 +96,7 @@ cd desktop && npm ci && npm run dev                # Electron 窗口
 
 ## 质量与发布
 
-- **测试**：server 335 + app 321 + scripts 6 + desktop 14 = **676 例**（2026-12-21 本地全量实跑复核，全部通过；CI 待推送后复核）
+- **测试**：server 423 + app 352 + scripts 6 + desktop 18 = **799 例**（2026-12-22 本地全量实跑复核，全部通过；CI 待推送后复核）
 - **CI（6 个 job）**：gitleaks 全历史密钥扫描 · 公开脱敏护栏（服务器 IP / 私钥名 / 部署根 / AppID 硬拦截）· 后端语法检查 + npm audit + Vitest + ESLint · 前端构建门禁 + 产物冒烟（singlefile + CSP）· 发布工具 node:test · 桌面端更新工具 node:test
 - **发布纪律**：本地提交 → 部署 → 用户验收「测试通过」→ push + tag（版本与三端断言）→ Release 构建 → 公网逐字节核验（见 [docs/DEVELOPMENT_FLOW.md](docs/DEVELOPMENT_FLOW.md)）
 - 完整版本历史见 [CHANGELOG.md](CHANGELOG.md) 与 [Releases](https://github.com/Paraso42/Qbao/releases)
@@ -170,8 +170,9 @@ Vue 3 + Vite + Pinia 前端（singlefile 产物，网页 / Electron 双形态共
 
 - 公开仓库不含任何真实服务器地址与密钥（占位符纪律）；2026-07 已重写历史清除敏感信息
 - 2026-09-12 再次重写历史（移除提交中的 AI 工具署名尾注）：**旧克隆须删除后重新克隆，不可 `git pull`**；文件内容与重写前逐字节一致，仅提交 SHA 变化
-- 密码 bcrypt 哈希、JWT（强密钥启动校验）、登录与全局限流
-- 上传通道扩展名白名单 + 魔数嗅探 + 附件响应头；CSP 收紧；API 与数据库只在回环可达（主机防火墙 ufw 仅放行 22/80/443，3000/3100 显式拒绝，云安全组同口径）
+- 密码 scrypt 哈希（旧 bcrypt 登录后升级）、服务端可撤销登录会话、登录失败限速与敏感操作二次验证；旧 JWT 已停用
+- 除显式公开入口外 API 默认要求会话；CORS 白名单；生产 CSP 按脚本哈希允许内联，不使用 `script-src 'unsafe-inline'`
+- 上传通道扩展名白名单 + 魔数嗅探 + 附件响应头；头像按真实内容重编码；API 与数据库只在回环可达（主机防火墙 ufw 仅放行 22/80/443，3000/3100 显式拒绝，云安全组同口径）
 - AI API Key 用户自管、服务端不落库；桌面端凭据以 DPAPI（safeStorage）加密
 
 ## 平台支持与致谢

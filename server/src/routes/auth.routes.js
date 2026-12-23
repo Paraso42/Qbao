@@ -1,12 +1,15 @@
 'use strict';
 
 const { pool } = require('../db');
-const { hashPassword, comparePassword, signToken, isAdminUsername } = require('../auth');
+const { hashPassword, comparePassword, needsRehash, verifyDummy, isAdminUsername } = require('../auth');
+const sessionService = require('../services/sessionService');
+const loginGuard = require('../services/loginGuard');
 const { requireAuth } = require('../middleware');
 const { asyncHandler, ApiError } = require('../lib/errorHandler');
 const { validate } = require('../lib/validate');
-const { registerSchema, loginSchema } = require('../schemas/auth.schema');
+const { registerSchema, loginSchema, reauthSchema } = require('../schemas/auth.schema');
 const pointsService = require('../services/pointsService');
+const { recordAdminAction } = require('../services/adminAuditService');
 const runtime = require('../config/runtime');
 
 function userToObj(row) {
@@ -18,13 +21,15 @@ function userToObj(row) {
   };
 }
 
+function throttleResponse(res, retryAfterMs) {
+  res.set('Retry-After', String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+  return res.status(429).json({ error: '登录尝试过于频繁，请稍后再试' });
+}
+
 module.exports = function (app) {
   // POST /api/v1/auth/register
   app.post('/api/v1/auth/register', validate({ body: registerSchema }), asyncHandler(async (req, res) => {
     const { username, password, displayName } = req.body;
-    // T3 整改：仅当库中无管理员且用户名在 ADMIN_USERNAMES 环境变量中时才授予 admin；
-    // 杜绝「首个注册用户自动成为管理员」的提权风险（公网可达时尤甚）。
-    // AUTO_ADMIN=1（仅内测环境可设）：注册即管理员，用于内测服全员管理员模式；生产严禁开启。
     let role = 'user';
     if (runtime.autoAdminEnabled()) {
       role = 'admin';
@@ -45,30 +50,98 @@ module.exports = function (app) {
       throw e;
     }
     const user = result.rows[0];
-    const token = signToken(user.id, user.role);
-    // 注册奖励（发分失败不阻塞注册）
+    const session = await sessionService.createSession(user.id);
     pointsService.awardSignupBonus(pool, user.id).catch((e) => console.warn('[points] signup bonus failed:', e.message));
-    res.json({ user: userToObj(user), token });
+    res.json({ user: userToObj(user), token: session.token, expiresAt: session.expiresAt });
   }));
 
   // POST /api/v1/auth/login
   app.post('/api/v1/auth/login', validate({ body: loginSchema }), asyncHandler(async (req, res) => {
     const { username, password } = req.body;
-    const result = await pool.query(
-      'SELECT * FROM users WHERE username = $1', [username]);
-    if (result.rows.length === 0) throw new ApiError(401, '用户名或密码错误');
+    const ip = req.ip || '';
+    const blocked = await loginGuard.checkLoginThrottle(username, ip);
+    if (blocked.blocked) return throttleResponse(res, blocked.retryAfterMs);
 
+    const result = await pool.query('SELECT * FROM users WHERE username = $1', [username]);
     const user = result.rows[0];
+    if (!user) {
+      await verifyDummy(password);
+      try { await loginGuard.recordLoginFailure(username, ip); } catch (e) {
+        console.warn('[auth] failure counter unavailable:', e.message);
+      }
+      throw new ApiError(401, '用户名或密码错误');
+    }
+
+    let ok = false;
+    try { ok = await comparePassword(password, user.password_hash); } catch (e) {
+      console.warn('[auth] password compare failed:', e.message);
+    }
+    if (!ok) {
+      try { await loginGuard.recordLoginFailure(username, ip); } catch (e) {
+        console.warn('[auth] failure counter unavailable:', e.message);
+      }
+      throw new ApiError(401, '用户名或密码错误');
+    }
     if (user.is_banned) throw new ApiError(403, '账号已被封禁');
 
-    const ok = await comparePassword(password, user.password_hash);
-    if (!ok) throw new ApiError(401, '用户名或密码错误');
-
+    if (needsRehash(user.password_hash)) {
+      try {
+        const upgraded = await hashPassword(password);
+        await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [upgraded, user.id]);
+      } catch (e) {
+        // 算法升级失败不阻止已验证的用户登录，旧哈希仍能工作；下一次会再尝试。
+        console.warn('[auth] password hash upgrade failed:', e.message);
+      }
+    }
+    await loginGuard.clearLoginFailures(username, ip);
     await pool.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
-    // 每日登录奖励（同天幂等；失败不阻塞登录）
     pointsService.awardDailyLoginIfNewDay(pool, user.id).catch((e) => console.warn('[points] daily login bonus failed:', e.message));
-    const token = signToken(user.id, user.role);
-    res.json({ user: userToObj(user), token });
+    const session = await sessionService.createSession(user.id);
+    res.json({ user: userToObj(user), token: session.token, expiresAt: session.expiresAt });
+  }));
+
+  // POST /api/v1/auth/reauth — 用当前密码提升本会话的敏感操作时效。
+  app.post('/api/v1/auth/reauth', validate({ body: reauthSchema }), requireAuth, asyncHandler(async (req, res) => {
+    const ip = req.ip || '';
+    const blocked = await loginGuard.checkLoginThrottle(req.userId + ':' + (req.sessionId || ''), ip);
+    if (blocked.blocked) return throttleResponse(res, blocked.retryAfterMs);
+    const r = await pool.query('SELECT password_hash, is_banned FROM users WHERE id = $1', [req.userId]);
+    const user = r.rows[0];
+    if (!user) throw new ApiError(401, '账号不存在或已失效');
+    if (user.is_banned) throw new ApiError(403, '账号已被封禁');
+    const ok = await comparePassword(req.body.password, user.password_hash);
+    if (!ok) {
+      try { await loginGuard.recordLoginFailure(req.userId + ':' + (req.sessionId || ''), ip); } catch (e) {
+        console.warn('[auth] reauth counter unavailable:', e.message);
+      }
+      throw new ApiError(403, '当前密码错误', { code: 'password_incorrect' });
+    }
+    await loginGuard.clearLoginFailures(req.userId + ':' + (req.sessionId || ''), ip);
+    await sessionService.markReauthenticated(req.sessionId);
+    try {
+      await recordAdminAction(pool, {
+        actorId: req.userId,
+        action: 'auth.reauthenticated',
+        targetType: 'user',
+        targetId: String(req.userId),
+        detail: { session: String(req.sessionId || '').slice(0, 64) },
+      });
+    } catch (e) {
+      console.warn('[audit] reauth not recorded:', e.message);
+    }
+    res.json({ ok: true, reauthenticated: true });
+  }));
+
+  // POST /api/v1/auth/logout — 只撤销当前登录会话，重复调用也安全。
+  app.post('/api/v1/auth/logout', requireAuth, asyncHandler(async (req, res) => {
+    await sessionService.revokeSession(req.sessionId, 'logout');
+    res.status(204).end();
+  }));
+
+  // POST /api/v1/auth/logout-all — 撤销该用户的全部会话（含当前会话）。
+  app.post('/api/v1/auth/logout-all', requireAuth, asyncHandler(async (req, res) => {
+    await sessionService.revokeAllUserSessions(req.userId, 'logout_all');
+    res.status(204).end();
   }));
 
   // GET /api/v1/auth/me
