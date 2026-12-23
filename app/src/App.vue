@@ -38,7 +38,7 @@
 </template>
 
 <script setup>
-import { onMounted } from 'vue'
+import { watch } from 'vue'
 import { useUiStore } from './stores/ui'
 import { useAiStore } from './stores/ai'
 import { useUserStore } from './stores/user'
@@ -65,9 +65,10 @@ const ui = useUiStore()
 const ai = useAiStore()
 const user = useUserStore()
 
-onMounted(() => {
-  ai.ensureProviders()
-})
+// AI 服务目录现在是需登录接口：登录后才拉取，未登录页不制造 401。
+watch(() => user.isOnline, (online) => {
+  if (online) ai.ensureProviders()
+}, { immediate: true })
 </script>
 
 <style scoped>
