@@ -1,5 +1,11 @@
 'use strict';
 
+// CI 不提供本地 .env；会话路由的登录限速键哈希需要主密钥。
+// 测试固定使用测试密钥，并在本文件结束后恢复，避免读取真实部署密钥。
+const hadMasterKey = Object.prototype.hasOwnProperty.call(process.env, 'QBAO_MASTER_KEY');
+const previousMasterKey = process.env.QBAO_MASTER_KEY;
+process.env.QBAO_MASTER_KEY = 'test-master-key-0123456789-abcdef';
+
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
 const {
@@ -242,4 +248,9 @@ describe('会话路由：注销、重新验证、登录升级与改密', () => {
     const res = await request(app).get('/api/v1/users/me');
     expect(res.status).toBe(401);
   });
+});
+
+afterAll(() => {
+  if (hadMasterKey) process.env.QBAO_MASTER_KEY = previousMasterKey;
+  else delete process.env.QBAO_MASTER_KEY;
 });
