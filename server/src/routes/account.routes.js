@@ -9,7 +9,7 @@ const { sanitizeStateJson } = require('../lib/aiStateSanitizer');
 const { hasBankFields, stripBankFields } = require('../lib/bankState');
 const { ensureBankInitialized } = require('../services/bankService');
 
-// v3.44 账号状态接口：只同步题库之外的状态。题库通过 /api/v1/bank。
+// v3.38 账号状态接口：只同步题库之外的状态。题库通过 /api/v1/bank。
 // 与旧 /api/v1/data 并存，旧客户端仍可读写旧表（不自动获得新题库）。
 function validRev(v) {
   return (typeof v === 'number' && Number.isInteger(v) && v > 0) ? v : null;

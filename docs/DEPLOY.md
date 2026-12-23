@@ -118,7 +118,7 @@ npm start              # 生产请改用 systemd 单元（见 §4B.2 第 5 步�
 - **运行环境**：后端与头像处理需要 Node.js ≥ 20.9（sharp 0.35）；先升级 Node，再执行下面的迁移。
 - **升级必做**：执行 `node scripts/run_migration.js` 应用 `023_security_sessions.sql`；在 `.env` 填入
   `QBAO_MASTER_KEY`（`openssl rand -hex 32`，至少 32 字节）。缺少该键时后端会拒绝启动。
-- **结构化题库迁移（v3.44）**：上线新服务端前必须执行 024（`node scripts/run_migration.js` 自动应用）创建
+- **结构化题库迁移（v3.38）**：上线新服务端前必须执行 024（`node scripts/run_migration.js` 自动应用）创建
   `user_account_state` / `user_bank_questions` / `user_bank_rounds` / `user_bank_meta`。迁移只建表，
   旧 `user_data.state_json` 在账号首次访问新接口时懒迁移，旧表保留。
   新客户端走 `/api/v1/account` + `/api/v1/bank`，旧客户端仍走 `/api/v1/data`；两套接口**不互相桥接**，

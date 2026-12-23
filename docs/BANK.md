@@ -1,4 +1,4 @@
-# Qbao 结构化题库与独立同步（v3.44）
+# Qbao 结构化题库与独立同步（v3.38）
 
 > 解决的问题：旧版把 `chapters[*].questions / userAnswers / quizSets` 全放在 `user_data.state_json` 一行 JSONB 里。
 > 题目在题面池和每个答题轮次里各存一份，一次答题/一个答案变更都会触发整包全量 PUT。

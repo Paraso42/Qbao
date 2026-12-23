@@ -6,7 +6,7 @@ export const useSyncStore = defineStore('sync', {
     online: false,
     syncing: false,
     lastSyncAt: null,
-    // v3.44 题库独立同步状态（与账号状态同步互不阻塞）
+    // v3.38 题库独立同步状态（与账号状态同步互不阻塞）
     bank: {
       syncing: false,
       pending: false,

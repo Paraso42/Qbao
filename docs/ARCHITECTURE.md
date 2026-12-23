@@ -506,4 +506,4 @@ T10 beforeunload keepalive、T11 AI 任务自动续跑、T12 持久化配额治�
 - 2026-12-18：**AI 出题链路收口与并发限流加固**——直连与任务链共用上下文/请求/响应格式层（R15）；补题共用默认提示词与响应格式，DeepSeek 补题同步要求对象包装；队列满与上游 429 在直连路由返回可识别 429，前端不再对 `retryable:false` 叠压重试（R17）。DoD 基线刷新为 server 319 例 / 54 文件、app 309 例 / 29 文件。
 - 2026-12-18：**数据同步并发首写加固**（R16）——`PUT` rev=1 原子 upsert、`PATCH` 首写冲突统一 409；DoD 基线同上。
 - 2026-12-18：**运行环境配置集中**——新增 `server/src/config/runtime.js`，统一读取 PORT/JWT_SECRET/CORS_ORIGIN/AUTO_ADMIN/QBAO_*/GEMINI_API_KEY；配置项均按调用时读取，测试可动态切换；DoD 基线刷新为 server 322 例 / 55 文件。
-- 2026-12-23 v3.44：**结构化题库与独立同步**——新增 `024_user_bank.sql` 拆出账号状态与题库表；题库按 qid/rid 稳定行存储，轮次仅引用 qid；新增 `/account`、`/bank` 分页读取/增量写入/删除墓碑/配额接口；客户端增加 `bankModel/bankSync`，题库与账号状态分开同步，保留 IndexedDB 离线题库缓存；旧 `user_data` 与新接口不桥接。细节见 [BANK.md](BANK.md)。DoD 基线刷新为 server 445 例 / 69 文件、app 387 例 / 36 文件（2026-12-23）。
+- 2026-12-23 v3.38：**结构化题库与独立同步**——新增 `024_user_bank.sql` 拆出账号状态与题库表；题库按 qid/rid 稳定行存储，轮次仅引用 qid；新增 `/account`、`/bank` 分页读取/增量写入/删除墓碑/配额接口；客户端增加 `bankModel/bankSync`，题库与账号状态分开同步，保留 IndexedDB 离线题库缓存；旧 `user_data` 与新接口不桥接。细节见 [BANK.md](BANK.md)。DoD 基线刷新为 server 445 例 / 69 文件、app 387 例 / 36 文件（2026-12-23）。
