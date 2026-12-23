@@ -161,7 +161,7 @@ function createOpenAICompatibleProvider(config) {
   }
 
   function resolveBaseUrl(options) {
-    return (options && options.baseUrl) || baseUrl;
+    return String((options && options.baseUrl) || baseUrl).replace(/\/+$/, '');
   }
 
   function buildBody(model, messages, options, stream) {
@@ -179,19 +179,22 @@ function createOpenAICompatibleProvider(config) {
       body.response_format = mapResponseFormat(options.response_format);
     }
 
-    // ChatECNU 思考模式：thinking.enabled 才开启，强度档位由调用方按
-    // providers/catalog.js 校验后传入；关闭时不发送任何思考字段。
+    // 思考模式：thinking.enabled 才开启，强度档位由调用方按
+    // providers/catalog.js 校验后传入；默认开启思考的上游（DeepSeek）在关闭时
+    // 必须显式发送 disabled，不能只靠省略字段。
     if (options && options.thinking === true) {
       body.thinking = { type: 'enabled' };
       if (options.reasoning_effort) body.reasoning_effort = options.reasoning_effort;
+    } else if (options && options.thinking_disabled === true) {
+      body.thinking = { type: 'disabled' };
     }
 
     return body;
   }
 
-  function logRequest(streaming, model, body, contentLength) {
+  function logRequest(streaming, model, body, contentLength, options) {
     console.log(
-      `[${name}] ${streaming ? 'streaming' : 'posting'} to ${baseUrl}/chat/completions, model=${body.model}, contentLen=${contentLength}, max_tokens=${body.max_tokens}`
+      `[${name}] ${streaming ? 'streaming' : 'posting'} to ${resolveBaseUrl(options)}/chat/completions, model=${body.model}, contentLen=${contentLength}, max_tokens=${body.max_tokens}`
     );
   }
 
@@ -206,7 +209,7 @@ function createOpenAICompatibleProvider(config) {
     const endpoint = resolveBaseUrl(options) + '/chat/completions';
     const body = buildBody(model, messages, options, false);
 
-    logRequest(false, model, body, contentLength(messages));
+    logRequest(false, model, body, contentLength(messages), options);
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
@@ -228,6 +231,7 @@ function createOpenAICompatibleProvider(config) {
         },
         body: JSON.stringify(body),
         signal: controller.signal,
+        redirect: options && options.rejectRedirects ? 'error' : 'follow',
       });
       clearTimeout(timeout);
 
@@ -285,7 +289,7 @@ function createOpenAICompatibleProvider(config) {
     const endpoint = resolveBaseUrl(options) + '/chat/completions';
     const body = buildBody(model, messages, options, true);
 
-    logRequest(true, model, body, contentLength(messages));
+    logRequest(true, model, body, contentLength(messages), options);
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
@@ -312,6 +316,7 @@ function createOpenAICompatibleProvider(config) {
         },
         body: JSON.stringify(body),
         signal: controller.signal,
+        redirect: options && options.rejectRedirects ? 'error' : 'follow',
       });
 
       console.log(`[${name}] stream response status=${res.status}`);

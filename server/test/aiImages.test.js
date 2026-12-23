@@ -54,8 +54,10 @@ describe('AI 图像输入校验与消息组装', () => {
     ]);
   });
 
-  it('按模型能力拦截图像输入（DeepSeek 不支持，ECNU 支持）', () => {
-    expect(() => assertImagesSupported(resolveAiTarget('deepseek', 'deepseek-v4-flash'), [PNG]))
+  it('按模型能力拦截图像输入（DeepSeek Flash 支持，DeepSeek Pro 不支持，ECNU 支持）', () => {
+    expect(() => assertImagesSupported(resolveAiTarget('deepseek', 'deepseek-flash'), [PNG]))
+      .not.toThrow();
+    expect(() => assertImagesSupported(resolveAiTarget('deepseek', 'deepseek-v4-pro'), [PNG]))
       .toThrow(/不支持图像理解/);
     expect(() => assertImagesSupported(resolveAiTarget('ecnu', 'ecnu-max'), [PNG]))
       .not.toThrow();

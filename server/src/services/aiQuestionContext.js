@@ -37,12 +37,18 @@ async function buildQuestionContext({
   imageUrls,
   typeCounts,
   providerName,
+  responseFormat,
 } = {}) {
   const spec = normalizeTypeCounts(typeCounts);
   const images = Array.isArray(imageUrls) ? imageUrls : [];
   let systemPrompt = prompt || DEFAULT_SYSTEM_PROMPT;
-  // DeepSeek 只支持 json_object 模式，提示词中必须明确要求对象包装。
-  if (providerName === 'deepseek') systemPrompt += DEEPSEEK_JSON_HINT;
+  // json_object 模式要求顶层是对象，因此必须明确要求 {"questions": [...]} 包装；
+  // Json Schema / Gemini / 纯提示词路径仍然输出数组。以实际下发的格式为准，
+  // 不用供应商名判断，避免自定义模型或协议切换后提示词与 response_format 冲突。
+  const usesJsonObject = responseFormat
+    ? responseFormat.type === 'json_object'
+    : providerName === 'deepseek';
+  if (usesJsonObject) systemPrompt += DEEPSEEK_JSON_HINT;
 
   let userText = textContent || '';
   const pool = await loadPoolTextForChapter(userId, chapterId || null, userText);

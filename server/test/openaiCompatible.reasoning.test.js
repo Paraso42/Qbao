@@ -58,11 +58,17 @@ describe('OpenAI-compatible 适配器：ChatECNU 思考模式', () => {
       max_tokens: 100,
       thinking: false,
     });
+    await provider.chatCompletions('sk-test', 'ecnu-max', messages, {
+      max_tokens: 100,
+      thinking: false,
+      thinking_disabled: true,
+    });
 
     expect(bodies[0].thinking).toEqual({ type: 'enabled' });
     expect(bodies[0].reasoning_effort).toBe('max');
     expect(bodies[1]).not.toHaveProperty('thinking');
     expect(bodies[1]).not.toHaveProperty('reasoning_effort');
+    expect(bodies[2].thinking).toEqual({ type: 'disabled' });
   });
 
   it('多模态 content 数组不会影响请求与文本长度日志', async () => {

@@ -233,6 +233,57 @@ describe('AI 出题全链路（任务队列）', () => {
     expect(call.body.reasoning_effort).toBe('max');
   });
 
+  it('任务携带 aiOverride → 使用自定义地址/模型能力，关闭 DeepSeek 思考时发送显式禁用参数', async () => {
+    upstream = installUpstream({ questions: sampleQuestions() });
+
+    const created = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'deepseek')
+      .set('x-ai-model', 'my-model')
+      .send({
+        textContent: '操作系统是管理计算机硬件与软件资源的程序。',
+        typeCounts: { single: 1, judge: 0, term: 0, short: 0 },
+        selfCheck: false,
+        reasoning: { enabled: false },
+        aiOverride: {
+          baseUrl: 'https://8.8.8.8/v1',
+          protocol: 'openai-compatible',
+          modelConfig: {
+            id: 'my-model',
+            name: '自定义模型',
+            streaming: true,
+            jsonSchema: true,
+            jsonObject: true,
+            vision: true,
+            thinking: true,
+            reasoningEfforts: ['low', 'high'],
+            defaultReasoningEffort: 'high',
+            context: 200000,
+            maxOutput: 8192,
+            explicitThinkingDisable: true,
+          },
+        },
+      });
+
+    expect(created.status).toBe(202);
+    expect(created.body.task.request.body.aiOverride.baseUrl).toBe('https://8.8.8.8/v1');
+
+    await drainWorker();
+
+    expect(upstream.calls.length).toBe(1);
+    const call = upstream.calls[0];
+    expect(call.url).toBe('https://8.8.8.8/v1/chat/completions');
+    expect(call.body.model).toBe('my-model');
+    expect(call.body.thinking).toEqual({ type: 'disabled' });
+    expect(call.body.response_format.type).toBe('json_schema');
+    expect(call.body.messages[0].content).toContain('只输出纯JSON数组');
+    expect(call.body.messages[0].content).not.toContain('必须输出一个合法的JSON对象');
+    const task = await getAiTask(1, 1);
+    expect(task.status).toBe('completed');
+  });
+
   it('任务携带图片 → 上游收到多模态 content，任务响应不放大 base64', async () => {
     upstream = installUpstream({ questions: sampleQuestions() });
     const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lKqS5QAAAABJRU5ErkJggg==';
@@ -280,7 +331,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('Authorization', 'Bearer ' + token)
       .set('x-ai-api-key', 'sk-test-key-0123456789')
       .set('x-ai-provider', 'deepseek')
-      .set('x-ai-model', 'deepseek-v4-flash')
+      .set('x-ai-model', 'deepseek-v4-pro')
       .send({
         textContent: '资料',
         imageUrls: [image],

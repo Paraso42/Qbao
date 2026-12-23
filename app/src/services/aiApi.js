@@ -10,7 +10,8 @@ export const AI_PROVIDER_FALLBACK = [
     name: 'ChatECNU（华师大）',
     description: '华东师范大学官方模型服务。个人项目不接入学校 OA，使用学校开放平台的 API Key 即可调用。',
     baseUrl: 'https://chat.ecnu.edu.cn/open/api/v1',
-    supportsCustomBaseUrl: false,
+    apiStyle: 'openai-compatible',
+    supportsCustomBaseUrl: true,
     keyHelpUrl: 'https://aiconsole.ecnu.edu.cn/#/api-key',
     docsUrl: 'https://developer.ecnu.edu.cn/vitepress/llm/model.html',
     capabilities: {
@@ -41,9 +42,52 @@ export const AI_PROVIDER_FALLBACK = [
       }
     ]
   },
-  { id: 'deepseek', name: 'DeepSeek', models: [{ id: 'deepseek-v4-flash', name: 'deepseek-v4-flash' }, { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro' }] },
-  { id: 'openai', name: 'OpenAI ChatGPT', models: [{ id: 'gpt-4o', name: 'gpt-4o' }, { id: 'gpt-4o-mini', name: 'gpt-4o-mini' }, { id: 'gpt-4.1', name: 'gpt-4.1' }] },
-  { id: 'gemini', name: 'Google Gemini', models: [{ id: 'gemini-2.5-flash', name: 'gemini-2.5-flash' }, { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro' }] }
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com',
+    apiStyle: 'openai-compatible',
+    supportsCustomBaseUrl: true,
+    capabilities: {
+      streaming: true, jsonSchema: false, jsonObject: true, vision: true, thinking: true,
+      maxContext: 1048576, maxOutput: 393216
+    },
+    defaults: { temperature: 0.7, maxTokens: 4096 },
+    models: [
+      {
+        id: 'deepseek-flash', name: 'deepseek-flash（V4.1 Flash · 推荐）',
+        description: 'DeepSeek V4.1-Flash-1214，支持图像理解、思考模式与 1M 上下文',
+        recommended: true, streaming: true, jsonSchema: false, jsonObject: true,
+        vision: true, thinking: true, reasoningEfforts: ['low', 'high', 'max'],
+        defaultReasoningEffort: 'high', context: 1048576, maxOutput: 393216,
+        explicitThinkingDisable: true
+      },
+      {
+        id: 'deepseek-v4-pro', name: 'deepseek-v4-pro（V4 Pro）',
+        streaming: true, jsonSchema: false, jsonObject: true,
+        vision: false, thinking: true, reasoningEfforts: ['low', 'high', 'max'],
+        defaultReasoningEffort: 'high', context: 1048576, maxOutput: 393216,
+        explicitThinkingDisable: true
+      },
+      {
+        id: 'deepseek-v4-flash', name: 'deepseek-v4-flash（兼容别名）',
+        aliasOf: 'deepseek-flash', legacy: true, streaming: true,
+        jsonSchema: false, jsonObject: true, vision: true, thinking: true,
+        reasoningEfforts: ['low', 'high', 'max'], defaultReasoningEffort: 'high',
+        context: 1048576, maxOutput: 393216, explicitThinkingDisable: true
+      }
+    ]
+  },
+  {
+    id: 'openai', name: 'OpenAI ChatGPT', baseUrl: 'https://api.openai.com/v1',
+    apiStyle: 'openai-compatible', supportsCustomBaseUrl: true,
+    capabilities: {
+      streaming: true, jsonSchema: true, jsonObject: true, vision: true, thinking: false,
+      maxContext: 1048576, maxOutput: 65536
+    },
+    models: [{ id: 'gpt-4o', name: 'gpt-4o' }, { id: 'gpt-4o-mini', name: 'gpt-4o-mini' }, { id: 'gpt-4.1', name: 'gpt-4.1' }]
+  },
+  { id: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', apiStyle: 'gemini', supportsCustomBaseUrl: true, models: [{ id: 'gemini-2.5-flash', name: 'gemini-2.5-flash' }, { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro' }] }
 ]
 
 export async function fetchProvidersList() {
@@ -60,21 +104,22 @@ export async function fetchProvidersList() {
 }
 
 // ChatECNU API Key 预检（不消耗出题额度，只读取 /models）
-export async function aiCheckEcnKey({ apiKey, provider = 'ecnu', model }) {
+export async function aiCheckEcnKey({ apiKey, provider = 'ecnu', model, aiOverride }) {
   const res = await apiFetch('/ai/ecnu/check-key', {
     method: 'POST',
     headers: aiHeaders({ apiKey, provider, model }),
+    body: aiOverride ? { aiOverride } : {},
   })
   if (!res || !res.ok) throw new Error(await readApiErrorSafe(res, 'API Key 校验失败'))
   return res.json()
 }
 
 // 最小化连接测试（POST /ai/test）
-export async function aiTest({ apiKey, provider, model, message }) {
+export async function aiTest({ apiKey, provider, model, message, aiOverride }) {
   const res = await apiFetch('/ai/test', {
     method: 'POST',
     headers: { 'x-ai-api-key': apiKey, 'x-ai-model': model, 'x-ai-provider': provider },
-    body: { message: message || 'ping' },
+    body: { message: message || 'ping', ...(aiOverride ? { aiOverride } : {}) },
   })
   if (!res || !res.ok) throw new Error(await readApiErrorSafe(res, '连接测试失败'))
   return res.json()
@@ -99,7 +144,7 @@ function aiHeaders({ apiKey, provider, model, stream }) {
   return h
 }
 
-export function buildAiGenerateBody({ textContent, imageUrls, typeCounts, prompt, chapterHistory, chapterId, selfCheck, reasoning }) {
+export function buildAiGenerateBody({ textContent, imageUrls, typeCounts, prompt, chapterHistory, chapterId, selfCheck, reasoning, aiOverride }) {
   return JSON.stringify({
     textContent,
     imageUrls: Array.isArray(imageUrls) ? imageUrls : [],
@@ -111,7 +156,8 @@ export function buildAiGenerateBody({ textContent, imageUrls, typeCounts, prompt
       tagStats: {}, topWrongTags: []
     },
     chapterId,
-    reasoning: reasoning || { enabled: false }
+    reasoning: reasoning || { enabled: false },
+    ...(aiOverride ? { aiOverride } : {})
   })
 }
 

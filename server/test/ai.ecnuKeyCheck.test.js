@@ -59,6 +59,25 @@ describe('ChatECNU API Key 预检', () => {
     }
   });
 
+  it('自定义 API 地址或协议不走学校预检，避免把 Key 发错服务（提示改用测试连接）', async () => {
+    const upstream = fakeFetch();
+    try {
+      const res = await request(app)
+        .post('/api/v1/ai/ecnu/check-key')
+        .set('Authorization', 'Bearer ' + token)
+        .set('x-ai-api-key', 'sk-test-key-1234567890')
+        .set('x-ai-provider', 'ecnu')
+        .set('x-ai-model', 'ecnu-plus')
+        .send({ aiOverride: { baseUrl: 'https://8.8.8.8/v1' } });
+
+      expect(res.status).toBe(422);
+      expect(res.body.error).toContain('测试连接');
+      expect(upstream.calls).toHaveLength(0);
+    } finally {
+      upstream.restore();
+    }
+  });
+
   it('有效密钥 → 200，并返回模型可用性（不发出题请求）', async () => {
     const upstream = fakeFetch({
       body: JSON.stringify({ object: 'list', data: [{ id: 'ecnu-plus' }, { id: 'ecnu-max' }] }),

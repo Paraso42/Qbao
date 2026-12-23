@@ -19,7 +19,7 @@ import { useDataStore } from './data'
 import { useUserStore } from './user'
 import { useUiStore } from './ui'
 import { getAiApiKey } from '../services/aiKeys'
-import { aiCheckEcnKey, aiTest } from '../services/aiApi'
+import { aiCheckEcnKey, aiTest, fetchProvidersList } from '../services/aiApi'
 
 function makeLocalStorageStub(seed = {}) {
   const map = new Map(Object.entries(seed))
@@ -199,6 +199,80 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
     expect(res.message).toContain('API Key 无效')
     expect(ai.keyCheck.state).toBe('invalid')
     expect(aiCheckEcnKey).toHaveBeenCalledWith({ apiKey: 'sk-test-key-1234567890', provider: 'ecnu', model: 'ecnu-plus' })
+  })
+
+  it('高级设置保存最小覆盖，并合并到 provider/模型目录与请求参数', async () => {
+    const { ai } = setupStores()
+    fetchProvidersList.mockResolvedValueOnce([{
+      id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com',
+      apiStyle: 'openai-compatible',
+      capabilities: { streaming: true, jsonSchema: false, jsonObject: true, vision: false, thinking: true, maxContext: 1048576, maxOutput: 393216 },
+      models: [{
+        id: 'deepseek-flash', name: 'deepseek-flash', streaming: true, jsonSchema: false,
+        jsonObject: true, vision: true, thinking: true, reasoningEfforts: ['low', 'high', 'max'],
+        defaultReasoningEffort: 'high', context: 1048576, maxOutput: 393216,
+      }],
+    }])
+    await ai.ensureProviders()
+    ai.saveAdvancedAiConfig({
+      provider: 'deepseek',
+      model: 'my-model',
+      baseUrl: 'https://8.8.8.8/v1',
+      protocol: 'gemini',
+      models: [
+        {
+          id: 'deepseek-flash', name: 'deepseek-flash', streaming: true, jsonSchema: false,
+          jsonObject: true, vision: true, thinking: true, reasoningEfforts: ['low', 'high', 'max'],
+          defaultReasoningEffort: 'high', context: 1048576, maxOutput: 393216,
+        },
+        {
+          id: 'my-model', name: '我的模型', streaming: true, jsonSchema: true,
+          jsonObject: true, vision: true, thinking: true, reasoningEfforts: ['low', 'high'],
+          defaultReasoningEffort: 'high', context: 200000, maxOutput: 8192,
+        },
+      ],
+      thinking: true,
+      reasoningEffort: 'high',
+      selfCheck: true,
+      systemPrompt: '测试提示词',
+    })
+
+    const data = useDataStore()
+    expect(data.state.aiConfig.provider).toBe('deepseek')
+    expect(data.state.aiConfig.modelByProvider.deepseek).toBe('my-model')
+    expect(data.state.aiConfig.providerOverrides.deepseek).toMatchObject({
+      baseUrl: 'https://8.8.8.8/v1',
+      protocol: 'gemini',
+    })
+    expect(data.state.aiConfig.providerOverrides.deepseek.models).toHaveLength(2)
+    expect(ai.getProvider('deepseek').baseUrl).toBe('https://8.8.8.8/v1')
+    expect(ai.getProvider('deepseek').apiStyle).toBe('gemini')
+    expect(ai.getProvider('deepseek').models.some((m) => m.id === 'my-model')).toBe(true)
+    expect(ai.effectiveModel()).toBe('my-model')
+
+    aiTest.mockClear()
+    await ai.testConnection({ apiKey: 'sk-test-key-1234567890' })
+    expect(aiTest).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'deepseek',
+      model: 'my-model',
+      aiOverride: expect.objectContaining({
+        baseUrl: 'https://8.8.8.8/v1',
+        protocol: 'gemini',
+        modelConfig: expect.objectContaining({ id: 'my-model', jsonSchema: true }),
+      }),
+    }))
+  })
+
+  it('高级设置改成自定义地址后，出题前的学校预检不把 Key 发到学校接口', async () => {
+    const { ai } = setupStores()
+    ai.saveAiConfig({ provider: 'ecnu', model: 'ecnu-plus', apiKey: 'sk-test-key-1234567890' })
+    ai.saveProviderOverride('ecnu', { baseUrl: 'https://8.8.8.8/v1' })
+    aiCheckEcnKey.mockClear()
+
+    const res = await ai.validateKeyForGeneration()
+    expect(res).toMatchObject({ ok: true })
+    expect(aiCheckEcnKey).not.toHaveBeenCalled()
+    expect(ai.keyCheck.state).toBe('unverified')
   })
 
   it('保存 Key 后 hasKeyForProvider 立即刷新（不依赖重新加载页面）', () => {

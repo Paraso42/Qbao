@@ -20,6 +20,7 @@ const { ApiError } = require('../lib/errorHandler');
 const { upstreamMessage } = require('../lib/aiErrors');
 const { finalizeAiQuestions } = require('./aiQuestionFinalizer');
 const { buildQuestionContext } = require('./aiQuestionContext');
+const { responseFormatFor } = require('../lib/aiResponseFormat');
 const { requestNonStreamQuestions } = require('./aiQuestionRequest');
 const { assertChapterCanGenerate } = require('./chapterSessionGuard');
 const {
@@ -31,6 +32,7 @@ const {
 const pointsService = require('./pointsService');
 const P = require('../config/points');
 const { assertImagesSupported } = require('../lib/aiImages');
+const { assertSafeAiBaseUrl } = require('../lib/aiEndpoint');
 
 const TASK_STATUS = {
   QUEUED: 'queued',
@@ -81,8 +83,12 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
   // 章节未完成规则校验（与 /ai/generate 一致）：未做完题目不允许继续出题
   await assertChapterCanGenerate(userId, body.chapterId || null);
 
+  // 高级设置里的自定义地址在落库前做公网 HTTPS 校验，避免任务排队很久后才失败。
+  if (body.aiOverride && body.aiOverride.baseUrl) {
+    await assertSafeAiBaseUrl(body.aiOverride.baseUrl);
+  }
   // Provider/模型解析前置：未知 Provider 应尽早 422，不给锁表留副作用
-  const target = resolveAiTarget(providerName, model);
+  const target = resolveAiTarget(providerName, model, body.aiOverride);
   // 思考参数也前置校验，避免任务落库后执行时才因不支持的档位失败。
   resolveReasoningOptions(body.reasoning, target);
   const imageUrls = Array.isArray(body.imageUrls) ? body.imageUrls : [];
@@ -99,7 +105,12 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
     prompt: body.prompt,
     imageUrls,
     typeCounts: body.typeCounts,
-    providerName: target.providerConfig.id,
+    responseFormat: responseFormatFor({
+      provider: target.provider,
+      providerName: target.provider.name,
+      model: target.model,
+      modelConfig: target.modelConfig,
+    }),
   });
 
   // round6 同章节互斥：任务路径与直连路径共用 ai_generation_locks。
@@ -227,7 +238,10 @@ async function cancelAiTask(userId, taskId) {
 async function runTaskGeneration(task, secret, signal) {
   const request = task.request_json || {};
   const body = request.body || {};
-  const target = resolveAiTarget(request.provider, request.model);
+  if (body.aiOverride && body.aiOverride.baseUrl) {
+    await assertSafeAiBaseUrl(body.aiOverride.baseUrl);
+  }
+  const target = resolveAiTarget(request.provider, request.model, body.aiOverride);
   const reasoningOpts = resolveReasoningOptions(body.reasoning, target);
   const imageUrls = Array.isArray(secret.images)
     ? secret.images
@@ -243,7 +257,12 @@ async function runTaskGeneration(task, secret, signal) {
     prompt: body.prompt,
     imageUrls,
     typeCounts: body.typeCounts,
-    providerName: target.providerConfig.id,
+    responseFormat: responseFormatFor({
+      provider: target.provider,
+      providerName: target.provider.name,
+      model: target.model,
+      modelConfig: target.modelConfig,
+    }),
   });
   console.log('[ai-task] task id=' + task.id + ' chapterId=' + (body.chapterId || 'none') +
     ' textContentLen=' + context.userText.length + ' poolFiles=' + context.poolFilesStatus.length +
@@ -259,6 +278,7 @@ async function runTaskGeneration(task, secret, signal) {
     provider: target.provider,
     apiKey: secret.apiKey,
     model: target.model,
+    modelConfig: target.modelConfig,
     providerName: target.providerConfig.id,
     systemPrompt: context.systemPrompt,
     userText: context.userText,

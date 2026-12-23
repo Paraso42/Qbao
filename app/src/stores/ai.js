@@ -21,6 +21,10 @@ import { collectChapterHistory } from '../services/aiHistory'
 import { normalizeQuestions, applyStrategyCompliance, nonStreamGenerate, processPoolDiagnostics, prepareUploadData } from '../services/aiTasks'
 import { createServerTaskController } from '../services/aiServerTasks'
 import { createMaterialManager } from '../services/aiMaterials'
+import {
+  applyProviderOverride, buildProviderOverride, normalizeProviderOverride,
+  runtimeOverrideFrom,
+} from '../services/aiProviderConfig'
 
 export const useAiStore = defineStore('ai', () => {
   const data = useDataStore()
@@ -28,7 +32,7 @@ export const useAiStore = defineStore('ai', () => {
   const ui = useUiStore()
   const quiz = useQuizStore()
 
-  const providers = ref([])
+  const rawProviders = ref([])
   const providersLoaded = ref(false)
   const runnerActive = ref(false)
   const abortController = ref(null)
@@ -54,6 +58,11 @@ export const useAiStore = defineStore('ai', () => {
   } = createMaterialManager({ data, ui })
 
   const aiConfig = computed(() => data.state.aiConfig || {})
+  // 服务端目录是基础，用户覆盖只保存与基础目录不同的字段，这样未来更新默认值时不会被旧配置冻结。
+  const providers = computed(() => {
+    const overrides = aiConfig.value.providerOverrides || {}
+    return rawProviders.value.map((provider) => applyProviderOverride(provider, overrides[provider.id]))
+  })
 
   // —— 任务执行归属（round5.1：多端重复生成修复） ——
   // 多窗口/多端同时在线时，云端队列合并会把一端创建的任务带到另一端；老逻辑对
@@ -107,10 +116,10 @@ export const useAiStore = defineStore('ai', () => {
   async function ensureProviders(force = false) {
     if (providersLoaded.value && !force) return providers.value
     try {
-      providers.value = await fetchProvidersList()
+      rawProviders.value = await fetchProvidersList()
       providersError.value = ''
     } catch (e) {
-      providers.value = []
+      rawProviders.value = []
       providersError.value = (e && e.message) || '无法连接 AI 服务'
       console.warn('[ai] fetchProviders failed:', e && e.message)
     } finally {
@@ -122,9 +131,33 @@ export const useAiStore = defineStore('ai', () => {
   function getProvider(id) {
     return providers.value.find((p) => p.id === id) || null
   }
+  // 未叠加用户覆盖的目录项，用于计算覆盖差异（保存最少的自定义字段）。
+  function getBaseProvider(id) {
+    return rawProviders.value.find((p) => p.id === id) || null
+  }
+  function getProviderOverride(id) {
+    return (aiConfig.value.providerOverrides || {})[id] || null
+  }
+  function saveProviderOverride(providerId, override) {
+    if (!providerId) return
+    const cfg = data.state.aiConfig
+    if (!cfg) data.state.aiConfig = {}
+    if (!cfg.providerOverrides) cfg.providerOverrides = {}
+    const normalized = normalizeProviderOverride(override)
+    if (normalized) cfg.providerOverrides[providerId] = normalized
+    else delete cfg.providerOverrides[providerId]
+    data.saveState()
+  }
+  function runtimeAiOverride(providerId, modelId) {
+    if (!providerId || !modelId) return undefined
+    return runtimeOverrideFrom(getProviderOverride(providerId), modelId)
+  }
   function defaultModelFor(providerId) {
     const p = getProvider(providerId)
-    if (p && p.models && p.models.length > 0) return p.models[0].id
+    if (p && p.models && p.models.length > 0) {
+      const preferred = p.models.find((m) => !m.legacy) || p.models[0]
+      return preferred.id
+    }
     return 'ecnu-max'
   }
   function rememberModel(providerId, modelId) {
@@ -139,9 +172,11 @@ export const useAiStore = defineStore('ai', () => {
   function effectiveModel() {
     const ac = aiConfig.value
     const provider = ac.provider || 'ecnu'
+    const p = getProvider(provider)
+    const validModel = (id) => !p || !p.models || p.models.length === 0 || p.models.some((m) => m.id === id)
     const remembered = (data.state.aiConfig.modelByProvider || {})[provider]
-    if (remembered) return remembered
-    if (ac.model) return ac.model
+    if (remembered && validModel(remembered)) return remembered
+    if (ac.model && validModel(ac.model)) return ac.model
     return defaultModelFor(provider)
   }
 
@@ -180,15 +215,24 @@ export const useAiStore = defineStore('ai', () => {
     if (key.length < 10) {
       fail('AI_KEY_INVALID', '这个 API Key 太短，可能没有复制完整。请回到学校开放平台重新复制完整的 Key。')
     }
-    // 当前只为学校模型提供不消耗额度的远端预检；其它服务商先做本地完整性检查，
+    // 当前只为学校官方接口提供不消耗额度的远端预检；其它服务商、或者
+    // 学校接口被改成自定义地址/协议时，先做本地完整性检查，
     // 真正的有效性在首次「测试连接」或生成时由服务端判定。
-    if (providerId !== 'ecnu') {
+    const providerOverride = getProviderOverride(providerId)
+    const customEndpoint = !!(providerOverride && (providerOverride.baseUrl || providerOverride.protocol))
+    if (providerId !== 'ecnu' || customEndpoint) {
       keyCheck.value = { state: 'unverified', provider: providerId, message: '', checkedAt: Date.now() }
       return { ok: true, provider: providerId, verified: false }
     }
     keyCheck.value = { state: 'checking', provider: providerId, message: '', checkedAt: Date.now() }
     try {
-      const res = await aiCheckEcnKey({ apiKey: key, provider: providerId, model: model || effectiveModel() })
+      const resolvedModel = model || effectiveModel()
+      const res = await aiCheckEcnKey({
+        apiKey: key,
+        provider: providerId,
+        model: resolvedModel,
+        aiOverride: runtimeAiOverride(providerId, resolvedModel),
+      })
       keyCheck.value = { state: 'valid', provider: providerId, message: '', checkedAt: Date.now() }
       return { ...res, ok: true, provider: providerId, verified: true }
     } catch (e) {
@@ -243,7 +287,7 @@ export const useAiStore = defineStore('ai', () => {
   }
 
   // 设置页可在保存前用表单中的临时 Key 测试；成功后再保存，避免错误 Key 覆盖已保存的有效 Key。
-  async function testConnection({ provider, model, apiKey } = {}) {
+  async function testConnection({ provider, model, apiKey, aiOverride } = {}) {
     const ac = aiConfig.value
     const providerId = provider || ac.provider || 'ecnu'
     const key = apiKey === undefined
@@ -251,8 +295,31 @@ export const useAiStore = defineStore('ai', () => {
       : normalizeAiApiKeyInput(apiKey)
     if (!key) throw new Error('请先保存 API 密钥')
     const modelId = model || (providerId === (ac.provider || 'ecnu') ? effectiveModel() : defaultModelFor(providerId))
-    const res = await aiTest({ apiKey: key, provider: providerId, model: modelId, message: 'ping' })
+    const runtimeOverride = aiOverride === undefined ? runtimeAiOverride(providerId, modelId) : aiOverride
+    const res = await aiTest({ apiKey: key, provider: providerId, model: modelId, message: 'ping', aiOverride: runtimeOverride })
     return { ...res, provider: providerId, model: modelId }
+  }
+
+  // 高级设置与配置文件导入共用：先算「相对服务端默认目录的最小覆盖」，再保存。
+  function saveAdvancedAiConfig({
+    provider, model, apiKey, baseUrl, protocol, models,
+    thinking, reasoningEffort, selfCheck, systemPrompt,
+  }) {
+    const baseProvider = getBaseProvider(provider)
+    if (!baseProvider) throw new Error('未知 AI 供应商：' + provider)
+    const override = buildProviderOverride(baseProvider, { baseUrl, protocol, models })
+    saveProviderOverride(provider, override)
+    saveAiConfig({
+      provider,
+      model,
+      apiKey,
+      systemPrompt,
+      selfCheck,
+      useServerQueue: true,
+      thinking,
+      reasoningEffort: thinking ? reasoningEffort : '',
+    })
+    return { override }
   }
 
   // —— 任务队列 ——
@@ -335,11 +402,14 @@ export const useAiStore = defineStore('ai', () => {
     const ac = aiConfig.value
     const envPrompt = ac.systemPrompt ? (ac.systemPrompt.trim() + '\n\n') : ''
     const hist = collectChapterHistory(data.state, task.chapterId)
+    const providerId = ac.provider || 'ecnu'
+    const modelId = effectiveModel()
     return {
       ac,
-      apiKey: getAiApiKey(ac.provider || 'ecnu'),
-      provider: ac.provider || 'ecnu',
-      model: effectiveModel(),
+      apiKey: getAiApiKey(providerId),
+      provider: providerId,
+      model: modelId,
+      aiOverride: runtimeAiOverride(providerId, modelId),
       finalPrompt: envPrompt + task.promptText,
       typeCounts: task.strategySnapshot ? task.strategySnapshot.typeCounts : { single: 10, judge: 5, term: 2, short: 1 },
       chapterHistory: hist,
@@ -394,7 +464,8 @@ export const useAiStore = defineStore('ai', () => {
           chapterHistory: opts.chapterHistory,
           chapterId: task.chapterId,
           selfCheck: ac.selfCheck === true,
-          reasoning: opts.reasoning || { enabled: false }
+          reasoning: opts.reasoning || { enabled: false },
+          aiOverride: opts.aiOverride
         }
       })
       serverTaskId = createData.task.id
@@ -651,9 +722,9 @@ export const useAiStore = defineStore('ai', () => {
     queueDialogOpen, serverTasks, serverTasksLoading,
     aiConfig, keyRevision, keyCheck,
     getChapterMaterials, saveChapterMaterials,
-    ensureProviders, getProvider, defaultModelFor, rememberModel, recalledModel, effectiveModel,
+    ensureProviders, getProvider, getBaseProvider, getProviderOverride, defaultModelFor, rememberModel, recalledModel, effectiveModel,
     hasKeyForProvider, checkKey, validateKeyForGeneration,
-    saveAiConfig, clearApiKey, testConnection,
+    saveAiConfig, saveProviderOverride, saveAdvancedAiConfig, clearApiKey, testConnection, runtimeAiOverride,
     enqueueGenerate, cancelTask, cancelAll, hasTaskForChapter, resumeQueuedTasks, reconcileQueue, pruneTaskQueue,
     refreshServerTasks, importServerTaskResult, cancelServerTask,
     openQueueDialog, closeQueueDialog,

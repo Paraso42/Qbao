@@ -3,6 +3,7 @@
 // localStorage 键与数据结构保持兼容：老用户数据无缝升级。
 // ============================================================
 import { migrateLegacyAiKeysFromState, stripAiSecretsFromState, hasAnyAiApiKey } from './aiKeys'
+import { normalizeProviderOverrides } from './aiProviderConfig'
 import * as stateDb from './stateDb'
 
 export const DEFAULT_STATE = {
@@ -634,6 +635,7 @@ export function migrateState(s) {
   s.aiConfig.useServerQueue = true
   if (typeof s.aiConfig.thinking !== 'boolean') s.aiConfig.thinking = false
   if (typeof s.aiConfig.reasoningEffort !== 'string') s.aiConfig.reasoningEffort = ''
+  s.aiConfig.providerOverrides = normalizeProviderOverrides(s.aiConfig.providerOverrides)
   // 华师大模型默认开启思考，默认强度为「高」（ecnu-plus / ecnu-max 当前官方均支持 high）。
   // 只迁移一次，之后用户主动关闭的设定会被保留。
   if (!s.aiConfig.reasoningDefaultsVersion) {

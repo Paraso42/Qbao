@@ -22,6 +22,7 @@ const { acquireChapterGenerationLock } = require('../services/chapterGenerationL
 const { POOL_ALLOWED_EXTS, AI_UPLOAD_MAX_TOTAL_BYTES } = require('../config/files');
 const { assertImagesSupported } = require('../lib/aiImages');
 const { responseFormatFor } = require('../lib/aiResponseFormat');
+const { assertSafeAiBaseUrl } = require('../lib/aiEndpoint');
 const { AiQueueError } = require('../lib/aiConcurrencyGate');
 const { upstreamStatus, upstreamMessage, upstreamClientStatus } = require('../lib/aiErrors');
 const pointsService = require('../services/pointsService');
@@ -55,6 +56,12 @@ async function recordGenerationSuccess(userId, model, quotaAt) {
 // 具体错误文案与状态映射集中在 lib/aiErrors.js，任务队列与直连路径保持同一口径。
 function friendlyUpstreamError(e, providerName) {
   return upstreamMessage(e, providerName);
+}
+
+async function assertSafeOverride(aiOverride) {
+  if (aiOverride && aiOverride.baseUrl) {
+    await assertSafeAiBaseUrl(aiOverride.baseUrl);
+  }
 }
 
 // 并发闸门/上游限流要返回可识别的 429，而不是被兜成 500：
@@ -145,12 +152,17 @@ module.exports = function (app) {
 
   // ChatECNU API Key 预检：只读取官方 /models，不生成题目、不消耗出题额度。
   // 前端在「开始出题」前调用，用于把空白/失效 Key 在入队之前挡住并给出修复指引。
-  app.post('/api/v1/ai/ecnu/check-key', requireAuth, asyncHandler(async (req, res) => {
+  app.post('/api/v1/ai/ecnu/check-key', validate({ body: aiTestBodySchema }), requireAuth, asyncHandler(async (req, res) => {
     const parsed = parseAiHeaders(req);
     if (parsed.providerName !== 'ecnu') {
       throw new ApiError(422, '当前仅支持校验 ChatECNU 的 API Key');
     }
-    const target = resolveAiTarget(parsed.providerName, parsed.model);
+    const aiOverride = req.body && req.body.aiOverride;
+    await assertSafeOverride(aiOverride);
+    const target = resolveAiTarget(parsed.providerName, parsed.model, aiOverride);
+    if (target.isCustomBaseUrl || target.providerConfig.apiStyle !== 'openai-compatible') {
+      throw new ApiError(422, '自定义 API 地址或协议请使用「测试连接」校验');
+    }
     const endpoint = String(target.providerConfig.baseUrl || '').replace(/\/+$/, '') + '/models';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
@@ -166,6 +178,7 @@ module.exports = function (app) {
           'Connection': 'close',
         },
         signal: controller.signal,
+        redirect: aiOverride && aiOverride.baseUrl ? 'error' : 'follow',
       });
     } catch (e) {
       if (e && e.name === 'AbortError') {
@@ -262,7 +275,11 @@ module.exports = function (app) {
   app.post('/api/v1/ai/generate', validate({ body: aiGenerateBodySchema }), requireAuth, async (req, res) => {
     let releaseGenLock = null
     try {
-      const parsed = parseAiHeaders(req); const target = resolveAiTarget(parsed.providerName, parsed.model); const apiKey = parsed.apiKey;
+      const parsed = parseAiHeaders(req);
+      const aiOverride = req.body && req.body.aiOverride;
+      await assertSafeOverride(aiOverride);
+      const target = resolveAiTarget(parsed.providerName, parsed.model, aiOverride);
+      const apiKey = parsed.apiKey;
       const model = target.model;
         req.aiModel = model;
       const providerName = target.providerConfig.id;
@@ -279,6 +296,7 @@ module.exports = function (app) {
       await assertChapterCanGenerate(req.userId, chapterId || null);
 
       const provider = target.provider;
+      const responseFormat = responseFormatFor({ provider, providerName, model, modelConfig: target.modelConfig });
       console.log('AI generate: provider=' + providerName + ', model=' + model +
         ', textContentLen=' + (textContent ? textContent.length : 0) +
         ', images=' + imageUrls.length +
@@ -311,7 +329,7 @@ module.exports = function (app) {
         prompt,
         imageUrls,
         typeCounts,
-        providerName,
+        responseFormat,
       });
       const safeTc = context.counts;
       const totalQ = context.totalQuestions;
@@ -340,7 +358,7 @@ module.exports = function (app) {
 
         // Auto-select response_format based on provider capability
         var streamOpts = { temperature: 0.7, max_tokens: maxTokens, ...reasoningOpts };
-        var streamFormat = responseFormatFor({ provider, providerName, model });
+        var streamFormat = responseFormat;
         if (streamFormat) streamOpts.response_format = streamFormat;
         // Gemini: no response_format — prompt-only JSON enforcement
 
@@ -485,7 +503,7 @@ module.exports = function (app) {
 
         // JSON 解析失败/0 题 → 纠正性重试（≤2 次非流式），仍失败才报错
         const retried = await retryJsonQuestions({
-          provider, apiKey, model, providerName, systemPrompt, userText,
+          provider, apiKey, model, modelConfig: target.modelConfig, providerName, systemPrompt, userText,
           maxTokens, reasoning: reasoningOpts, imageUrls,
           signal: streamAborter.signal, lastRaw: finalFullContent,
         });
@@ -507,7 +525,7 @@ module.exports = function (app) {
       } else {
         // Non-streaming path — 与任务队列共用请求层
         const generation = await requestNonStreamQuestions({
-          provider, apiKey, model, providerName, systemPrompt, userText,
+          provider, apiKey, model, modelConfig: target.modelConfig, providerName, systemPrompt, userText,
           maxTokens, reasoning: reasoningOpts, imageUrls,
         });
         const finalized = await finalizeAiQuestions({
@@ -563,7 +581,9 @@ module.exports = function (app) {
     // POST /api/v1/ai/test — 最小化连接测试，不生成题目、不污染业务日志语义。
     app.post('/api/v1/ai/test', validate({ body: aiTestBodySchema }), requireAuth, asyncHandler(async (req, res) => {
       const parsed = parseAiHeaders(req);
-      const target = resolveAiTarget(parsed.providerName, parsed.model);
+      const aiOverride = req.body && req.body.aiOverride;
+      await assertSafeOverride(aiOverride);
+      const target = resolveAiTarget(parsed.providerName, parsed.model, aiOverride);
       const reasoningOpts = resolveReasoningOptions(req.body && req.body.reasoning, target);
 
       const startedAt = Date.now();

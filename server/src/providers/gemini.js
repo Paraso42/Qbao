@@ -61,6 +61,7 @@ function convertMessages(messages) {
 async function chatCompletions(apiKey, model, messages, options) {
   var key = apiKey || runtime.geminiApiKey() || '';
   var m = model || 'gemini-2.5-flash';
+  var baseUrl = String((options && options.baseUrl) || BASE_URL).replace(/\/+$/, '');
 
   var converted = convertMessages(messages);
 
@@ -79,7 +80,7 @@ async function chatCompletions(apiKey, model, messages, options) {
 
   var contentLen = (messages[1] && messages[1].content && typeof messages[1].content === 'string')
     ? messages[1].content.length : 0;
-  console.log('[gemini] posting to', BASE_URL + '/models/' + m + ':generateContent',
+  console.log('[gemini] posting to', baseUrl + '/models/' + m + ':generateContent',
     'model=' + m, 'contentLen=' + contentLen);
 
   var controller = new AbortController();
@@ -92,11 +93,12 @@ async function chatCompletions(apiKey, model, messages, options) {
   var start = Date.now();
 
   try {
-    var res = await fetch(BASE_URL + '/models/' + m + ':generateContent?key=' + key, {
+    var res = await fetch(baseUrl + '/models/' + m + ':generateContent?key=' + key, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Connection': 'close' },
       body: JSON.stringify(body),
-      signal: controller.signal
+      signal: controller.signal,
+      redirect: options && options.rejectRedirects ? 'error' : 'follow'
     });
     clearTimeout(timeout);
     var ms = Date.now() - start;
@@ -153,6 +155,7 @@ async function streamChatCompletions(apiKey, model, messages, options, onEvent, 
   const { forEachSseData } = require('./sse');
   const key = apiKey || runtime.geminiApiKey() || '';
   const m = model || 'gemini-2.5-flash';
+  const baseUrl = String((options && options.baseUrl) || BASE_URL).replace(/\/+$/, '');
 
   const converted = convertMessages(messages);
 
@@ -180,15 +183,16 @@ async function streamChatCompletions(apiKey, model, messages, options, onEvent, 
   }
 
   const start = Date.now();
-  console.log('[gemini] streaming to', BASE_URL + '/models/' + m + ':streamGenerateContent',
+  console.log('[gemini] streaming to', baseUrl + '/models/' + m + ':streamGenerateContent',
     'model=' + m);
 
   try {
-    const res = await fetch(BASE_URL + '/models/' + m + ':streamGenerateContent?alt=sse&key=' + key, {
+    const res = await fetch(baseUrl + '/models/' + m + ':streamGenerateContent?alt=sse&key=' + key, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Connection': 'close' },
       body: JSON.stringify(body),
-      signal: controller.signal
+      signal: controller.signal,
+      redirect: options && options.rejectRedirects ? 'error' : 'follow'
     });
 
     console.log('[gemini] stream response status=' + res.status);

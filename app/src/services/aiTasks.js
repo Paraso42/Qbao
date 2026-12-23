@@ -83,7 +83,8 @@ export async function nonStreamGenerate(task, opts, retryPromptBase, deps = {}) 
         selfCheck: deps.aiSelfCheck === true,
         chapterHistory: opts.chapterHistory,
         chapterId: opts.chapterId,
-        reasoning: opts.reasoning || { enabled: false }
+        reasoning: opts.reasoning || { enabled: false },
+        ...(opts.aiOverride ? { aiOverride: opts.aiOverride } : {})
       })
     }, 3, 5000)
     // P1-2：此前不检查 genRes.ok，401/403/422 的 { error } 会被当作「没有题目」，
@@ -230,6 +231,7 @@ export async function streamGenerate(task, opts, deps = {}) {
   const result = await aiStreamGenerate(
     {
       apiKey: opts.apiKey, provider: opts.provider, model: opts.model,
+      aiOverride: opts.aiOverride,
       textContent: opts.uploadData.text,
       imageUrls: opts.uploadData.images,
       typeCounts: opts.typeCounts,

@@ -43,17 +43,43 @@
           <summary>高级设置</summary>
           <div class="ai-advanced-body">
             <div v-if="currentProvider" class="ai-provider-meta">
-              <div class="ai-meta-row">
-                <span class="ai-meta-label">API 地址</span>
-                <code class="ai-meta-url">{{ currentProvider.baseUrl }}</code>
-              </div>
+              <p v-if="currentProvider.description" class="ai-provider-desc">{{ currentProvider.description }}</p>
               <div class="cap-chips">
                 <span v-if="currentProvider.capabilities && currentProvider.capabilities.streaming" class="cap-chip">流式</span>
                 <span v-if="currentProvider.capabilities && currentProvider.capabilities.jsonSchema" class="cap-chip">JSON Schema</span>
                 <span v-if="currentProvider.capabilities" class="cap-chip">{{ formatContext(currentProvider.capabilities.maxContext) }} 上下文</span>
                 <span v-if="currentProvider.capabilities && currentProvider.capabilities.vision" class="cap-chip">图像理解</span>
-                <span v-if="currentProvider.supportsCustomBaseUrl" class="cap-chip">自定义地址（暂未开放）</span>
+                <span v-if="isProviderCustomized" class="cap-chip cap-chip-custom">已自定义</span>
               </div>
+            </div>
+
+            <div class="settings-col">
+              <label class="col-label" for="ai-base-url">API 地址</label>
+              <input
+                id="ai-base-url"
+                v-model="baseUrlDraft"
+                class="input"
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="https://api.example.com/v1"
+              >
+              <p class="col-hint">仅支持公网 HTTPS，不能包含账号密码、查询参数或片段。修改前请确认地址属于可信服务；测试或生成时 API Key 会发送到该地址。</p>
+            </div>
+
+            <div class="settings-row">
+              <label for="ai-protocol">API 协议</label>
+              <select id="ai-protocol" v-model="protocolDraft" class="select">
+                <option v-for="item in protocolOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+              <span class="row-desc">切换协议不会自动改写 API 地址，请填写与该协议匹配的接口地址。</span>
+            </div>
+
+            <div class="settings-col">
+              <label class="col-label" for="ai-models">模型列表</label>
+              <p class="col-hint">每行一个模型 ID，也可用逗号分隔。新增模型会先继承当前模型的细节能力；上下文、输出上限、视觉、思考档位等可在「打开配置文件」中精确修改。</p>
+              <textarea id="ai-models" v-model="modelsText" class="textarea" rows="4" spellcheck="false" autocomplete="off" placeholder="deepseek-flash&#10;deepseek-v4-pro"></textarea>
             </div>
 
             <div v-if="currentModel" class="ai-model-meta">
@@ -85,7 +111,20 @@
             <div class="settings-col">
               <label class="col-label">环境提示词</label>
               <p class="col-hint">这段提示词将作为所有 AI 对话的基础上下文，用于稳定规范大模型行为。<span>{{ systemPrompt.length }} 字</span></p>
-              <textarea v-model="systemPrompt" class="textarea" rows="4" maxlength="2000" placeholder="例如：你是一名专业的教育学教授助手，擅长根据教材内容生成高质量题目。"></textarea>
+              <textarea v-model="systemPrompt" class="textarea" rows="4" maxlength="20000" placeholder="例如：你是一名专业的教育学教授助手，擅长根据教材内容生成高质量题目。"></textarea>
+            </div>
+
+            <div class="settings-col ai-file-entry">
+              <label class="col-label">高级配置文件</label>
+              <p class="col-hint">直接修改 API 地址、协议、模型列表、模型能力、思考强度与 AI 自动判定。环境提示词单独保存在高级设置中，不写入配置文件，也不会被配置文件读取/应用覆盖。配置文件仅包含当前提供商，不含 API Key。</p>
+              <div class="ai-file-actions">
+                <button type="button" class="btn btn-secondary btn-small" @click="openConfigFile">
+                  <Icon name="file" :size="14" />打开配置文件
+                </button>
+                <button v-if="isProviderCustomized" type="button" class="btn btn-ghost btn-small" @click="resetProviderDefaults">
+                  重置本提供商自定义设置
+                </button>
+              </div>
             </div>
           </div>
         </details>
@@ -112,6 +151,17 @@
         </div>
       </div>
     </div>
+
+    <AiConfigFileDialog
+      :open="configOpen"
+      :initial-text="configText"
+      :error="configError"
+      :busy="configBusy"
+      :file-name="'qbao-ai-config-' + providerId + '.json'"
+      @close="configOpen = false"
+      @apply="applyConfigText"
+      @dirty="configError = ''"
+    />
   </section>
 </template>
 
@@ -124,8 +174,13 @@ import { useUiStore } from '../../../stores/ui'
 import { IS_DESKTOP } from '../../../core/env'
 import { getAiApiKey } from '../../../services/aiKeys'
 import { CHAT_ECNU } from '../../../services/chatecnu'
+import {
+  AI_PROTOCOL_OPTIONS, buildAiConfigFile, modelIdsText, modelsFromIdText,
+  parseAiConfigFile, runtimeOverrideForDraft, validateAiBaseUrlInput,
+} from '../../../services/aiProviderConfig'
 import Icon from '../../ui/Icon.vue'
 import Toggle from '../../ui/Toggle.vue'
+import AiConfigFileDialog from './AiConfigFileDialog.vue'
 
 const ai = useAiStore()
 const data = useDataStore()
@@ -141,8 +196,17 @@ const statusMsg = ref('')
 const statusType = ref('')
 const testing = ref(false)
 const thinkingLevel = ref('off')
+const baseUrlDraft = ref('')
+const protocolDraft = ref('openai-compatible')
+const modelsText = ref('')
+const configOpen = ref(false)
+const configText = ref('')
+const configError = ref('')
+const configBusy = ref(false)
+const protocolOptions = AI_PROTOCOL_OPTIONS
 
 const currentProvider = computed(() => ai.getProvider(providerId.value))
+const isProviderCustomized = computed(() => !!ai.getProviderOverride(providerId.value))
 // 旧别名仍保留在目录中兼容旧配置，但不再作为新用户的可选项；只有当前已选中时才显示。
 const currentModels = computed(() => {
   const models = (currentProvider.value && currentProvider.value.models) || []
@@ -165,7 +229,8 @@ function reasoningLabel(effort) {
 }
 
 function defaultThinkingLevel(m) {
-  return m && m.thinking ? (m.defaultReasoningEffort || reasoningEfforts.value[0] || 'off') : 'off'
+  const efforts = (m && Array.isArray(m.reasoningEfforts)) ? m.reasoningEfforts : []
+  return m && m.thinking ? (m.defaultReasoningEffort || efforts[0] || 'off') : 'off'
 }
 
 function ensureReasoningDefaults(reset = false) {
@@ -183,13 +248,21 @@ function ensureReasoningDefaults(reset = false) {
   }
 }
 
-function reasoningPayload() {
-  const supported = !!(currentModel.value && currentModel.value.thinking)
+function reasoningPayload(model) {
+  const m = model || currentModel.value
+  const supported = !!(m && m.thinking)
   const level = supported ? thinkingLevel.value : 'off'
   return {
     thinking: level !== 'off',
     reasoningEffort: level !== 'off' ? level : ''
   }
+}
+
+function resetProviderDraft() {
+  const p = currentProvider.value
+  baseUrlDraft.value = (p && p.baseUrl) || ''
+  protocolDraft.value = (p && p.apiStyle) || 'openai-compatible'
+  modelsText.value = modelIdsText((p && p.models) || [])
 }
 
 // 打开设置/切换 tab 时由父组件调用（先保证 provider 目录就绪再回填表单）
@@ -199,9 +272,11 @@ function loadForm() {
     providerId.value = ac.provider || 'ecnu'
     const remembered = (data.state.aiConfig.modelByProvider || {})[providerId.value]
     modelId.value = remembered || ac.model || ai.defaultModelFor(providerId.value)
-    if (currentModels.value.length > 0 && !currentModels.value.some((m) => m.id === modelId.value)) {
+    const allModels = (currentProvider.value && currentProvider.value.models) || []
+    if (allModels.length > 0 && !allModels.some((m) => m.id === modelId.value)) {
       modelId.value = ai.defaultModelFor(providerId.value)
     }
+    resetProviderDraft()
     apiKeyInput.value = ''
     keyVisible.value = false
     selfCheck.value = ac.selfCheck === true
@@ -225,6 +300,8 @@ function onProviderChange() {
   modelId.value = ai.defaultModelFor(providerId.value)
   apiKeyInput.value = ''
   thinkingLevel.value = 'off'
+  resetProviderDraft()
+  statusMsg.value = ''
   ensureReasoningDefaults(true)
 }
 
@@ -237,19 +314,61 @@ function onModelChange() {
 // 改为挂载即回填（幂等，与父组件 watch 兼容）。
 onMounted(() => { loadForm() })
 
-async function saveConfig() {
-  ai.saveAiConfig({
+function collectFormDraft() {
+  const provider = currentProvider.value
+  if (!provider) throw new Error('AI 提供商目录尚未加载')
+  const baseUrl = validateAiBaseUrlInput(baseUrlDraft.value)
+  if (!baseUrl.ok) throw new Error(baseUrl.error)
+  if (!protocolOptions.some((item) => item.value === protocolDraft.value)) {
+    throw new Error('请选择有效的 API 协议')
+  }
+  const models = modelsFromIdText(modelsText.value, provider.models || [], currentModel.value)
+  if (models.length === 0) throw new Error('模型列表不能为空，请至少填写一个模型 ID')
+  let model = modelId.value
+  if (!models.some((m) => m.id === model)) {
+    const fallback = models.find((m) => !m.legacy) || models[0]
+    model = fallback.id
+    modelId.value = model
+    thinkingLevel.value = defaultThinkingLevel(fallback)
+    ensureReasoningDefaults()
+  }
+  return {
     provider: providerId.value,
-    model: modelId.value,
-    apiKey: apiKeyInput.value,
+    model,
+    baseUrl: baseUrl.value,
+    protocol: protocolDraft.value,
+    models,
+  }
+}
+
+function saveFormDraft(draft, apiKey, model) {
+  const selected = model || draft.models.find((m) => m.id === draft.model) || currentModel.value
+  ai.saveAdvancedAiConfig({
+    provider: draft.provider,
+    model: draft.model,
+    apiKey,
+    baseUrl: draft.baseUrl,
+    protocol: draft.protocol,
+    models: draft.models,
     systemPrompt: systemPrompt.value,
     selfCheck: selfCheck.value,
-    useServerQueue: true,
-    ...reasoningPayload()
+    ...reasoningPayload(selected),
   })
-  apiKeyInput.value = ''
-  statusMsg.value = '配置已保存'
-  statusType.value = 'ok'
+}
+
+async function saveConfig() {
+  try {
+    const draft = collectFormDraft()
+    const selected = draft.models.find((m) => m.id === draft.model)
+    saveFormDraft(draft, apiKeyInput.value, selected)
+    apiKeyInput.value = ''
+    await loadForm()
+    statusMsg.value = '配置已保存'
+    statusType.value = 'ok'
+  } catch (e) {
+    statusMsg.value = (e.message || '保存失败')
+    statusType.value = 'err'
+  }
 }
 
 async function testConfig() {
@@ -258,22 +377,22 @@ async function testConfig() {
   testing.value = true
   const typedKey = apiKeyInput.value.trim()
   try {
+    const draft = collectFormDraft()
+    const selected = draft.models.find((m) => m.id === draft.model)
+    const baseProvider = ai.getBaseProvider(providerId.value)
+    // 显式传 null 表示「本次测试不使用已保存的覆盖」：否则用户把表单恢复默认、
+    // 尚未保存就测试时，store 会回退到旧的持久化覆盖并测试错误地址。
+    const aiOverride = runtimeOverrideForDraft(baseProvider, draft, draft.model) || null
     // 先验证（表单里新粘贴的 Key 优先生效），成功后才保存，避免错误 Key 覆盖有效配置。
     const r = await ai.testConnection({
       provider: providerId.value,
-      model: modelId.value,
-      apiKey: typedKey || undefined
+      model: draft.model,
+      apiKey: typedKey || undefined,
+      aiOverride
     })
-    ai.saveAiConfig({
-      provider: providerId.value,
-      model: modelId.value,
-      apiKey: typedKey,
-      systemPrompt: systemPrompt.value,
-      selfCheck: selfCheck.value,
-      useServerQueue: true,
-      ...reasoningPayload()
-    })
+    saveFormDraft(draft, typedKey, selected)
     apiKeyInput.value = ''
+    await loadForm()
     statusMsg.value = '连接成功 (' + r.provider + '/' + r.model + ')，耗时 ' + (r.latencyMs || '?') + 'ms；配置已保存'
     statusType.value = 'ok'
   } catch (e) {
@@ -282,6 +401,76 @@ async function testConfig() {
   } finally {
     testing.value = false
   }
+}
+
+function openConfigFile() {
+  try {
+    const draft = collectFormDraft()
+    const selected = draft.models.find((m) => m.id === draft.model)
+    const reasoning = reasoningPayload(selected)
+    const file = buildAiConfigFile({
+      provider: draft.provider,
+      model: draft.model,
+      baseUrl: draft.baseUrl,
+      protocol: draft.protocol,
+      models: draft.models,
+      thinking: reasoning.thinking,
+      reasoningEffort: reasoning.reasoningEffort,
+      selfCheck: selfCheck.value,
+    })
+    configText.value = JSON.stringify(file, null, 2) + '\n'
+    configError.value = ''
+    configOpen.value = true
+  } catch (e) {
+    statusMsg.value = (e.message || '无法生成配置文件')
+    statusType.value = 'err'
+  }
+}
+
+async function applyConfigText(text) {
+  configBusy.value = true
+  configError.value = ''
+  try {
+    const providerIds = new Set(ai.providers.map((p) => p.id))
+    const parsed = parseAiConfigFile(text, { providerIds })
+    const baseProvider = ai.getBaseProvider(parsed.provider)
+    if (!baseProvider) throw new Error('未知 AI 供应商：' + parsed.provider)
+    ai.saveAdvancedAiConfig({
+      provider: parsed.provider,
+      model: parsed.model,
+      baseUrl: parsed.baseUrl,
+      protocol: parsed.protocol,
+      models: parsed.models,
+      thinking: parsed.thinking,
+      reasoningEffort: parsed.reasoningEffort,
+      selfCheck: parsed.selfCheck,
+      systemPrompt: systemPrompt.value,
+    })
+    configOpen.value = false
+    await loadForm()
+    statusMsg.value = '配置文件已应用并保存（' + parsed.provider + ' / ' + parsed.model + '）'
+    statusType.value = 'ok'
+  } catch (e) {
+    configError.value = (e.message || '配置文件无法应用')
+  } finally {
+    configBusy.value = false
+  }
+}
+
+async function resetProviderDefaults() {
+  const base = ai.getBaseProvider(providerId.value)
+  if (!base) return
+  const ok = await ui.openConfirm(
+    '重置本提供商自定义设置',
+    '将移除当前提供商的 API 地址、协议和模型列表自定义，恢复为 Qbao 内置目录。已保存的 API Key 和其他运营设置不受影响。',
+    '重置',
+    { danger: true }
+  )
+  if (!ok) return
+  ai.saveProviderOverride(providerId.value, null)
+  await loadForm()
+  statusMsg.value = '已恢复默认 API 地址、协议和模型列表'
+  statusType.value = 'ok'
 }
 
 async function clearKey() {
@@ -324,6 +513,10 @@ defineExpose({ loadForm })
 .ai-meta-label { font-size: var(--fs-xs); color: var(--text-muted); min-width: 56px; }
 .ai-meta-url { font-size: var(--fs-xs); color: var(--text-secondary); background: var(--surface-hover); padding: 2px 8px; border-radius: var(--radius-sm); word-break: break-all; }
 .cap-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cap-chip-custom { border-color: rgba(65, 118, 230, 0.35); color: var(--color-primary); }
+.ai-provider-desc { margin: 0 0 8px; font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.65; }
+.ai-file-entry { border-bottom: 0; }
+.ai-file-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .key-row { display: flex; gap: 6px; flex: 1; }
 .key-input { flex: 1; }
 .settings-col { padding: var(--space-md) 0; border-bottom: 1px solid var(--border-light); }

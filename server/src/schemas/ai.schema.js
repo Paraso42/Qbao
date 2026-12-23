@@ -7,6 +7,7 @@ const {
   parseAiImageUrl,
   totalAiImageChars,
 } = require('../lib/aiImages');
+const { validateAiBaseUrl } = require('../lib/aiEndpoint');
 
 // 用户自持 AI Key，由前端放在请求头中；服务端只校验不落库。
 const aiHeadersSchema = z.object({
@@ -78,6 +79,59 @@ const chapterHistorySchema = z.object({
   topWrongTags: z.array(z.string().max(128)).max(20).optional(),
 }).optional();
 
+// 高级设置：允许用户覆盖当前 provider 的接口地址、协议和模型能力。
+// 这些值会随每次生成请求暂存到任务 request_json；API Key 仍只在请求头/内存中。
+const aiBaseUrlSchema = z.string({
+  invalid_type_error: 'baseUrl 必须是字符串',
+}).trim().max(2048, 'baseUrl 过长').superRefine((value, ctx) => {
+  const result = validateAiBaseUrl(value);
+  if (!result.ok) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: result.error });
+  }
+}).transform((value) => value.replace(/\/+$/, ''));
+
+const reasoningEffortEnum = z.enum(['low', 'medium', 'high', 'xhigh', 'max'], {
+  errorMap: () => ({ message: '思考强度必须是 low/medium/high/xhigh/max 之一' }),
+});
+
+const aiModelOverrideSchema = z.object({
+  id: z.string({ invalid_type_error: '模型 id 必须是字符串' }).trim().min(1, '模型 id 不能为空').max(128, '模型 id 过长'),
+  name: z.string().trim().max(200).optional(),
+  context: z.number().int().min(1024, 'context 过小').max(10_000_000, 'context 过大').optional(),
+  maxOutput: z.number().int().min(1, 'maxOutput 必须大于 0').max(1_000_000, 'maxOutput 过大').optional(),
+  vision: z.boolean().optional(),
+  thinking: z.boolean().optional(),
+  reasoningEfforts: z.array(reasoningEffortEnum).max(8, '思考强度档位过多').optional(),
+  defaultReasoningEffort: reasoningEffortEnum.optional(),
+  jsonSchema: z.boolean().optional(),
+  jsonObject: z.boolean().optional(),
+  streaming: z.boolean().optional(),
+  explicitThinkingDisable: z.boolean().optional(),
+  aliasOf: z.string().trim().min(1).max(128).optional(),
+}).superRefine((value, ctx) => {
+  if (Array.isArray(value.reasoningEfforts)) {
+    if (new Set(value.reasoningEfforts).size !== value.reasoningEfforts.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: '思考强度档位不能重复', path: ['reasoningEfforts'] });
+    }
+    if (value.defaultReasoningEffort && value.reasoningEfforts.length > 0 &&
+      !value.reasoningEfforts.includes(value.defaultReasoningEffort)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: '默认思考强度必须包含在 reasoningEfforts 中',
+        path: ['defaultReasoningEffort'],
+      });
+    }
+  }
+});
+
+const aiOverrideSchema = z.object({
+  baseUrl: aiBaseUrlSchema.optional(),
+  protocol: z.enum(['openai-compatible', 'gemini'], {
+    errorMap: () => ({ message: '协议必须是 openai-compatible 或 gemini' }),
+  }).optional(),
+  modelConfig: aiModelOverrideSchema.optional(),
+});
+
 const aiGenerateBodySchema = z.object({
   textContent: z.string({ invalid_type_error: 'textContent 必须是字符串' })
     .max(2_000_000, 'textContent 过长')
@@ -90,18 +144,22 @@ const aiGenerateBodySchema = z.object({
     .optional(),
   chapterHistory: chapterHistorySchema,
   chapterId: z.string().trim().max(64).nullable().optional(),
-    selfCheck: z.boolean({ invalid_type_error: 'selfCheck 必须是布尔值' }).optional().default(false),
-    reasoning: reasoningSchema.optional(),
+  selfCheck: z.boolean({ invalid_type_error: 'selfCheck 必须是布尔值' }).optional().default(false),
+  reasoning: reasoningSchema.optional(),
+  aiOverride: aiOverrideSchema.optional(),
 });
 
 const aiTestBodySchema = z.object({
   message: z.string().max(2000).optional(),
   reasoning: reasoningSchema.optional(),
+  aiOverride: aiOverrideSchema.optional(),
 });
 
 module.exports = {
   aiHeadersSchema,
   reasoningSchema,
+  aiOverrideSchema,
+  aiModelOverrideSchema,
   aiGenerateBodySchema,
   aiTestBodySchema,
 };

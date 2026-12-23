@@ -46,14 +46,15 @@ async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText
     ...(reasoning || {}),
   };
   if (signal) opts.signal = signal;
-  const format = responseFormatFor({ provider, providerName: provider.name, model });
+  const format = responseFormatFor({ provider, providerName: provider.name, model, modelConfig });
   if (format) opts.response_format = format;
 
   let current = questions.slice();
   let remain = { ...shortfall };
   let attempts = 0;
-  const systemPrompt = DEFAULT_SYSTEM_PROMPT + (provider.name === 'deepseek' ? DEEPSEEK_JSON_HINT : '');
-  const outputInstruction = provider.name === 'deepseek'
+  const usesJsonObject = !!(format && format.type === 'json_object');
+  const systemPrompt = DEFAULT_SYSTEM_PROMPT + (usesJsonObject ? DEEPSEEK_JSON_HINT : '');
+  const outputInstruction = usesJsonObject
     ? '只输出符合系统提示的 JSON 对象，不要包含代码块标记或解释。'
     : '只输出纯JSON数组，不要包含代码块标记或解释。';
   for (; attempts < TOPUP_MAX_ATTEMPTS && hasShortfall(remain); attempts++) {

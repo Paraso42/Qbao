@@ -31,12 +31,10 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
   deepseek: createOpenAICompatibleProvider({
     name: 'deepseek',
     baseUrl: 'https://api.deepseek.com',
-    defaultModel: 'deepseek-v4-flash',
+    defaultModel: 'deepseek-flash',
     envKey: 'DEEPSEEK_API_KEY',
-    mapResponseFormat(format) {
-      if (format && format.type === 'json_schema') return { type: 'json_object' };
-      return format;
-    },
+    // 官方 DeepSeek 不支持 json_schema，由 responseFormatFor 默认降级为 json_object；
+    // 自定义模型显式开启 jsonSchema 时应原样下发（例如把该记录指向支持 schema 的兼容服务）。
     supportsJsonSchema() { return false; },
     supportsStreamWithJsonSchema() { return true; },
   }),
@@ -75,15 +73,44 @@ function getAllProviders() {
   return getAllProviderCatalogEntries();
 }
 
+// 按接口协议选择适配器。内置 provider 的默认 apiStyle 与目录一致；高级设置
+// 允许覆盖 protocol（openai-compatible / gemini），因此不能在解析目标时只看 provider id。
+// 例如 Gemini 协议被改到 DeepSeek 记录上时，仍必须使用 Gemini 的请求/响应格式。
+function resolveProviderByProtocol(name, protocol) {
+  const config = getProviderConfig(name);
+  if (!config) return null;
+  const style = String(protocol || config.apiStyle || '').toLowerCase();
+  if (style === 'gemini') return require('./gemini');
+  if (style === 'openai-compatible') {
+    if (isOpenAICompatibleProviderId(config.id)) return OPENAI_COMPATIBLE_PROVIDERS[config.id];
+    // Gemini 记录切到 OpenAI 兼容协议时，使用通用 OpenAI 适配器；baseUrl
+    // 会由请求目标注入，不需要在这里改模块级默认值。
+    return OPENAI_COMPATIBLE_PROVIDERS.openai;
+  }
+  return null;
+}
+
+function isOpenAICompatibleProviderId(id) {
+  return id === 'ecnu' || id === 'deepseek' || id === 'openai';
+}
+
 // 严格解析：未知 provider 返回 null，供生成/测试接口做 422 校验。
 function resolveProvider(name) {
   const config = getProviderConfig(name);
   if (!config) return null;
-  return getProvider(config.id);
+  return resolveProviderByProtocol(config.id, config.apiStyle);
 }
 
 function getModelConfig(providerName, modelId) {
   return getModelCatalogEntry(providerName, modelId);
 }
 
-module.exports = { getProvider, getProviderByModel, getProviderConfig, getAllProviders, getModelConfig, resolveProvider };
+module.exports = {
+  getProvider,
+  getProviderByModel,
+  getProviderConfig,
+  getAllProviders,
+  getModelConfig,
+  resolveProvider,
+  resolveProviderByProtocol,
+};

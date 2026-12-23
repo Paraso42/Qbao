@@ -27,14 +27,14 @@ function parseQuestionArray(content) {
   }
 }
 
-function buildCallOptions({ provider, providerName, model, maxTokens, reasoning, signal }) {
+function buildCallOptions({ provider, providerName, model, modelConfig, maxTokens, reasoning, signal }) {
   const opts = {
     temperature: 0.7,
     max_tokens: maxTokens,
     ...(reasoning || {}),
   };
   if (signal) opts.signal = signal;
-  const format = responseFormatFor({ provider, providerName, model });
+  const format = responseFormatFor({ provider, providerName, model, modelConfig });
   if (format) opts.response_format = format;
   return opts;
 }
@@ -49,6 +49,7 @@ async function retryJsonQuestions({
   provider,
   apiKey,
   model,
+  modelConfig,
   providerName,
   systemPrompt,
   userText,
@@ -60,11 +61,15 @@ async function retryJsonQuestions({
 }) {
   for (let attempt = 1; attempt <= JSON_RETRY_MAX; attempt++) {
     if (signal && signal.aborted) return null;
+    const format = responseFormatFor({ provider, providerName, model, modelConfig });
+    const outputRequirement = format && format.type === 'json_object'
+      ? '一个合法的 JSON 对象 {"questions": [...]}'
+      : '纯JSON数组';
     const correction =
       '\n\n重要：你上次返回了无效JSON，错误是：' + String(lastRaw || '').slice(0, 500) +
-      '。请修正后重新输出纯JSON数组，不要包含任何其他文字、代码块标记或解释。';
+      '。请修正后重新输出' + outputRequirement + '，不要包含任何其他文字、代码块标记或解释。';
     const messages = buildAiMessages(systemPrompt, userText + correction, imageUrls);
-    const opts = buildCallOptions({ provider, providerName, model, maxTokens, reasoning, signal });
+    const opts = buildCallOptions({ provider, providerName, model, modelConfig, maxTokens, reasoning, signal });
     try {
       const completion = await provider.chatCompletions(apiKey, model, messages, opts);
       const out = completionText(completion);
@@ -87,6 +92,7 @@ async function requestNonStreamQuestions({
   provider,
   apiKey,
   model,
+  modelConfig,
   providerName,
   systemPrompt,
   userText,
@@ -96,7 +102,7 @@ async function requestNonStreamQuestions({
   signal,
 }) {
   const messages = buildAiMessages(systemPrompt, userText, imageUrls);
-  const opts = buildCallOptions({ provider, providerName, model, maxTokens, reasoning, signal });
+  const opts = buildCallOptions({ provider, providerName, model, modelConfig, maxTokens, reasoning, signal });
   const completion = await provider.chatCompletions(apiKey, model, messages, opts);
   const raw = completionText(completion);
   let questions = parseQuestionArray(raw);
@@ -105,6 +111,7 @@ async function requestNonStreamQuestions({
       provider,
       apiKey,
       model,
+      modelConfig,
       providerName,
       systemPrompt,
       userText,

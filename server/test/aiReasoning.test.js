@@ -75,9 +75,23 @@ describe('ChatECNU 思考模式与模型能力', () => {
       .toThrow(/仅在开启思考模式/);
   });
 
-  it('不支持思考的模型 / 供应商会被 422 拒绝', () => {
-    const deepseek = resolveAiTarget('deepseek', 'deepseek-v4-flash');
-    expect(() => resolveReasoningOptions({ enabled: true }, deepseek))
+  it('DeepSeek 新模型支持思考；关闭时显式禁用，旧模型仍按模型能力拒绝', () => {
+    const deepseek = resolveAiTarget('deepseek', 'deepseek-flash');
+    expect(resolveReasoningOptions({ enabled: true }, deepseek)).toEqual({
+      thinking: true,
+      reasoning_effort: 'high',
+    });
+    expect(resolveReasoningOptions({ enabled: true, effort: 'max' }, deepseek)).toEqual({
+      thinking: true,
+      reasoning_effort: 'max',
+    });
+    expect(resolveReasoningOptions({ enabled: false }, deepseek)).toEqual({
+      thinking: false,
+      thinking_disabled: true,
+    });
+
+    const noThinking = resolveAiTarget('openai', 'gpt-4o');
+    expect(() => resolveReasoningOptions({ enabled: true }, noThinking))
       .toThrow(/当前模型不支持思考模式/);
   });
 

@@ -1,12 +1,12 @@
 'use strict';
 
 const { ApiError } = require('./ApiError');
-const { aiHeadersSchema } = require('../schemas/ai.schema');
+const { aiHeadersSchema, aiOverrideSchema } = require('../schemas/ai.schema');
 const {
   getProviderByModel,
   getProviderConfig,
   getModelConfig,
-  resolveProvider,
+  resolveProviderByProtocol,
 } = require('../providers');
 
 function parseAiHeaders(req) {
@@ -31,28 +31,95 @@ function parseAiHeaders(req) {
   return { apiKey, model, providerName, useStream };
 }
 
+function parseOverride(aiOverride) {
+  if (!aiOverride) return null;
+  const parsed = aiOverrideSchema.safeParse(aiOverride);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    const path = first.path.join('.');
+    throw new ApiError(422, path ? first.message + '（' + path + '）' : first.message);
+  }
+  return parsed.data;
+}
+
+// 自定义地址仅用于用户覆盖的 baseUrl；注入到每次适配器调用，避免在最终补题、
+// 自检等分支遗漏 options.baseUrl。redirect:error 同时阻断「公网 → 内网」跳转。
+function withCustomBaseUrl(provider, baseUrl, rejectRedirects) {
+  if (!baseUrl && !rejectRedirects) return provider;
+  const wrapped = Object.assign({}, provider);
+  if (typeof provider.chatCompletions === 'function') {
+    wrapped.chatCompletions = function (apiKey, model, messages, options) {
+      return provider.chatCompletions(
+        apiKey,
+        model,
+        messages,
+        Object.assign({}, options || {}, { baseUrl, rejectRedirects })
+      );
+    };
+  }
+  if (typeof provider.streamChatCompletions === 'function') {
+    wrapped.streamChatCompletions = function (apiKey, model, messages, options, onEvent, signal) {
+      return provider.streamChatCompletions(
+        apiKey,
+        model,
+        messages,
+        Object.assign({}, options || {}, { baseUrl, rejectRedirects }),
+        onEvent,
+        signal
+      );
+    };
+  }
+  return wrapped;
+}
+
 // 校验 provider/model，并返回实现适配器与目录配置。
 // 任何不匹配都返回 422，不再静默回退到 ECNU。
-function resolveAiTarget(providerName, model) {
-  const providerConfig = getProviderConfig(providerName);
-  if (!providerConfig) {
+// aiOverride 来自高级设置：baseUrl / protocol / 单个模型能力覆盖。
+function resolveAiTarget(providerName, model, aiOverride) {
+  const baseProviderConfig = getProviderConfig(providerName);
+  if (!baseProviderConfig) {
     throw new ApiError(422, '未知 AI 供应商：' + providerName);
   }
 
+  const override = parseOverride(aiOverride);
+  const protocol = (override && override.protocol) || baseProviderConfig.apiStyle;
+  const baseUrl = (override && override.baseUrl) || baseProviderConfig.baseUrl;
+  const hasCustomBaseUrl = !!(override && override.baseUrl);
+
+  const providerConfig = Object.assign({}, baseProviderConfig, {
+    apiStyle: protocol,
+    protocol,
+    baseUrl,
+    capabilities: Object.assign({}, baseProviderConfig.capabilities || {}),
+  });
+
   const effectiveModel = model || providerConfig.models[0]?.id;
-  const modelConfig = effectiveModel ? getModelConfig(providerName, effectiveModel) : null;
+  const catalogModel = effectiveModel ? getModelConfig(providerName, effectiveModel) : null;
+  const overrideModel = override && override.modelConfig;
+  if (overrideModel && overrideModel.id !== effectiveModel) {
+    throw new ApiError(422, '模型覆盖配置与请求模型不一致：' + overrideModel.id + ' ≠ ' + effectiveModel);
+  }
+  const modelConfig = overrideModel
+    ? Object.assign({ id: effectiveModel, name: effectiveModel }, catalogModel || {}, overrideModel)
+    : catalogModel;
   if (!effectiveModel || !modelConfig) {
     throw new ApiError(422, '模型与供应商不匹配：' + providerName + '/' + model);
   }
 
-  const provider = resolveProvider(providerName);
+  const provider = resolveProviderByProtocol(providerName, protocol);
   if (!provider) {
-    throw new ApiError(422, 'AI 供应商适配器不可用：' + providerName);
+    throw new ApiError(422, 'AI 接口协议不支持：' + protocol);
   }
 
   // 历史别名（如 ecnu-turbo）在调用上游前收敛到规范模型名，避免依赖上游保留旧名。
   const providerModel = modelConfig.aliasOf || effectiveModel;
-  return { provider, providerConfig, model: providerModel, modelConfig };
+  return {
+    provider: withCustomBaseUrl(provider, baseUrl, hasCustomBaseUrl),
+    providerConfig,
+    model: providerModel,
+    modelConfig,
+    isCustomBaseUrl: hasCustomBaseUrl,
+  };
 }
 
 function normalizeTypeCounts(raw) {
@@ -106,7 +173,12 @@ function resolveReasoningOptions(requested, target) {
     if (input.effort) {
       throw new ApiError(422, 'reasoning.effort 仅在开启思考模式（reasoning.enabled=true）时生效');
     }
-    return { thinking: false };
+    const modelConfig = target && target.modelConfig;
+    // DeepSeek 等供应商默认开启思考；仅在模型明确声明了「关闭需要显式参数」时
+    // 发送 thinking_disabled，避免等字节的模型错误收到 disabled 字段。
+    return modelConfig && modelConfig.explicitThinkingDisable === true
+      ? { thinking: false, thinking_disabled: true }
+      : { thinking: false };
   }
 
   const modelConfig = target && target.modelConfig;

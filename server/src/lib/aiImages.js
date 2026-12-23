@@ -60,7 +60,9 @@ function totalAiImageChars(images) {
 
 function targetSupportsVision(target) {
   if (!target) return false;
-  if (target.modelConfig && target.modelConfig.vision === true) return true;
+  if (target.modelConfig && typeof target.modelConfig.vision === 'boolean') {
+    return target.modelConfig.vision;
+  }
   const caps = target.providerConfig && target.providerConfig.capabilities;
   return !!(caps && caps.vision === true);
 }
@@ -79,8 +81,9 @@ function assertImagesSupported(target, images) {
         ((target && target.model) || '?')
     );
   }
-  // Gemini inlineData 只接受内联字节；远程图片需要服务端代抓，暂不开放。
-  if (target.providerConfig.id === 'gemini' && images.some(isRemoteAiImageUrl)) {
+  // Gemini 协议 inlineData 只接受内联字节；远程图片需要服务端代抓，暂不开放。
+  // 这里按当前协议判断，而不是 provider id：高级设置允许把 DeepSeek 等记录切到 Gemini。
+  if (target.providerConfig.apiStyle === 'gemini' && images.some(isRemoteAiImageUrl)) {
     throw new ApiError(422, 'Gemini 暂不支持远程图片链接，请使用本地上传的图片');
   }
 }
