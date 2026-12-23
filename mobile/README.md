@@ -18,12 +18,18 @@ mobile/
 ```
 
 ## Android 构建
+> 壳直接加载现网主站：只改 `app/` 网页内容的更新会实时生效，**无需重新安装 APK**；只有壳/原生能力变化才出包。
+> 正式版出包前先执行 `npx cap sync android`（不要设置 `QBAO_SHELL_URL`），确认生成的
+> `android/app/src/main/assets/capacitor.config.json` 中 `server.url` 为 `https://questionbox.cn`，避免沿用上次内测的地址。
+
 ```bash
+cd mobile
+npx cap sync android
 cd android && gradlew.bat assembleRelease   # 产物 app/build/outputs/apk/release/app-release.apk
 ```
 - 首次构建需 JDK 17 + Android SDK（platform-34 / build-tools 34.0.0，见 `android/local.properties`）。
-- Gradle 发行版在 `gradle-wrapper.properties` 已指向腾讯镜像（官方源经 307 跳到 GitHub，本网络不可达；
-  环境有代理时可改回官方并去掉 networkTimeout 备注）。
+- Gradle 发行版在 `gradle-wrapper.properties` 已指向华为云镜像（官方源经 307 跳到 GitHub，本网络不可达；
+  腾讯镜像现会返回反爬校验页，故改用华为云；环境有代理时可改回官方并去掉 networkTimeout 备注）。
 - 版本号：`android/app/build.gradle` versionCode/versionName；发布命令见 docs/PUBLISHING.md §8。
 
 ## 发布（入库 downloads/ + 公网自动呈现）
@@ -43,7 +49,7 @@ Android 的 `usesCleartextTraffic` 已置 false、iOS 的 ATS 例外（NSAllowsA
 
 ## 换域名（未来的唯一步骤）
 1. 改 `capacitor.config.ts` 的 `server.url`（新域名须为 https，并保证 CF/回源链路上有该域名的证书）；
-2. 执行 `npx cap sync android` 同步两份 `assets/capacitor.config.json`（平台被重生成时需重加签名口令与腾讯镜像补丁）；
+2. 执行 `npx cap sync android` 同步两份 `assets/capacitor.config.json`（平台被重生成时需重加签名口令与镜像补丁）；
 3. 重新打包发布。
 
 ## 图标

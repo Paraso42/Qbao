@@ -11,8 +11,8 @@ def qbaoBeta = project.hasProperty('qbaoBeta')
 def qbaoBetaNum = qbaoBeta ? String.valueOf(project.findProperty('betaNum') ?: '1') : ''
 def qbaoAppId = qbaoBeta ? 'com.qbao.beta' : 'com.qbao.app'
 def qbaoAppLabel = qbaoBeta ? 'Qbao 内测' : 'Qbao'
-def qbaoVersionName = qbaoBeta ? ('1.0.1-beta.' + qbaoBetaNum) : '1.0.1'
-def qbaoVersionCode = qbaoBeta ? (1000 + Integer.parseInt(qbaoBetaNum)) : 2
+def qbaoVersionName = qbaoBeta ? ('1.0.2-beta.' + qbaoBetaNum) : '1.0.2'
+def qbaoVersionCode = qbaoBeta ? (1000 + Integer.parseInt(qbaoBetaNum)) : 3
 
 android {
     namespace "com.qbao.app"

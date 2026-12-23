@@ -139,6 +139,8 @@ node scripts/publish-installer.js add --dir <stage> --channel beta [--prune]
 
 ## 8. 手机端发布（Android / iOS · v3.38 起）
 
+> **网页更新不需要出新安装包**：Android/iOS 壳直接加载主站，只改 `app/` 的界面、文案与交互会随主站发布实时生效；只有壳/原生能力变化才重新出包并入库。Android 发布前请确认生成配置指向正式站，勿把内测配置带入正式包。
+>
 > 与桌面端共用同一份 `downloads/manifest.json`（schemaVersion 2 起含 `platforms{android,ios}`）。
 > 入库工具：**scripts/publish-mobile.js**（零依赖；add/retract/ls/verify；写入前滚动备份 manifest.json.bak）。
 > 渠道纪律：默认 **stable**（拒绝 prerelease/required，重复需 --force）；**--channel beta** 用于内测版（允许 X.Y.Z-beta.N 版本号，记录 channel=beta，下载页/下载中心单列「内测版（可选）」，正式版默认入口不受影响）。
@@ -146,10 +148,12 @@ node scripts/publish-installer.js add --dir <stage> --channel beta [--prune]
 ### 8.1 Android：构建
 ```bash
 # 壳工程在 mobile/（Capacitor 6）：加载现网主站，包名 com.qbao.app，应用名 Qbao
-cd mobile/android && gradlew.bat assembleRelease          # Windows
+cd mobile
+npx cap sync android                                        # 正式版必做：生成配置恢复为 https://questionbox.cn
+cd android && gradlew.bat assembleRelease                  # Windows
 # 或 ./gradlew assembleRelease                              # macOS/Linux
 # 产物：mobile/android/app/build/outputs/apk/release/app-release.apk（release 签名，keystore 见 mobile/README.md）
-# 内测版壳（已落地）：./scripts/build-beta-apk.ps1 -BetaNum 1  →  .tmp/beta-apk/Qbao-Android-1.0.1-beta.N.apk
+# 内测版壳（已落地）：./scripts/build-beta-apk.ps1 -BetaNum 1  →  .tmp/beta-apk/Qbao-Android-<基础版本>-beta.N.apk
 #   入库：node scripts/publish-mobile.js add --platform android --dir .tmp/beta-apk --channel beta --root <downloads>
 #   用户入口：下载页 /dl 与下载中心 Android 区「内测版（可选）」（自选安装，见 docs/ENVIRONMENTS.md §7.1）
 # 版本号：android/app/build.gradle → versionCode / versionName（与清单版本一致，如 1.0.0）

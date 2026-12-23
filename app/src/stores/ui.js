@@ -11,6 +11,7 @@ export const useUiStore = defineStore('ui', {
     settingsTab: 'personalize',
     aiSetup: { open: false, reason: '', message: '' },
     userCenterOpen: false,
+    userCenterTab: 'account',
     importOpen: false,
     toasts: [],
     confirm: { open: false, title: '', message: '', okText: '', resolve: null },
@@ -32,7 +33,11 @@ export const useUiStore = defineStore('ui', {
       }
     },
     closeAiSetup() { this.aiSetup = { open: false, reason: '', message: '' } },
-    openUserCenter() { this.userCenterOpen = true },
+    // 默认回到账号页；传入事件对象（模板 @click 直绑）时按默认处理。
+    openUserCenter(tab) {
+      this.userCenterTab = (typeof tab === 'string' && tab) || 'account'
+      this.userCenterOpen = true
+    },
     closeUserCenter() { this.userCenterOpen = false },
     openImport() { this.importOpen = true },
     closeImport() { this.importOpen = false },

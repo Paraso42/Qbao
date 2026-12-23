@@ -97,6 +97,7 @@ async function onLogout() {
 watch(() => ui.userCenterOpen, (open) => {
   if (!open) return
   users.resetTabs()
+  if (ui.userCenterTab && ui.userCenterTab !== 'account') users.setTab(ui.userCenterTab)
   // 积分可能在 AI 出题/答题结算时由服务端变更，账号卡与文件卡勿显示上次打开时的旧余额
   points.refreshBalance()
 })

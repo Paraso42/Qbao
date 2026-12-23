@@ -1,7 +1,7 @@
 {
   "name": "qbao-mobile",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Qbao 主站移动端壳（Capacitor 6）：Android APK + iOS 工程",
   "license": "MIT",
   "scripts": {

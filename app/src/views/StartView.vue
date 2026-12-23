@@ -89,8 +89,11 @@
             </button>
             <p v-if="primaryAction.reason" class="wb-cta-reason">{{ primaryAction.reason }}</p>
           </div>
-          <p v-if="aiEnabled && aiQuotaHint" class="quota-hint">{{ aiQuotaHint }}</p>
-          <p v-if="aiEnabled" class="quota-note">{{ AI_QUOTA_SCOPE_NOTE }}</p>
+          <button v-if="aiEnabled && aiQuotaHint" type="button" class="quota-link" @click="openPoints">
+            <Icon name="coins" :size="13" />
+            <span>{{ aiQuotaHint }}</span>
+            <span class="quota-link-more">查看积分 <Icon name="chevron-right" :size="12" /></span>
+          </button>
         </div>
       </div>
 
@@ -135,7 +138,7 @@ import { CHAT_ECNU } from '../services/chatecnu'
 import { chapterQuestionTotal } from '../services/chapterStats'
 import { buildChapterStats } from '../services/subjectStats'
 import { derivePrimaryAction } from '../services/startActions'
-import { formatAiQuotaHint, AI_QUOTA_SCOPE_NOTE } from '../services/aiQuotaHint'
+import { formatAiQuotaHint } from '../services/aiQuotaHint'
 import ChapterStrategyCard from '../components/features/strategy/ChapterStrategyCard.vue'
 import AiMaterialsSection from '../components/features/ai/AiMaterialsSection.vue'
 import Icon from '../components/ui/Icon.vue'
@@ -228,6 +231,10 @@ function onPrimaryAction() {
   generate()
 }
 
+function openPoints() {
+  ui.openUserCenter('points')
+}
+
 function openKeyGuide() {
   if (isChatEcnProvider.value) {
     ui.openAiSetup({
@@ -271,6 +278,7 @@ const aiQuotaHint = computed(() => {
   if (!quotaLoaded) {
     quotaLoaded = true
     points.loadQuota()
+    points.refreshBalance() // 与「本次扣积分 / 积分不足」的判断保持一致
   }
   return formatAiQuotaHint(points.quota, points.balance)
 })
@@ -462,7 +470,7 @@ html.dark-mode .quick-card {
 .quick-action { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; }
 .quick-action .wb-cta-row { margin-top: 0; justify-content: flex-end; }
 .quick-action .wb-cta { min-width: 210px; }
-.quick-action .quota-hint { margin-top: 6px; text-align: right; }
+.quick-action .quota-link { margin-top: 8px; }
 .quick-heading { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .quick-icon {
   width: 40px;
@@ -496,8 +504,34 @@ html.dark-mode .quick-icon { background: rgba(103, 158, 254, 0.15); }
   margin-bottom: var(--space-sm);
 }
 .trad-actions { display: flex; gap: var(--space-sm); flex-wrap: wrap; }
-.quota-hint { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: var(--space-sm); }
-.quota-note { font-size: 11px; color: var(--text-muted); line-height: 1.5; margin-top: 2px; }
+.quota-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: var(--radius-full);
+  background: var(--color-warning-light);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.quota-link:hover { border-color: var(--color-warning); }
+.quota-link:focus-visible { outline: 2px solid var(--color-warning); outline-offset: 2px; }
+.quota-link > .icon:first-child { color: var(--color-warning); }
+.quota-link-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+  color: var(--color-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
 /* 主操作单槽位：桌面按钮与原因并排，手机全宽 */
 .wb-cta-row {
   display: flex;
@@ -539,7 +573,7 @@ html.dark-mode .quick-icon { background: rgba(103, 158, 254, 0.15); }
   .quick-card { flex-direction: column; align-items: stretch; gap: 16px; }
   .quick-action { align-items: stretch; }
   .quick-action .wb-cta { width: 100%; }
-  .quick-action .quota-hint { text-align: left; }
+  .quick-action .quota-link { align-self: flex-start; }
   .wb-cta-row { flex-direction: column; align-items: stretch; gap: 8px; }
   .wb-cta { width: 100%; }
   .wb-cta-reason { flex: auto; }

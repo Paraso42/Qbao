@@ -103,7 +103,7 @@ Qbao 有三层"环境"，改动一律**从左到右**流动：
 
 ### 7.1 手机壳"内测版"（已落地 2026-09-08）
 
-- 构建：`scripts/build-beta-apk.ps1`（产物 .tmp/beta-apk/Qbao-Android-1.0.1-beta.N.apk）。壳工程支持环境变量覆盖与 gradle `-PqbaoBeta` 切换：应用标识 com.qbao.beta、应用名"Qbao 内测"、指向内测域名，与正式版**同签名共存安装**、数据互不干扰。
+- 构建：`scripts/build-beta-apk.ps1`（产物 .tmp/beta-apk/Qbao-Android-<基础版本>-beta.N.apk；基础版本从 Android build.gradle 读取）。壳工程支持环境变量覆盖与 gradle `-PqbaoBeta` 切换：应用标识 com.qbao.beta、应用名"Qbao 内测"、指向内测域名，与正式版**同签名共存安装**、数据互不干扰。
 - 发布：`publish-mobile.js add --channel beta`（记录 channel=beta；stable 默认纪律不变）。
 - 用户入口（**自选、非强制**）：下载页 /dl 与网页「设置 → 下载中心」Android 区自动出现"内测版（可选）"区块（徽标 Beta/内测最新），正式版区域不受影响。
 

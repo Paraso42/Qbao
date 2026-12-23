@@ -7,7 +7,7 @@
   3) 产物：.tmp/beta-apk/Qbao-Android-<version>-beta.N.apk，并打印 sha256 与入库命令。
   纪律：内测包用 publish-mobile.js add --channel beta 入库（下载页/下载中心单列「内测版」）；不进 stable。
 .PARAMETER BetaNum
-  内测序号（默认 1 → 版本 1.0.1-beta.N）
+  内测序号（默认 1 → 版本 <build.gradle 基础版本>-beta.N）
 .EXAMPLE
   ./scripts/build-beta-apk.ps1 -BetaNum 1
 #>
@@ -18,7 +18,13 @@ $asset = Join-Path $Repo 'mobile/android/app/src/main/assets/capacitor.config.js
 $bak = Join-Path $Repo '.tmp/capacitor.config.beta.bak.json'
 $outDir = Join-Path $Repo '.tmp/beta-apk'
 $androidDir = Join-Path $Repo 'mobile/android'
+$buildGradle = Join-Path $androidDir 'app/build.gradle'
 if (-not (Test-Path $asset)) { Write-Host ('缺少原生配置资产: ' + $asset) -ForegroundColor Red; exit 1 }
+$versionLine = Select-String -Path $buildGradle -Pattern '^def qbaoVersionName\s*=' | Select-Object -First 1
+if (-not $versionLine -or $versionLine.Line -notmatch ":\s*'([0-9]+\.[0-9]+\.[0-9]+)'\s*$") {
+  throw ('无法从 build.gradle 读取 Android 基础版本: ' + $buildGradle)
+}
+$appVersion = $Matches[1]
 New-Item -ItemType Directory -Force -Path $outDir, (Split-Path $bak) | Out-Null
 Copy-Item $asset $bak -Force
 try {
@@ -34,12 +40,12 @@ try {
   if ($code -ne 0) { throw ('gradle 构建失败 exit=' + $code) }
   $apk = Join-Path $androidDir 'app/build/outputs/apk/release/app-release.apk'
   if (-not (Test-Path $apk)) { throw ('未找到产物: ' + $apk) }
-  $target = Join-Path $outDir ('Qbao-Android-1.0.1-beta.' + $BetaNum + '.apk')
+  $target = Join-Path $outDir ('Qbao-Android-' + $appVersion + '-beta.' + $BetaNum + '.apk')
   Copy-Item $apk $target -Force
   $sha = (Get-FileHash -Path $target -Algorithm SHA256).Hash.ToLower()
   $size = (Get-Item $target).Length
   Write-Host ('内测版 APK 完成: ' + $target) -ForegroundColor Green
-  Write-Host ('  版本 1.0.1-beta.' + $BetaNum + ' · ' + [math]::Round($size / 1MB, 2) + ' MB')
+  Write-Host ('  版本 ' + $appVersion + '-beta.' + $BetaNum + ' · ' + [math]::Round($size / 1MB, 2) + ' MB')
   Write-Host ('  sha256: ' + $sha)
   Write-Host '入库命令（按环境指定 --root）：' -ForegroundColor DarkGray
   Write-Host '  node scripts/publish-mobile.js add --platform android --dir .tmp/beta-apk --channel beta --notes "内测版" [--root ./downloads | --root <目标 downloads>]'
