@@ -90,6 +90,7 @@
             <p v-if="primaryAction.reason" class="wb-cta-reason">{{ primaryAction.reason }}</p>
           </div>
           <p v-if="aiEnabled && aiQuotaHint" class="quota-hint">{{ aiQuotaHint }}</p>
+          <p v-if="aiEnabled" class="quota-note">{{ AI_QUOTA_SCOPE_NOTE }}</p>
         </div>
       </div>
 
@@ -134,6 +135,7 @@ import { CHAT_ECNU } from '../services/chatecnu'
 import { chapterQuestionTotal } from '../services/chapterStats'
 import { buildChapterStats } from '../services/subjectStats'
 import { derivePrimaryAction } from '../services/startActions'
+import { formatAiQuotaHint, AI_QUOTA_SCOPE_NOTE } from '../services/aiQuotaHint'
 import ChapterStrategyCard from '../components/features/strategy/ChapterStrategyCard.vue'
 import AiMaterialsSection from '../components/features/ai/AiMaterialsSection.vue'
 import Icon from '../components/ui/Icon.vue'
@@ -270,18 +272,10 @@ const aiQuotaHint = computed(() => {
     quotaLoaded = true
     points.loadQuota()
   }
-  const q = points.quota
-  if (!q) return ''
-  if (q.aiGenerateUsed < q.aiGenerateFree) {
-    return 'AI 出题今日免费额度余 ' + (q.aiGenerateFree - q.aiGenerateUsed) + ' 次'
-  }
-  if (points.balance >= q.aiGenerateOverCost) {
-    return '今日免费额度已用完，本次出题将消耗 ' + q.aiGenerateOverCost + ' 积分'
-  }
-  return '今日免费额度已用完且积分不足，AI 出题将无法进行（可在用户中心「积分」页查看获取方式）'
+  return formatAiQuotaHint(points.quota, points.balance)
 })
 
-// 任务状态变化（开始/完成/失败）后刷新免费额度，避免提示一直停留在页面打开时的旧值
+// 任务状态变化（开始/完成/失败）后刷新出题配额，避免提示一直停留在页面打开时的旧值
 watch(
   () => (data.state.aiTaskQueue || []).map((t) => `${t.id}:${t.status}:${t.completedAt || 0}`).join('|'),
   () => { points.loadQuota(); points.refreshBalance() }
@@ -503,6 +497,7 @@ html.dark-mode .quick-icon { background: rgba(103, 158, 254, 0.15); }
 }
 .trad-actions { display: flex; gap: var(--space-sm); flex-wrap: wrap; }
 .quota-hint { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: var(--space-sm); }
+.quota-note { font-size: 11px; color: var(--text-muted); line-height: 1.5; margin-top: 2px; }
 /* 主操作单槽位：桌面按钮与原因并排，手机全宽 */
 .wb-cta-row {
   display: flex;

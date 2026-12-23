@@ -617,12 +617,13 @@ export function migrateState(s) {
   Object.keys(s.subjects).forEach(function (sid) { if (!s.subjectOrder.includes(sid)) s.subjectOrder.push(sid) })
   s.subjectOrder = s.subjectOrder.filter(function (sid) { return !!s.subjects[sid] })
 
-  if (!s.settings) s.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true }
+  if (!s.settings) s.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true }
   if (!s.settings.sidebarFontSize) s.settings.sidebarFontSize = 13
   if (!s.settings.topbarFontSize) s.settings.topbarFontSize = 14
   if (!s.settings.mainFontSize) s.settings.mainFontSize = 17
   if (typeof s.settings.darkMode !== 'boolean') s.settings.darkMode = false
   if (typeof s.settings.showNoticeBar !== 'boolean') s.settings.showNoticeBar = true
+  if (typeof s.settings.keyboardShortcuts !== 'boolean') s.settings.keyboardShortcuts = true
 
   if (!s.generatedExams) s.generatedExams = {}
   if (!s.aiConfig) s.aiConfig = {}

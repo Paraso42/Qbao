@@ -182,3 +182,28 @@ node scripts/publish-mobile.js retract --platform android --version 1.0.0 --reas
 
 > 分发入口：网页端设置页「桌面端」已升级为「**下载中心**」（Windows/Android/iOS 三端卡片，
 > 按访问设备 UA 自动高亮「本机」）；落地页 /dl 同构（?platform=android|ios，UA 自动跳转）。
+
+## 9. 桌面内容更新（免安装，v3.39 起）
+
+适用于只改 `app/` 前端、且不依赖新桌面壳能力的小更新（文案、样式、交互、纯前端逻辑）。
+**不改 server / desktop 代码、不 bump 三端版本、不构建安装包、不推 tag、不走 Release。**
+
+```powershell
+# 1) 本地验证
+cd app; npm test; npm run lint; npm run build
+# dist/content-manifest.json 自动生成，shellVersion 必须等于已安装桌面壳版本（3.39.x 之类）
+cd ..; node --test desktop/test/content-update.test.js
+
+# 2) 验收后发布到目标环境（beta / prod）
+./scripts/stage.ps1 -Env beta -Mode app
+./scripts/stage.ps1 -Env prod -Mode app
+```
+
+- 静态产物中的 `content-manifest.json` 必须与 `index.html` 一起发布；桌面端从 API 根推导静态根
+  （`https://host/api/v1` → `https://host/`），在启动后及每 6 小时拉取。
+- 下载内容先写 userData 临时目录，逐文件校验大小/SHA-256、入口 CSP、壳版本后原子写入；
+  当前会话继续用旧内容，**下次启动生效**。失败或离线时回退安装包内嵌前端。
+- 发布后用 `curl` 确认清单为 `application/json` 且 `shellVersion` 匹配当前安装包，并在 Windows
+  桌面端验证“重启后界面变化、无需安装”。服务器只提供清单而没有内容文件时不会激活。
+- 必须走安装包的情况：改 `server/`（API/数据库/计费）、改 `desktop/` 壳或 preload/IPC、前端
+  需要新的桌面能力。首次具备本能力的 v3.39.0 仍需安装包。

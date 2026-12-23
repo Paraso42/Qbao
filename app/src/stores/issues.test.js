@@ -43,6 +43,35 @@ describe('issues store 管理台队列', () => {
     expect(store.unreadCount).toBe(1)
   })
 
+  it('关闭反馈面板后仍后台轮询，管理员红点能及时收到新反馈', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useIssuesStore()
+      store.startPolling()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getIssueUpdates).toHaveBeenCalledTimes(1)
+      store.closePanel()
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(getIssueUpdates).toHaveBeenCalledTimes(2)
+      store.stopPolling()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('侧栏徽章：管理员显示用户反馈待处理数，普通用户显示个人未读数', async () => {
+    const adminStore = useIssuesStore()
+    await adminStore.poll()
+    expect(adminStore.feedbackBadge).toBe(4)
+
+    mockUser.isAdmin.mockReturnValue(false)
+    setActivePinia(createPinia())
+    const userStore = useIssuesStore()
+    userStore.unreadCount = 1
+    userStore.adminUnreadCount = 4
+    expect(userStore.feedbackBadge).toBe(1)
+  })
+
   it('管理员队列把筛选和分页参数交给服务端', async () => {
     getAdminIssues.mockResolvedValueOnce({ items: [{ id: 9 }], total: 21, page: 2, limit: 10, totalPages: 3 })
     const store = useIssuesStore()

@@ -44,6 +44,7 @@ jobs:
         shell: bash
         run: |
           node --check desktop/main.js
+          node --check desktop/content-update.js
           node --check desktop/preload.js
           node --check desktop/updater.js
           node --check desktop/updater-util.js

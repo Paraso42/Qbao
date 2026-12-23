@@ -309,6 +309,13 @@ describe('pointsService 清零与规则', () => {
     expect(reasons).not.toContain('marble_diamond_out');
     expect(rules.reasonLabels.marble_in).toBeTruthy();
     expect(rules.reasonLabels.marble_diamond_out).toBeTruthy();
+    // 配额文案必须区分 Qbao 积分与模型平台费用，避免误读为官方 AI 免费/用自备 Key 仍扣费。
+    for (const reason of ['ai_generate', 'ai_upload']) {
+      const rule = rules.spend.find((item) => item.reason === reason);
+      expect(rule.desc).toContain('不扣 Qbao 积分');
+      expect(rule.desc).toContain('模型平台费用另计');
+      expect(rule.desc).not.toContain('免费额度');
+    }
   });
 
   it('runExpiryCheck 非清零日不执行', async () => {

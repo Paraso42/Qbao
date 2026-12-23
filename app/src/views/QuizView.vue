@@ -134,6 +134,7 @@ import { useDataStore } from '../stores/data'
 import { useUiStore } from '../stores/ui'
 import { useUserStore } from '../stores/user'
 import { renderMarkdown, isObjType, getCi } from '../services/utils'
+import { readKeyboardShortcuts, hasShortcutModifier, shouldIgnoreQuizShortcut } from '../services/quizShortcuts'
 import Modal from '../components/ui/Modal.vue'
 import Icon from '../components/ui/Icon.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
@@ -163,6 +164,7 @@ const quizFontSize = computed(() => (data.state.settings && data.state.settings.
 const stats = computed(() => quiz.stats)
 const rate = computed(() => (stats.value.objTotal > 0 ? Math.round((stats.value.objCorrect / stats.value.objTotal) * 100) : 0))
 const shortcutHint = computed(() => {
+  if (!readKeyboardShortcuts(data.state.settings)) return ''
   const s = as.value
   if (!s || !s.questions || !s.questions.length) return ''
   const keys = []
@@ -266,7 +268,8 @@ function submit() {
 
 function onSubjKeydown(e) {
   // v3.36：中文输入法组合期（选词）回车不提交
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 &&
+      readKeyboardShortcuts(data.state.settings) && !hasShortcutModifier(e)) {
     e.preventDefault()
     submit()
   }
@@ -336,7 +339,9 @@ function onKeydown(e) {
   // 分享等二级弹窗叠在答题层上时，答题快捷键不能从背后触发选择/切题
   if (ui.quizShare.open) return
   const target = e.target
-  if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.isContentEditable)) return
+  // 快捷键设置关闭、组合键（Ctrl+C 等）或输入框内一律不触发答题快捷键。
+  // 组合键必须放行给浏览器做复制/粘贴，不能把 Ctrl+C 当作“选择 C”。
+  if (shouldIgnoreQuizShortcut(e, data.state.settings, target)) return
   // v3.36：IME 组合期（中文输入法候选/拼音）不响应方向键与回车快捷键
   if (e.isComposing || e.keyCode === 229) return
   // Enter 在按钮/链接上应只激活该控件，避免按钮动作与全局“提交/下一题”双触发

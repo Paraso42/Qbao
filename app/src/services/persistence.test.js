@@ -559,6 +559,13 @@ describe('persistence.migrateState AI 配置默认值', () => {
     expect(s.aiConfig.useServerQueue).toBe(true)
   })
 
+  it('键盘快捷键默认开启；用户关闭后迁移不会覆盖', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    expect(m.migrateState({}).settings.keyboardShortcuts).toBe(true)
+    expect(m.migrateState({ settings: { keyboardShortcuts: false } }).settings.keyboardShortcuts).toBe(false)
+  })
+
   it('迁移只会执行一次：之后用户主动关闭思考会被保留', async () => {
     vi.resetModules()
     const m = await import('./persistence')

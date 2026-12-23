@@ -48,6 +48,14 @@
               </div>
             </div>
             <div class="settings-section">
+              <h4>答题</h4>
+              <div class="settings-row">
+                <label>键盘快捷键</label>
+                <span class="row-desc">1–4 / A–D 选择、方向键切题、回车提交答案</span>
+                <Toggle v-model="keyboardShortcuts" @change="saveSettings" />
+              </div>
+            </div>
+            <div class="settings-section">
               <h4>外观</h4>
               <div class="settings-row">
                 <label>夜间模式</label>
@@ -94,6 +102,10 @@
                 <label>自动检查</label>
                 <span class="row-desc">启动后每 6 小时自动检查新版本</span>
                 <Toggle :model-value="desktopInfo.autoCheck !== false" @change="setAutoCheck" />
+              </div>
+              <div class="settings-row">
+                <label>界面内容</label>
+                <span class="row-desc">自动获取更新，无需安装；重启应用后生效</span>
               </div>
               <div class="settings-row">
                 <label>更新渠道</label>
@@ -347,6 +359,10 @@ const showNoticeBar = computed({
   get: () => settings.value.showNoticeBar !== false,
   set: (v) => { settings.value.showNoticeBar = v }
 })
+const keyboardShortcuts = computed({
+  get: () => settings.value.keyboardShortcuts !== false,
+  set: (v) => { settings.value.keyboardShortcuts = v }
+})
 function onFont(key, e) {
   settings.value[key] = parseInt(e.target.value) || 17
   applyFontSizes(settings.value)
@@ -358,7 +374,7 @@ function saveSettings() {
 async function resetDefaults() {
   const ok = await ui.openConfirm('恢复默认设置', '字体大小、外观与提醒将恢复为默认值，AI 配置不受影响。确定继续？', '恢复')
   if (!ok) return
-  data.state.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true }
+  data.state.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true }
   saveSettings()
   ui.toast('已恢复默认设置', 'ok')
 }

@@ -97,7 +97,15 @@ jobs:
             if (/script-src[^;]*'unsafe-inline'/i.test(html)) { console.error('脚本 CSP 含 unsafe-inline'); process.exit(1); }
             if (!/script-src[^;]*'sha256-/i.test(html)) { console.error('缺少构建期脚本 CSP 哈希'); process.exit(1); }
             if (/javascript:/i.test(html)) { console.error('产物含 javascript: 伪协议'); process.exit(1); }
-            console.log('dist smoke OK, size=' + (html.length / 1024).toFixed(0) + 'KB');
+            const crypto = require('crypto');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const mf = JSON.parse(fs.readFileSync('dist/content-manifest.json', 'utf8'));
+            if (mf.schemaVersion !== 1 || mf.shellVersion !== pkg.version) { console.error('内容更新清单版本不匹配'); process.exit(1); }
+            const entry = (mf.files || []).find((f) => f.path === 'index.html');
+            if (!entry) { console.error('内容更新清单缺少 index.html'); process.exit(1); }
+            const actual = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+            if (entry.sha256 !== actual) { console.error('内容更新清单 index.html 哈希不一致'); process.exit(1); }
+            console.log('dist smoke OK, size=' + (html.length / 1024).toFixed(0) + 'KB, content=' + mf.contentVersion.slice(0, 16));
           "
       - name: 前端依赖漏洞审计（高危阻断）
         working-directory: app
@@ -135,8 +143,9 @@ jobs:
         run: |
           node --check desktop/main.js
           node --check desktop/appProtocol.js
+          node --check desktop/content-update.js
           node --check desktop/preload.js
           node --check desktop/updater.js
           node --check desktop/updater-util.js
-      - name: 桌面协议与 updater 单测（路径隔离/CSP 动态来源/更新流程）
-        run: node --test desktop/test/appProtocol.test.js desktop/test/updater.test.js desktop/test/updater-runtime.test.js
+      - name: 桌面协议、内容更新与 updater 单测（路径隔离/CSP 动态来源/更新流程）
+        run: node --test desktop/test/appProtocol.test.js desktop/test/content-update.test.js desktop/test/updater.test.js desktop/test/updater-runtime.test.js

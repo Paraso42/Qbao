@@ -8,7 +8,7 @@
 ![Backend](https://img.shields.io/badge/Backend-Node.js%2FExpress-339933)
 ![DB](https://img.shields.io/badge/DB-PostgreSQL-4169E1)
 ![Desktop](https://img.shields.io/badge/Desktop-Electron%2036-47848F)
-![Release](https://img.shields.io/badge/Release-v3.37.10-2ea44f)
+![Release](https://img.shields.io/badge/Release-v3.38.0-2ea44f)
 
 ## 项目简介
 
@@ -20,6 +20,8 @@ Qbao 解决学习中最常见的问题：**资料很多、题源很少、练完�
 - 好友 / 群聊协作学习，题目与题库一键分享，聊天内直接答题。
 
 网页端与 Windows 桌面端共用同一套前端产物（singlefile），数据经云端同步，多端一致。
+
+桌面端支持「界面内容更新」：同一桌面版本内的前端文案、样式、交互改动会自动获取并在下次启动生效，无需重新下载安装包。
 
 ## 核心特性
 

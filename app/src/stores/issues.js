@@ -38,6 +38,9 @@ export const useIssuesStore = defineStore('issues', () => {
 
   const isAdmin = computed(() => user.isAdmin())
 
+  // 侧栏「客服反馈」入口徽章：管理员看用户反馈队列待处理数，普通用户看自己的未读数。
+  const feedbackBadge = computed(() => (isAdmin.value ? adminUnreadCount.value : unreadCount.value))
+
   // 用户端分组：active 按 updated_at 降序
   const userGroups = computed(() => {
     const active = issues.value.filter(i => i.status === 'unread' || i.status === 'read')
@@ -257,7 +260,8 @@ export const useIssuesStore = defineStore('issues', () => {
 
   function closePanel() {
     panelOpen.value = false
-    stopPolling()
+    // 面板关闭后仍保持后台轮询：管理员要靠侧栏红点在收到新反馈时得到提醒，
+    // 用户也要看到客服回复后的未读徽章。轮询只在退出登录/组件卸载时停止。
   }
 
   // 一次性刷新未读计数（气泡挂载/登录后播种徽章）
@@ -269,7 +273,7 @@ export const useIssuesStore = defineStore('issues', () => {
     issues, adminIssues, unreadCount, adminUnreadCount, adminTotal, adminPage, adminLimit,
     adminTotalPages, adminFilters, adminLoading, openIssueId, openIssue, detailLoading, detailError,
     detailInputFocused, pendingImages, panelOpen,
-    isAdmin, userGroups, hasNew,
+    isAdmin, feedbackBadge, userGroups, hasNew,
     loadUserIssues, loadAdminIssues, setAdminFilters, refreshAdminList, refreshList, submitIssue,
     openDetail, closeDetail, refreshDetail, sendMessage, uploadImage, removePendingImage,
     rename, remove, changeStatus, markFixed, markNotFixed,

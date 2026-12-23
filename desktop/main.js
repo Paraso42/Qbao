@@ -6,6 +6,7 @@ const fs = require('fs');
 const { setupUpdater, configureUpdaterRuntime } = require('./updater');
 const updaterUtil = require('./updater-util');
 const { serveAppRequest } = require('./appProtocol');
+const contentUpdate = require('./content-update');
 
 // 打包版通过 qbao-app://app 提供受控静态资源；必须在 app ready 之前注册。
 protocol.registerSchemesAsPrivileged([{
@@ -15,6 +16,9 @@ protocol.registerSchemesAsPrivileged([{
 
 let mainWindow = null;
 let recreatingWindow = false; // save-server 重建窗口期间阻止 window-all-closed 退出应用
+let activeContentDir = ''; // 当前 qbao-app:// 加载的目录：下载的内容更新或安装包内嵌前端
+let contentCheckStarted = false;
+let contentChecking = false;
 
 function loadRuntimeConfig() {
   // 优先级：环境变量 > config.local.json（开发者） > 用户设置（应用内配置） > config.json（仓库默认）
@@ -34,6 +38,55 @@ function readUserSettings() {
   } catch (e) {
     return {};
   }
+}
+
+function embeddedAppDir() {
+  return app.isPackaged ? path.join(__dirname, 'app') : path.join(__dirname, '..', 'app', 'dist');
+}
+
+// 选择 qbao-app:// 的内容目录：优先已下载且与当前服务器/桌面壳版本匹配的内容，
+// 否则回退到安装包内嵌前端；同时清理过期的内容缓存。
+function syncActiveContentDir() {
+  // 开发模式始终用 Vite / 本地构建产物，不参与内容更新，避免污染开发环境。
+  if (!app.isPackaged) {
+    activeContentDir = embeddedAppDir();
+    return;
+  }
+  const runtime = loadRuntimeConfig();
+  const userData = app.getPath('userData');
+  const active = contentUpdate.readActiveContent({
+    userData,
+    apiBase: runtime.apiBase,
+    shellVersion: app.getVersion(),
+  });
+  activeContentDir = active ? active.dir : embeddedAppDir();
+  contentUpdate.pruneContentCache({ userData, keepDir: active ? active.dir : '' });
+}
+
+async function runContentCheck() {
+  if (contentChecking || !app.isPackaged) return;
+  const runtime = loadRuntimeConfig();
+  if (!runtime.apiBase) return;
+  contentChecking = true;
+  try {
+    const r = await contentUpdate.checkContentUpdate({
+      userData: app.getPath('userData'),
+      apiBase: runtime.apiBase,
+      shellVersion: app.getVersion(),
+      log: (msg) => console.log('[content] ' + msg),
+    });
+    if (!r.ok) console.warn('[content] ' + (r.error || '内容更新检查失败'));
+  } finally {
+    contentChecking = false;
+  }
+}
+
+// 启动后延迟检查，之后每 6 小时一次；下载成功的内容在下次启动生效，不打断当前答题。
+function startContentChecks() {
+  if (contentCheckStarted) return;
+  contentCheckStarted = true;
+  setTimeout(() => { runContentCheck(); }, 5000);
+  setInterval(() => { runContentCheck(); }, 6 * 3600 * 1000);
 }
 
 function createWindow() {
@@ -107,8 +160,9 @@ if (!gotLock) {
     Menu.setApplicationMenu(null); // 隐藏默认 File/Edit 菜单（应用内自带导航）
     app.setAppUserModelId('com.paraso42.qbao'); // Windows 通知/任务栏分组所需的 AppUserModelID
     const runtime = loadRuntimeConfig();
-    const distDir = app.isPackaged ? path.join(__dirname, 'app') : path.join(__dirname, '..', 'app', 'dist');
-    protocol.handle('qbao-app', (req) => serveAppRequest(req.url, distDir, loadRuntimeConfig().apiBase));
+    // 内容更新：先用已下载且校验通过的界面内容（若有），否则用安装包内嵌前端。
+    syncActiveContentDir();
+    protocol.handle('qbao-app', (req) => serveAppRequest(req.url, activeContentDir, loadRuntimeConfig().apiBase));
     // 页面只需要写剪贴板；其余摄像头、麦克风、定位、通知权限一律拒绝。
     const allowedPermissions = new Set(['clipboard-write', 'clipboard-sanitized-write']);
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(allowedPermissions.has(permission)));
@@ -116,7 +170,8 @@ if (!gotLock) {
     createWindow();
     // v3.35：更新源跟随用户配置的服务器（generic feed），运行时注入 runtime 供 updater 使用
     setupUpdater(() => mainWindow, runtime);
-    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+    startContentChecks();
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) { syncActiveContentDir(); createWindow(); } });
   });
   app.on('window-all-closed', () => { if (recreatingWindow) return; if (process.platform !== 'darwin') app.quit(); });
 }
@@ -135,7 +190,14 @@ ipcMain.handle('qbao:save-server', async (_e, url, label) => {
   recreatingWindow = true;
   const win = BrowserWindow.getAllWindows()[0];
   if (win) win.destroy();
-  setTimeout(() => { if (!BrowserWindow.getAllWindows().length) createWindow(); }, 300);
+  setTimeout(() => {
+    if (!BrowserWindow.getAllWindows().length) {
+      // 切服务器后重新解析该服务器对应的内容缓存，不能用旧服务器的界面内容。
+      syncActiveContentDir();
+      createWindow();
+      runContentCheck();
+    }
+  }, 300);
   return { ok: true };
 });
 ipcMain.handle('qbao:open-external', (_e, url) => {

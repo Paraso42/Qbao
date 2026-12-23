@@ -296,7 +296,7 @@ async function checkAndChargeAiQuota(db, userId, kind, opts) {
         return { charged: false, used };
       }
       const res = await spendPoints(q, userId, P.AI_OVER_COST, {
-        reason: 'ai_generate', note: 'AI 出题超额（每日免费 ' + P.AI_FREE_DAILY + ' 次）',
+        reason: 'ai_generate', note: 'AI 出题超额（每日前 ' + P.AI_FREE_DAILY + ' 次不扣 Qbao 积分）',
       });
       if (client) await q.query('COMMIT');
       return { charged: true, used, balance: res.balance };
@@ -312,7 +312,7 @@ async function checkAndChargeAiQuota(db, userId, kind, opts) {
         return { charged: false, used };
       }
       const res = await spendPoints(q, userId, P.AI_UPLOAD_OVER_COST, {
-        reason: 'ai_upload', note: 'AI 文件解析超额（每日免费 ' + P.AI_UPLOAD_FREE_DAILY + ' 次）',
+        reason: 'ai_upload', note: 'AI 文件解析超额（每日前 ' + P.AI_UPLOAD_FREE_DAILY + ' 次不扣 Qbao 积分）',
       });
       if (client) await q.query('COMMIT');
       return { charged: true, used, balance: res.balance };
@@ -372,8 +372,8 @@ function getRules() {
     ],
     spend: [
       { reason: 'file_extend', label: P.REASON_LABELS.file_extend, points: P.FILE_EXTEND_COST, desc: '延长文件池保存 ' + P.FILE_EXTEND_DAYS + ' 天（' + P.FILE_EXTEND_COST + ' 积分/' + P.FILE_EXTEND_DAYS + '天）' },
-      { reason: 'ai_generate', label: P.REASON_LABELS.ai_generate, points: P.AI_OVER_COST, desc: 'AI 出题每日免费 ' + P.AI_FREE_DAILY + ' 次，超出后每次 ' + P.AI_OVER_COST + ' 积分' },
-      { reason: 'ai_upload', label: P.REASON_LABELS.ai_upload, points: P.AI_UPLOAD_OVER_COST, desc: 'AI 文件解析每日免费 ' + P.AI_UPLOAD_FREE_DAILY + ' 次，超出后每次 ' + P.AI_UPLOAD_OVER_COST + ' 积分' },
+      { reason: 'ai_generate', label: P.REASON_LABELS.ai_generate, points: P.AI_OVER_COST, desc: 'AI 出题每日前 ' + P.AI_FREE_DAILY + ' 次不扣 Qbao 积分，超出后每次 ' + P.AI_OVER_COST + ' 积分（模型平台费用另计）' },
+      { reason: 'ai_upload', label: P.REASON_LABELS.ai_upload, points: P.AI_UPLOAD_OVER_COST, desc: 'AI 文件解析每日前 ' + P.AI_UPLOAD_FREE_DAILY + ' 次不扣 Qbao 积分，超出后每次 ' + P.AI_UPLOAD_OVER_COST + ' 积分（模型平台费用另计）' },
     ],
     expiry: {
       dates: P.EXPIRY_DATES,

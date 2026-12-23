@@ -50,9 +50,12 @@
         <span v-if="aiRunning > 0" class="ai-row-badge run">{{ aiRunning }}</span>
         <span class="ai-row-switch" @click.stop><Toggle :model-value="data.state.aiEnabled" @change="toggleAi" /></span>
       </div>
-      <button class="side-link feedback-row" type="button" aria-label="客服反馈" aria-haspopup="dialog" :aria-expanded="issues.panelOpen" @click.stop="openFeedback">
+      <button class="side-link feedback-row" type="button"
+        :aria-label="issues.isAdmin ? '客服反馈：处理用户反馈' : '客服反馈'"
+        :title="issues.isAdmin ? '查看并处理用户反馈' : '提交与查看我的反馈'"
+        aria-haspopup="dialog" :aria-expanded="issues.panelOpen" @click.stop="openFeedback">
         <span class="ai-label"><Icon name="chat" :size="14" /> 客服反馈</span>
-        <span v-if="issues.unreadCount > 0" class="side-unread-badge">{{ issues.unreadCount > 99 ? '99+' : issues.unreadCount }}</span>
+        <span v-if="issues.feedbackBadge > 0" class="side-unread-badge" :aria-label="issues.isAdmin ? issues.feedbackBadge + ' 条待处理反馈' : issues.feedbackBadge + ' 条未读反馈'">{{ issues.feedbackBadge > 99 ? '99+' : issues.feedbackBadge }}</span>
       </button>
       <div class="user-row" @click="ui.openUserCenter">
         <span class="user-avatar">
@@ -501,6 +504,7 @@ onBeforeUnmount(() => {
   line-height: 18px;
   text-align: center;
 }
+.side-unread-badge { background: var(--color-danger); box-shadow: 0 0 0 2px var(--surface-card); }
 .ai-row-switch { display: flex; align-items: center; }
 .user-row {
   display: flex;
