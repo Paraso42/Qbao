@@ -50,6 +50,44 @@ h4 { font-size: var(--fs-base); font-weight: 600; }
 ::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: var(--radius-full); }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
 
+/* 首次下载 shell 时的启动占位：应用挂载时由 Vue 替换，避免长时间白屏 */
+.qbao-boot {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-xl);
+  background: var(--surface-bg);
+  color: var(--text-primary);
+}
+.qbao-boot-mark {
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  border-radius: var(--radius-xl);
+  background: var(--gradient-primary);
+  box-shadow: var(--shadow-sm);
+}
+.qbao-boot-title { margin-top: var(--space-md); font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.3px; }
+.qbao-boot-spinner {
+  width: 20px;
+  height: 20px;
+  margin-top: var(--space-lg);
+  border: 2px solid var(--border-default);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: qbao-boot-spin 0.8s linear infinite;
+}
+.qbao-boot-text { margin-top: var(--space-sm); font-size: var(--fs-sm); color: var(--text-muted); }
+@keyframes qbao-boot-spin { to { transform: rotate(360deg); } }
+
 /* 弹层打开时隐藏 toast，避免多层浮层叠加 */
 body.has-dialog .toast-host { display: none; }
 

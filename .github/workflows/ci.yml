@@ -94,6 +94,10 @@ jobs:
             if (!fs.existsSync(p)) { console.error('dist/index.html 缺失'); process.exit(1); }
             const html = fs.readFileSync(p, 'utf8');
             if (!/<meta[^>]*Content-Security-Policy/i.test(html)) { console.error('CSP meta 缺失'); process.exit(1); }
+            const bodyAt = html.indexOf('<body>');
+            const bootAt = html.indexOf('class="qbao-boot"');
+            const moduleAt = html.search(/<script[^>]*\btype="module"/i);
+            if (bodyAt < 0 || bootAt < bodyAt || moduleAt < bootAt) { console.error('首屏占位未位于应用脚本之前'); process.exit(1); }
             if (/script-src[^;]*'unsafe-inline'/i.test(html)) { console.error('脚本 CSP 含 unsafe-inline'); process.exit(1); }
             if (!/script-src[^;]*'sha256-/i.test(html)) { console.error('缺少构建期脚本 CSP 哈希'); process.exit(1); }
             if (/javascript:/i.test(html)) { console.error('产物含 javascript: 伪协议'); process.exit(1); }

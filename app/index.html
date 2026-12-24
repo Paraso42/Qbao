@@ -8,7 +8,14 @@
 <meta http-equiv="Content-Security-Policy" content="__QBAO_CSP__">
 </head>
 <body>
-<div id="app"></div>
+<div id="app">
+  <div class="qbao-boot" role="status" aria-live="polite" aria-label="正在加载 Qbao">
+    <div class="qbao-boot-mark" aria-hidden="true">Q</div>
+    <div class="qbao-boot-title" aria-hidden="true">Qbao</div>
+    <div class="qbao-boot-spinner" aria-hidden="true"></div>
+    <div class="qbao-boot-text" aria-hidden="true">正在加载…</div>
+  </div>
+</div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { avatarCropSource, renderMarkdown } from './utils'
+import { effect } from 'vue'
+import { avatarCropSource, renderMarkdown, notifyKatexReady } from './utils'
 import * as env from '../core/env'
 
 // resolveMediaUrl 依赖 API_BASE / location；在此用可控值测试
@@ -156,6 +157,18 @@ describe('renderMarkdown', () => {
     const out = renderMarkdown('<script>alert(1)</script> 与 $x$')
     expect(out.includes('<script>')).toBe(false)
     expect(out).toContain('&lt;script&gt;')
+  })
+
+  it('KaTeX 异步就绪后，已挂载的公式渲染会重新执行', () => {
+    let runs = 0
+    const stop = effect(() => {
+      renderMarkdown('$x$')
+      runs += 1
+    })
+    expect(runs).toBe(1)
+    notifyKatexReady()
+    expect(runs).toBe(2) // 已挂载组件重算，公式由回退 <code> 升级为 KaTeX
+    stop()
   })
 })
 // —— 受保护媒体 ticket（P0-1 回归）——

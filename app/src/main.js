@@ -6,6 +6,7 @@ import App from './App.vue'
 import { initApp } from './core/boot'
 import { initSecureAuth } from './services/api'
 import { initSecureKeyStore } from './services/aiKeys'
+import { notifyKatexReady } from './services/utils'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/components.css'
@@ -14,29 +15,34 @@ import './styles/responsive.css'
 
 // KaTeX 外部经典脚本（public/vendor/katex）：
 // 保持文件形式加载，避免 singlefile 把字体以 data-URI 内联进 HTML 导致体积膨胀。
-// 先确保 katex 全局就绪再挂载应用，保证首次渲染的公式即可正确排版。
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script')
-    s.src = src
-    s.onload = resolve
-    s.onerror = () => reject(new Error('加载失败: ' + src))
-    document.head.appendChild(s)
-  })
-}
-
-async function boot() {
+// 它是可选增强（公式排版），不再阻塞应用挂载；CSS 与脚本异步加载，
+// 就绪后通知 markdown 渲染层重算一次，兼顾「快出界面」与公式最终正确。
+function loadKatex() {
   const css = document.createElement('link')
   css.rel = 'stylesheet'
   css.href = './vendor/katex/katex.min.css'
   document.head.appendChild(css)
 
-  try {
-    await loadScript('./vendor/katex/katex.min.js')
-  } catch (e) {
-    console.warn('[boot] KaTeX 加载失败，公式将退化为纯文本', e)
-  }
+  const cssReady = new Promise((resolve) => {
+    css.onload = resolve
+    css.onerror = resolve
+  })
+  const scriptReady = new Promise((resolve, reject) => {
+    const s = document.createElement('script')
+    s.src = './vendor/katex/katex.min.js'
+    s.onload = resolve
+    s.onerror = () => reject(new Error('加载失败: ' + s.src))
+    document.head.appendChild(s)
+  })
 
+  Promise.all([scriptReady, cssReady]).then(() => {
+    if (window.katex) notifyKatexReady()
+  }).catch((e) => {
+    console.warn('[boot] KaTeX 加载失败，公式将退化为纯文本', e)
+  })
+}
+
+async function boot() {
   // P1.3：桌面端预热安全凭据（token / AI Key 从主进程 safeStorage 载入内存再挂载应用，
   // 保证首个请求与设置页读取同步可见；网页端两函数直接返回）
   await Promise.all([initSecureAuth(), initSecureKeyStore()]).catch((e) => {
@@ -67,6 +73,8 @@ async function boot() {
 
   app.use(pinia)
   app.mount('#app')
+  // KaTeX 在首屏挂载后再加载，不抢占首屏下载带宽/主线程。
+  loadKatex()
   initApp(pinia)
   // 供 QA 脚本/调试使用
   window.__pinia = pinia
@@ -113,7 +121,9 @@ boot().catch((e) => {
   console.error('[boot] 启动失败:', e)
   try {
     const el = document.getElementById('app')
-    if (el && !el.childElementCount) {
+    // 构建产物在 #app 内预置了启动占位；启动失败时必须替换它，
+    // 否则用户会一直看到“正在加载”，得不到可行动的错误提示。
+    if (el && (el.childElementCount === 0 || el.querySelector('.qbao-boot'))) {
       el.innerHTML = '<div style="padding:24px;font:14px/1.6 system-ui;color:#666">应用启动失败，请刷新页面重试。</div>'
     }
   } catch (err) { /* 忽略 */ }

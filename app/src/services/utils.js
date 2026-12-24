@@ -1,5 +1,15 @@
 // 通用工具（自 legacy utils.js + state.js 抽取，语义不变）
+import { ref } from 'vue'
 import { API_BASE } from '../core/env'
+
+// KaTeX 是外部脚本，首次访问时不阻塞应用启动；它异步就绪后递增此版本号。
+// renderMarkdown 在渲染期间读取它，让已经挂载的公式视图自动重算一次，
+// 这样「先出界面、后补公式排版」不会留下永久退化的公式。
+const katexReadyRevision = ref(0)
+
+export function notifyKatexReady() {
+  katexReadyRevision.value += 1
+}
 
 export function isObjType(t) { return t === 'single' || t === 'judge' }
 
@@ -121,6 +131,8 @@ export function escapeHtml(text) {
 // KaTeX + Markdown 渲染（同 legacy renderMarkdown；katex 为全局脚本注入）
 export function renderMarkdown(text) {
   if (typeof text !== 'string') return escapeHtml(String(text ?? ''))
+  // 在 Vue 渲染/计算属性中读取：KaTeX 晚到也会触发公式重新排版。
+  void katexReadyRevision.value
   const katexLib = (typeof window !== 'undefined' && window.katex) || null
 
   // P0.6: 每次渲染生成不可预测的占位符盐——用户输入伪造 %%DM..%%/%%IM..%% 时

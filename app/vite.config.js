@@ -57,6 +57,42 @@ function qbaoCspPlugin() {
   }
 }
 
+// 首次打开时先让浏览器解析出静态启动占位，再读取内联应用脚本。
+// singlefile 默认把整段 JS 放进 <head>，浏览器必须先把几百 KB 的脚本收完才轮到
+// <body>；把脚本移到 body 末尾后，HTML 流中的登录壳能先显示，避免用户误以为卡死。
+// 只移动标签位置，不改脚本内容，因此既有的 CSP 脚本哈希仍然有效。
+function qbaoBootShellPlugin() {
+  let outDir = ''
+  return {
+    name: 'qbao-boot-shell',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    closeBundle() {
+      if (!outDir) return
+      const file = path.join(outDir, 'index.html')
+      if (!fs.existsSync(file)) return
+      let html = fs.readFileSync(file, 'utf8')
+      if (!html.includes('class="qbao-boot"')) {
+        throw new Error('启动占位缺失，拒绝产出无首屏反馈的页面')
+      }
+      const scriptRe = /<script\b[^>]*\btype=["']module["'][^>]*>[\s\S]*?<\/script>/i
+      const matches = html.match(new RegExp(scriptRe.source, 'gi')) || []
+      if (matches.length !== 1) {
+        throw new Error('内联应用脚本数量异常，无法移动首屏脚本：' + matches.length)
+      }
+      const script = matches[0]
+      let bodyClose = html.lastIndexOf('</body>')
+      if (bodyClose < 0) throw new Error('index.html 缺少 </body>')
+      html = html.replace(scriptRe, '')
+      bodyClose = html.lastIndexOf('</body>')
+      // 占位在 <body> 开头（#app 内）；脚本放到它之后，浏览器可先绘制占位。
+      html = html.slice(0, bodyClose) + '  ' + script + '\n' + html.slice(bodyClose)
+      fs.writeFileSync(file, html)
+    }
+  }
+}
+
 // 桌面端“内容更新”清单：记录当前前端构建的全部文件、大小与 SHA-256。
 // 清单随 app/dist 一起发布；桌面端只在 shellVersion（桌面壳版本）一致时应用，
 // 从而允许同一桌面版本内只更新界面内容，而无需重新安装。
@@ -112,7 +148,7 @@ function qbaoContentManifestPlugin() {
 // - KaTeX 位于 public/vendor/katex，保持外部经典脚本，不做内联（避免字体 data-URI 膨胀）
 export default defineConfig({
   base: './',
-  plugins: [vue(), viteSingleFile({ deleteInlinedFiles: true }), qbaoCspPlugin(), qbaoContentManifestPlugin()],
+  plugins: [vue(), viteSingleFile({ deleteInlinedFiles: true }), qbaoCspPlugin(), qbaoBootShellPlugin(), qbaoContentManifestPlugin()],
   build: {
     target: 'chrome105',
     cssCodeSplit: false,
