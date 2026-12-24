@@ -46,6 +46,10 @@
                 <input type="range" min="14" max="28" step="1" :value="settings.quizFontSize" @input="onFont('quizFontSize', $event)" @change="data.saveState()">
                 <span class="settings-val">{{ settings.quizFontSize }}px</span>
               </div>
+              <div class="quiz-font-preview" :aria-label="'字号预览：题干 ' + settings.quizFontSize + 'px，选项 ' + quizOptionFontSize + 'px'">
+                <span class="quiz-font-sample" :style="{ fontSize: settings.quizFontSize + 'px' }">题干</span>
+                <span class="quiz-font-sample" :style="{ fontSize: quizOptionFontSize + 'px' }">选项</span>
+              </div>
             </div>
             <div class="settings-section">
               <h4>答题</h4>
@@ -344,7 +348,7 @@ import { useUiStore } from '../../../stores/ui'
 import { useDataStore } from '../../../stores/data'
 import { IS_DESKTOP, desktopBridge, API_BASE } from '../../../core/env'
 import { fetchDesktopManifest, fetchDesktopStats, fetchAppsManifest, fetchAppsStats, appsDownloadUrl, parseReleases, formatSize, formatDate } from '../../../services/desktopRelease'
-import { applyFontSizes } from '../../../core/fontSizes'
+import { applyFontSizes, getQuizOptionFontSize } from '../../../core/fontSizes'
 import Modal from '../../ui/Modal.vue'
 import Icon from '../../ui/Icon.vue'
 import Toggle from '../../ui/Toggle.vue'
@@ -355,6 +359,7 @@ const data = useDataStore()
 const aiCfgRef = ref(null)
 
 const settings = computed(() => data.state.settings)
+const quizOptionFontSize = computed(() => getQuizOptionFontSize(settings.value.quizFontSize))
 // 打开即渲染：任何未知 tab 都回退到「个性化」，保证设置弹窗永不空白
 const activeTab = computed(() => (['personalize', 'aiconfig', 'desktop'].includes(ui.settingsTab) ? ui.settingsTab : 'personalize'))
 
@@ -818,6 +823,8 @@ onMounted(() => { bindUpdateStatus(); bindRollbackProgress(); applyFontSizes(set
 .row-val { color: var(--text-secondary); font-size: var(--fs-base); }
 .row-val.break { word-break: break-all; }
 .font-preview { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; padding: 6px 12px; background: var(--surface-hover); border-radius: var(--radius-md); border-left: 3px solid var(--color-primary); color: var(--text-secondary); }
+.quiz-font-preview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; margin: 8px 0 2px; padding: 8px 12px; background: var(--surface-hover); border-radius: var(--radius-md); border-left: 3px solid var(--color-primary); color: var(--text-primary); }
+.quiz-font-sample { line-height: 1.35; white-space: nowrap; }
 .ai-desc { color: var(--text-secondary); font-size: var(--fs-sm); margin-bottom: var(--space-sm); }
 .ai-provider-meta { margin: var(--space-sm) 0; }
 .ai-meta-row { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm); }

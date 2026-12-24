@@ -399,7 +399,7 @@ watch(() => quiz.session.modalOpen, (open) => {
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
-  font-size: 15px;
+  font-size: var(--quiz-option-font-size, 15px);
   line-height: 1.6;
 }
 .quiz-option:hover:not(.disabled) { border-color: var(--color-primary); box-shadow: var(--shadow-sm); }

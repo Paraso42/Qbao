@@ -1,3 +1,8 @@
+// 选项沿用题干设置的层级：比题干小 2px，但必须随同一个滑块变化。
+export function getQuizOptionFontSize(quizFontSize) {
+  return (Number(quizFontSize) || 17) - 2
+}
+
 // 字体大小设置应用（CSS 变量），自 legacy settings.js applyAllFontSizes 迁移
 export function applyFontSizes(settings) {
   if (!settings) return
@@ -10,7 +15,7 @@ export function applyFontSizes(settings) {
   root.style.setProperty('--topbar-font-size', topbarFs + 'px')
   root.style.setProperty('--main-font-size', mainFs + 'px')
   root.style.setProperty('--quiz-font-size', quizFs + 'px')
-  root.style.setProperty('--quiz-option-font-size', (quizFs - 2) + 'px')
+  root.style.setProperty('--quiz-option-font-size', getQuizOptionFontSize(quizFs) + 'px')
 
   // 顶栏/主页内绝大多数元素使用显式的 --fs-* 字号，容器的 font-size 继承多数被覆盖，
   // 导致“顶栏/主页字体大小”调节看起来不生效。这里把 --fs-* 缩放应用到 #topbar / #main
