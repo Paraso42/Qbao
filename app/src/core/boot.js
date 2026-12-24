@@ -14,7 +14,10 @@ import { setAccountSwitching } from '../services/sync'
 import { initSecureKeyStore } from '../services/aiKeys'
 import { useQuizStore } from '../stores/quiz'
 import { useAiStore } from '../stores/ai'
+import { useChatStore } from '../stores/chat'
+import { syncDesktopUnreadBadge } from '../services/desktopBadge'
 import { applyFontSizes } from './fontSizes'
+import { IS_DESKTOP } from './env'
 
 let engine = null
 let bankEngine = null
@@ -114,6 +117,19 @@ export function initApp(pinia) {
       }))
     }
   })
+
+  // 桌面端：聊天轮询常驻，窗口隐藏到托盘后仍能收到新消息；未读数同步到托盘/任务栏角标。
+  // 网页端保持原有行为（只在聊天弹窗打开时轮询），不增加后台网络请求。
+  const chat = useChatStore(pinia)
+  if (IS_DESKTOP) {
+    watch(() => user.isOnline, (online) => {
+      if (online) chat.startPolling({ background: true })
+      else chat.reset()
+    }, { immediate: true })
+    watch(() => chat.totalUnread, (count) => {
+      syncDesktopUnreadBadge(user.isOnline ? count : 0)
+    }, { immediate: true })
+  }
 
   // 跨端快速同步：定期轮询云端版本 + 焦点/可见性即时拉取
   engine.startPolling(20000)

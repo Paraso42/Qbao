@@ -1,6 +1,6 @@
 {
   "name": "qbao-desktop",
-  "version": "3.39.0",
+  "version": "3.40.0",
   "description": "Qbao 全能互动做题引擎 — Windows 桌面客户端",
   "main": "main.js",
   "author": "Paraso42",
@@ -29,6 +29,9 @@
       "preload.js",
       "updater.js",
       "updater-util.js",
+      "tray-manager.js",
+      "tray-util.js",
+      "assets/**/*",
       "config.json",
       "!config.local.json",
       {

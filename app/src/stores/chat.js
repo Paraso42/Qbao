@@ -1,7 +1,7 @@
 // ============================================================
 // chat store — 聊天/好友系统（自 legacy chat.js 迁移）
 // 状态：roomsCache/friends/requests/activeTab/openRoomId/轮询/未读
-// 轮询 /chat/updates（15s，关闭弹窗即停）；分享车 quiz cart。
+// 轮询 /chat/updates（15s；桌面端以 background 模式常驻用于托盘提醒，网页端关闭弹窗即停）；分享车 quiz cart。
 // ============================================================
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
@@ -31,6 +31,7 @@ export const useChatStore = defineStore('chat', () => {
   const totalUnread = ref(0)
   const pendingRequests = ref(0)
   const polling = ref(false)
+  const backgroundPolling = ref(false)
   const searchQuery = ref('')
   const isMobileShowingRoom = ref(false)
   const sending = ref(false)
@@ -200,7 +201,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function handlePollResult(data) {
-    if (!data) return
+    if (!data || !user.isOnline) return
     totalUnread.value = data.totalUnread || 0
     pendingRequests.value = data.pendingRequests || 0
     const updatedRoomIds = data.updatedRoomIds || []
@@ -214,7 +215,8 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  function startPolling() {
+  function startPolling(options = {}) {
+    if (options && options.background) backgroundPolling.value = true
     stopPolling()
     pollBackoff = 0
     polling.value = true
@@ -222,10 +224,11 @@ export const useChatStore = defineStore('chat', () => {
     poll()
   }
 
-  function stopPolling() {
+  function stopPolling(options = {}) {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
     pollBackoff = 0
     polling.value = false
+    if (options && options.resetBackground) backgroundPolling.value = false
   }
 
   // —— 弹窗 / 标签 ——
@@ -249,7 +252,29 @@ export const useChatStore = defineStore('chat', () => {
     modalOpen.value = false
     openRoomId.value = null
     isMobileShowingRoom.value = false
-    stopPolling()
+    // 桌面端由主进程的托盘提醒接管后台轮询：关闭聊天弹窗不能停掉轮询，
+    // 否则窗口隐藏到托盘后永远收不到新消息角标。网页端保持原行为。
+    if (!backgroundPolling.value) stopPolling()
+  }
+
+  // 退出登录时清空聊天态并停止轮询（含桌面端后台轮询）。
+  function reset() {
+    stopPolling({ resetBackground: true })
+    modalOpen.value = false
+    roomsCache.value = []
+    friends.value = []
+    requests.value = []
+    messages.value = []
+    openRoomId.value = null
+    activeTab.value = 'rooms'
+    totalUnread.value = 0
+    pendingRequests.value = 0
+    searchQuery.value = ''
+    isMobileShowingRoom.value = false
+    sending.value = false
+    quizCart.value = []
+    selectedMemberIds.value = []
+    sharePickerOpen.value = false
   }
 
   function switchTab(tab) {
@@ -638,14 +663,14 @@ export const useChatStore = defineStore('chat', () => {
   return {
     // state
     modalOpen, roomsCache, friends, requests, activeTab, openRoomId, messages,
-    totalUnread, pendingRequests, polling, searchQuery, isMobileShowingRoom,
+    totalUnread, pendingRequests, polling, backgroundPolling, searchQuery, isMobileShowingRoom,
     sending, quizCart, selectedMemberIds, sharePickerOpen,
     // computed
     roomList, friendList, requestList, currentRoom, headerStatus, canShareQuiz,
     // utils
     getRoomName, formatTime, lastMsgPreview,
     // actions
-    openChatModal, closeChatModal, switchTab, backToList,
+    openChatModal, closeChatModal, reset, switchTab, backToList,
     loadRooms, loadFriends, loadRequests,
     openRoom, loadMessages, sendMessage, uploadFile,
     sendFriendRequest, acceptRequest, rejectRequest, deleteFriend, searchUsers,

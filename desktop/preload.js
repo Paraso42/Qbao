@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('__qbaoDesktop', Object.freeze({
   getVersion: () => ipcRenderer.invoke('qbao:get-version'),
   getAppInfo: () => ipcRenderer.invoke('qbao:get-app-info'),
   setAutoStart: (enabled) => ipcRenderer.invoke('qbao:set-auto-start', enabled),
+  setCloseAction: (action) => ipcRenderer.invoke('qbao:set-close-action', action),
+  setUnreadCount: (payload) => ipcRenderer.invoke('qbao:set-unread-count', payload),
   setServer: (url, label) => ipcRenderer.invoke('qbao:save-server', url, label),
   checkForUpdates: () => ipcRenderer.invoke('qbao:check-updates'),
   quitAndInstall: () => ipcRenderer.invoke('qbao:quit-and-install'),

@@ -31,6 +31,13 @@ Qbao 的 Windows 桌面客户端：内嵌与网页端完全相同的 singlefile 
 - 登录令牌与 AI Key 经主进程 `safeStorage`（Windows DPAPI）加密存于 `userData/secrets.json`，渲染进程不持久化明文；不可用时自动降级。
 - 窗口安全基线：`sandbox` + `contextIsolation` + `nodeIntegration: false`；外链经白名单转系统浏览器打开。
 
+## 关闭与托盘提醒
+
+- 默认首次关闭主窗口时弹出系统对话框，可选「最小化到托盘」或「完全退出」，并可勾选「记住我的选择」；也可在应用「设置 → 桌面端 → 关闭主窗口时」随时改为每次询问、最小化到托盘或完全退出。偏好保存在 `userData/settings.json` 的 `closeAction`（`ask` / `tray` / `quit`）。
+- 最小化到托盘后应用继续运行，托盘菜单可重新显示窗口或退出；再次启动应用会唤回已隐藏窗口。
+- 桌面端登录后，聊天未读数通过 preload IPC 同步到系统托盘图标和 Windows 任务栏角标；窗口隐藏且存在未读时，托盘图标会闪烁。未读数来自聊天轮询（隐藏窗口下仍持续），网页端不受此后台轮询影响。
+- 渲染进程用 Canvas 生成角标 PNG，主进程只负责 `Tray`、`setOverlayIcon` 与闪烁定时器；托盘基础图标位于 `assets/tray.png`，窗口图标位于 `assets/icon.png`。
+
 ## 开发与打包
 
 ```bash
@@ -38,7 +45,7 @@ cd desktop
 npm ci                            # 首次（Electron 二进制较大）
 npm run dev                       # 开发窗口
 npm run dist                      # 打包 NSIS 安装包（输出 release/）
-node --test test/updater.test.js  # updater 纯函数测试（CI 同步执行）
+node --test test/*.test.js        # 桌面主进程纯函数/运行时测试（CI 同步执行）
 ```
 
 版本号必须与 app / server 三端同步对齐（发布纪律见 docs/DEVELOPMENT_FLOW.md）。

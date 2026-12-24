@@ -1,7 +1,7 @@
 {
   "name": "qbao-app",
   "private": true,
-  "version": "3.39.0",
+  "version": "3.40.0",
   "type": "module",
   "description": "Qbao 前端（Vue 3 + Vite，singlefile 构建供桌面 qbao-app:// 加载）",
   "license": "MIT",

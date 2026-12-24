@@ -92,6 +92,14 @@
                 <Toggle :model-value="desktopInfo.autoStart" @change="toggleAutoStart" />
               </div>
               <div class="settings-row">
+                <label for="desktop-close-action">关闭主窗口时</label>
+                <select id="desktop-close-action" class="select sm-select" :value="desktopInfo.closeAction || 'ask'" @change="setCloseAction">
+                  <option value="ask">每次询问</option>
+                  <option value="tray">最小化到托盘</option>
+                  <option value="quit">完全退出</option>
+                </select>
+              </div>
+              <div class="settings-row">
                 <label>服务器设置</label>
                 <button class="btn btn-secondary btn-small" @click="showServerSetup">修改服务器地址</button>
               </div>
@@ -381,7 +389,7 @@ async function resetDefaults() {
 
 // 桌面端
 const isDesktop = ref(IS_DESKTOP)
-const desktopInfo = ref({ version: '', apiBase: '', serverLabel: '', autoStart: false, autoCheck: true })
+const desktopInfo = ref({ version: '', apiBase: '', serverLabel: '', autoStart: false, autoCheck: true, closeAction: 'ask' })
 const updateInfo = ref({ feedUrl: '', channel: 'stable', autoCheck: true })
 const updateState = ref('idle')
 const updateMessage = ref('启动应用后会自动检查更新；有新版本时会提示下载。')
@@ -609,7 +617,7 @@ function loadDesktopInfo() {
   const d = desktopBridge()
   if (!d || typeof d.getAppInfo !== 'function') return
   d.getAppInfo().then((info) => {
-    desktopInfo.value = Object.assign({ autoCheck: true }, info || {})
+    desktopInfo.value = Object.assign({ autoCheck: true, closeAction: 'ask' }, info || {})
   }).catch(() => {})
   if (d && typeof d.getUpdateInfo === 'function') {
     d.getUpdateInfo().then((u) => { updateInfo.value = Object.assign({ feedUrl: '', channel: 'stable', autoCheck: true }, u || {}) }).catch(() => {})
@@ -630,6 +638,22 @@ function toggleAutoStart(v) {
     if (r && r.ok !== false) { desktopInfo.value.autoStart = !!r.autoStart; ui.toast(r.autoStart ? '已开启开机自启' : '已关闭开机自启', 'ok') }
     else ui.toast('设置失败: ' + ((r && r.error) || '未知错误'), 'err')
   }).catch(() => {})
+}
+function setCloseAction(e) {
+  const action = e && e.target ? e.target.value : e
+  const d = desktopBridge()
+  if (!d || typeof d.setCloseAction !== 'function') {
+    ui.toast('当前环境不支持设置关闭行为', 'err')
+    return
+  }
+  d.setCloseAction(action).then((r) => {
+    if (r && r.ok !== false) {
+      desktopInfo.value.closeAction = r.closeAction || action
+      ui.toast('关闭行为已保存', 'ok')
+    } else {
+      ui.toast('设置失败: ' + ((r && r.error) || '未知错误'), 'err')
+    }
+  }).catch((err) => ui.toast('设置失败: ' + ((err && err.message) || '未知错误'), 'err'))
 }
 function checkUpdates() {
   const d = desktopBridge()
@@ -789,6 +813,7 @@ onMounted(() => { bindUpdateStatus(); bindRollbackProgress(); applyFontSizes(set
 }
 .settings-val { font-size: var(--fs-base); font-weight: 600; min-width: 44px; color: var(--color-primary); text-align: right; }
 .row-desc { flex: 1; font-size: var(--fs-sm); color: var(--text-secondary); }
+.sm-select { width: auto; min-width: 164px; margin-left: auto; }
 .row-desc em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
 .row-val { color: var(--text-secondary); font-size: var(--fs-base); }
 .row-val.break { word-break: break-all; }

@@ -22,7 +22,7 @@ import { normalizeQuestions, applyStrategyCompliance, nonStreamGenerate, process
 import { createServerTaskController } from '../services/aiServerTasks'
 import { createMaterialManager } from '../services/aiMaterials'
 import {
-  applyProviderOverride, buildProviderOverride, normalizeProviderOverride,
+  applyProviderOverride, buildProviderOverride, migrateAiModelId, normalizeProviderOverride,
   runtimeOverrideFrom,
 } from '../services/aiProviderConfig'
 
@@ -162,21 +162,22 @@ export const useAiStore = defineStore('ai', () => {
   }
   function rememberModel(providerId, modelId) {
     if (!data.state.aiConfig.modelByProvider) data.state.aiConfig.modelByProvider = {}
-    data.state.aiConfig.modelByProvider[providerId] = modelId
+    data.state.aiConfig.modelByProvider[providerId] = migrateAiModelId(modelId)
     data.saveState()
   }
   function recalledModel(providerId) {
     const map = data.state.aiConfig.modelByProvider || {}
-    return map[providerId] || defaultModelFor(providerId)
+    return migrateAiModelId(map[providerId]) || defaultModelFor(providerId)
   }
   function effectiveModel() {
     const ac = aiConfig.value
     const provider = ac.provider || 'ecnu'
     const p = getProvider(provider)
     const validModel = (id) => !p || !p.models || p.models.length === 0 || p.models.some((m) => m.id === id)
-    const remembered = (data.state.aiConfig.modelByProvider || {})[provider]
+    const remembered = migrateAiModelId((data.state.aiConfig.modelByProvider || {})[provider])
     if (remembered && validModel(remembered)) return remembered
-    if (ac.model && validModel(ac.model)) return ac.model
+    const configured = migrateAiModelId(ac.model)
+    if (configured && validModel(configured)) return configured
     return defaultModelFor(provider)
   }
 
@@ -226,7 +227,7 @@ export const useAiStore = defineStore('ai', () => {
     }
     keyCheck.value = { state: 'checking', provider: providerId, message: '', checkedAt: Date.now() }
     try {
-      const resolvedModel = model || effectiveModel()
+      const resolvedModel = migrateAiModelId(model || effectiveModel())
       const res = await aiCheckEcnKey({
         apiKey: key,
         provider: providerId,
@@ -259,7 +260,7 @@ export const useAiStore = defineStore('ai', () => {
     if (provider) {
       cfg.provider = provider
       if (model) rememberModel(provider, model)
-      cfg.model = model || effectiveModel()
+      cfg.model = model ? migrateAiModelId(model) : effectiveModel()
     }
     if (typeof apiKey === 'string' && apiKey.trim()) {
       setAiApiKey(cfg.provider || 'ecnu', apiKey.trim())
@@ -294,7 +295,7 @@ export const useAiStore = defineStore('ai', () => {
       ? getAiApiKey(providerId)
       : normalizeAiApiKeyInput(apiKey)
     if (!key) throw new Error('请先保存 API 密钥')
-    const modelId = model || (providerId === (ac.provider || 'ecnu') ? effectiveModel() : defaultModelFor(providerId))
+    const modelId = migrateAiModelId(model || (providerId === (ac.provider || 'ecnu') ? effectiveModel() : defaultModelFor(providerId)))
     const runtimeOverride = aiOverride === undefined ? runtimeAiOverride(providerId, modelId) : aiOverride
     const res = await aiTest({ apiKey: key, provider: providerId, model: modelId, message: 'ping', aiOverride: runtimeOverride })
     return { ...res, provider: providerId, model: modelId }

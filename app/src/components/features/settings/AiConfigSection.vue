@@ -3,9 +3,6 @@
     <div class="card">
       <div class="settings-section">
         <h4>AI API 配置</h4>
-        <p class="ai-desc">选择 AI 提供商并配置对应 API 密钥，可在章节界面使用 AI 自动生成题目。密钥仅保存在本机，不随数据同步。</p>
-        <p v-if="IS_DESKTOP" class="ai-help-note">桌面端：密钥由系统安全存储（Windows DPAPI / safeStorage）加密落盘，应用内不保留明文。</p>
-        <p v-else class="ai-help-note">网页端：密钥仅以混淆形式保存在本地浏览器，无法达到系统级加密强度，请勿在公共设备保存密钥。</p>
 
         <div v-if="providerId === 'ecnu'" class="ecnu-onboard">
           <div class="ecnu-onboard-copy">
@@ -26,7 +23,7 @@
         <div class="settings-row">
           <label>模型</label>
           <select v-model="modelId" class="select" @change="onModelChange">
-            <option v-for="m in currentModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+            <option v-for="m in currentModels" :key="m._key" :value="m.id">{{ m.name || m.id }}</option>
           </select>
         </div>
 
@@ -42,19 +39,8 @@
         <details class="ai-advanced">
           <summary>高级设置</summary>
           <div class="ai-advanced-body">
-            <div v-if="currentProvider" class="ai-provider-meta">
-              <p v-if="currentProvider.description" class="ai-provider-desc">{{ currentProvider.description }}</p>
-              <div class="cap-chips">
-                <span v-if="currentProvider.capabilities && currentProvider.capabilities.streaming" class="cap-chip">流式</span>
-                <span v-if="currentProvider.capabilities && currentProvider.capabilities.jsonSchema" class="cap-chip">JSON Schema</span>
-                <span v-if="currentProvider.capabilities" class="cap-chip">{{ formatContext(currentProvider.capabilities.maxContext) }} 上下文</span>
-                <span v-if="currentProvider.capabilities && currentProvider.capabilities.vision" class="cap-chip">图像理解</span>
-                <span v-if="isProviderCustomized" class="cap-chip cap-chip-custom">已自定义</span>
-              </div>
-            </div>
-
-            <div class="settings-col">
-              <label class="col-label" for="ai-base-url">API 地址</label>
+            <div class="ai-field">
+              <label class="ai-field-label" for="ai-base-url">API 地址</label>
               <input
                 id="ai-base-url"
                 v-model="baseUrlDraft"
@@ -65,58 +51,134 @@
                 spellcheck="false"
                 placeholder="https://api.example.com/v1"
               >
-              <p class="col-hint">仅支持公网 HTTPS，不能包含账号密码、查询参数或片段。修改前请确认地址属于可信服务；测试或生成时 API Key 会发送到该地址。</p>
             </div>
 
-            <div class="settings-row">
-              <label for="ai-protocol">API 协议</label>
-              <select id="ai-protocol" v-model="protocolDraft" class="select">
+            <div class="ai-field">
+              <label class="ai-field-label" for="ai-protocol">API 协议</label>
+              <select id="ai-protocol" v-model="protocolDraft" class="select ai-select">
                 <option v-for="item in protocolOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
               </select>
-              <span class="row-desc">切换协议不会自动改写 API 地址，请填写与该协议匹配的接口地址。</span>
             </div>
 
-            <div class="settings-col">
-              <label class="col-label" for="ai-models">模型列表</label>
-              <p class="col-hint">每行一个模型 ID，也可用逗号分隔。新增模型会先继承当前模型的细节能力；上下文、输出上限、视觉、思考档位等可在「打开配置文件」中精确修改。</p>
-              <textarea id="ai-models" v-model="modelsText" class="textarea" rows="4" spellcheck="false" autocomplete="off" placeholder="deepseek-flash&#10;deepseek-v4-pro"></textarea>
-            </div>
-
-            <div v-if="currentModel" class="ai-model-meta">
-              <p v-if="currentModel.description" class="ai-model-desc">{{ currentModel.description }}</p>
-              <div class="cap-chips">
-                <span v-if="currentModel.context" class="cap-chip">{{ formatContext(currentModel.context) }} 上下文</span>
-                <span v-if="currentModel.maxOutput" class="cap-chip">最多 {{ formatContext(currentModel.maxOutput) }} 输出</span>
-                <span v-if="currentModel.vision" class="cap-chip">图像理解</span>
-                <span v-if="currentModel.aliasOf" class="cap-chip">兼容别名 → {{ currentModel.aliasOf }}</span>
-                <span v-if="currentModel.concurrency" class="cap-chip">并发上限 {{ currentModel.concurrency }}</span>
+            <div class="ai-field">
+              <div class="ai-models-head">
+                <span class="ai-field-label">模型列表</span>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-small"
+                  :disabled="modelDrafts.length >= AI_MAX_MODELS"
+                  @click="addModel"
+                >
+                  <Icon name="plus" :size="14" />添加模型
+                </button>
+              </div>
+              <div ref="modelListRef" class="ai-model-list">
+                <div v-if="modelDrafts.length === 0" class="ai-model-empty">暂无模型</div>
+                <div
+                  v-for="model in modelDrafts"
+                  :key="model._key"
+                  class="ai-model-entry"
+                  :data-model-key="model._key"
+                >
+                  <div class="ai-model-row">
+                    <input
+                      class="input ai-model-id"
+                      type="text"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="模型 ID"
+                      aria-label="模型 ID"
+                      :value="model.id"
+                      @input="setModelId(model, $event.target.value)"
+                      @blur="trimModelId(model)"
+                    >
+                    <button
+                      type="button"
+                      class="ai-icon-btn"
+                      :aria-expanded="expandedModelKey === model._key"
+                      :aria-label="expandedModelKey === model._key ? '收起模型设置' : '展开模型设置'"
+                      :title="expandedModelKey === model._key ? '收起模型设置' : '展开模型设置'"
+                      @click="toggleModelDetails(model)"
+                    >
+                      <Icon :name="expandedModelKey === model._key ? 'chevron-down' : 'chevron-right'" :size="14" />
+                    </button>
+                    <button
+                      type="button"
+                      class="ai-icon-btn ai-icon-btn-danger"
+                      aria-label="删除模型"
+                      title="删除模型"
+                      @click="removeModel(model)"
+                    >
+                      <Icon name="trash" :size="14" />
+                    </button>
+                  </div>
+                  <div v-if="expandedModelKey === model._key" class="ai-model-details">
+                    <label class="ai-subfield">
+                      <span>显示名称</span>
+                      <input v-model="model.name" class="input" type="text" placeholder="显示名称">
+                    </label>
+                    <label class="ai-subfield">
+                      <span>上下文大小</span>
+                      <input
+                        v-model.number="model.context"
+                        class="input"
+                        type="number"
+                        inputmode="numeric"
+                        min="1024"
+                        max="10000000"
+                        step="1"
+                        placeholder="默认"
+                      >
+                    </label>
+                    <label class="ai-subfield">
+                      <span>并发上限</span>
+                      <input
+                        v-model.number="model.concurrency"
+                        class="input"
+                        type="number"
+                        inputmode="numeric"
+                        min="0"
+                        max="100"
+                        step="1"
+                        placeholder="默认"
+                      >
+                    </label>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div v-if="currentModel && currentModel.thinking" class="settings-row">
-              <label>思考强度</label>
-              <select v-model="thinkingLevel" class="select reasoning-select">
+            <div v-if="currentModel && currentModel.thinking" class="ai-field">
+              <label class="ai-field-label" for="ai-thinking">思考强度</label>
+              <select id="ai-thinking" v-model="thinkingLevel" class="select ai-select">
                 <option value="off">关闭</option>
                 <option v-for="eff in reasoningEfforts" :key="eff" :value="eff">{{ reasoningLabel(eff) }}</option>
               </select>
-              <span class="row-desc">开启后模型先推理再作答；强度越高推理越充分，但耗时与额度消耗会增加</span>
             </div>
 
-            <div class="settings-row">
-              <label>AI 自动判定</label>
-              <span class="row-desc">生成后自动判定客观题（选择/判断）正误；主观题仍需你自行审核<em>（消耗一次额外调用）</em></span>
+            <div class="ai-toggle-field">
+              <div class="ai-toggle-copy">
+                <span class="ai-field-label">AI 自动判定</span>
+                <span class="ai-toggle-desc">生成后自动判定客观题（选择/判断）正误；主观题仍需你自行审核<em>（消耗一次额外调用）</em></span>
+              </div>
               <Toggle v-model="selfCheck" />
             </div>
 
-            <div class="settings-col">
-              <label class="col-label">环境提示词</label>
-              <p class="col-hint">这段提示词将作为所有 AI 对话的基础上下文，用于稳定规范大模型行为。<span>{{ systemPrompt.length }} 字</span></p>
-              <textarea v-model="systemPrompt" class="textarea" rows="4" maxlength="20000" placeholder="例如：你是一名专业的教育学教授助手，擅长根据教材内容生成高质量题目。"></textarea>
+            <div class="ai-field">
+              <label class="ai-field-label" for="ai-system-prompt">环境提示词</label>
+              <p class="ai-field-hint">这段提示词将作为所有 AI 对话的基础上下文，用于稳定规范大模型行为。<span>{{ systemPrompt.length }} 字</span></p>
+              <textarea
+                id="ai-system-prompt"
+                v-model="systemPrompt"
+                class="textarea"
+                rows="4"
+                maxlength="20000"
+                placeholder="例如：你是一名专业的教育学教授助手，擅长根据教材内容生成高质量题目。"
+              ></textarea>
             </div>
 
-            <div class="settings-col ai-file-entry">
-              <label class="col-label">高级配置文件</label>
-              <p class="col-hint">直接修改 API 地址、协议、模型列表、模型能力、思考强度与 AI 自动判定。环境提示词单独保存在高级设置中，不写入配置文件，也不会被配置文件读取/应用覆盖。配置文件仅包含当前提供商，不含 API Key。</p>
+            <div class="ai-field ai-file-entry">
+              <span class="ai-field-label">配置文件</span>
               <div class="ai-file-actions">
                 <button type="button" class="btn btn-secondary btn-small" @click="openConfigFile">
                   <Icon name="file" :size="14" />打开配置文件
@@ -137,19 +199,6 @@
           <span v-if="statusMsg">{{ statusMsg }}</span>
         </div>
       </div>
-
-      <div class="settings-section">
-        <h4>使用说明</h4>
-        <div class="ai-help">
-          <p>1. 学校用户默认选择 ChatECNU（华师大）；一般推荐 ecnu-max（能力更强），ecnu-plus 更快、更省额度</p>
-          <p>2. 打开学校开放平台，登录后生成或复制自己的 API Key，粘贴到上方「API 密钥」</p>
-          <p>3. 粘贴密钥后点击「测试连接」；连接成功会自动保存当前配置（也可先点「保存配置」）</p>
-          <p>4. 回到章节页面，上传复习资料并点击「开始出题」</p>
-          <p class="ai-help-note">Qbao 是个人项目，未接入学校 OA，不会索取或保存你的学校账号密码。</p>
-          <p class="ai-help-note">密钥仅保存在本机{{ IS_DESKTOP ? '（系统加密存储）' : '（浏览器混淆存储）' }}，不写入数据库、不随数据同步；测试或生成时会随请求头临时发送到 Qbao 后端，再转发给所选服务商。</p>
-          <p class="ai-help-note"><a :href="CHAT_ECNU.authDocsUrl" target="_blank" rel="noopener noreferrer">查看学校 API Key 说明</a> · <a :href="CHAT_ECNU.docsUrl" target="_blank" rel="noopener noreferrer">查看 ChatECNU 模型说明</a></p>
-        </div>
-      </div>
     </div>
 
     <AiConfigFileDialog
@@ -167,15 +216,14 @@
 
 <script setup>
 // P2.2：AI 配置区块（自 SettingsModal.vue 拆出）— 状态走 store，交互留在区块内
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useAiStore } from '../../../stores/ai'
 import { useDataStore } from '../../../stores/data'
 import { useUiStore } from '../../../stores/ui'
-import { IS_DESKTOP } from '../../../core/env'
 import { getAiApiKey } from '../../../services/aiKeys'
 import { CHAT_ECNU } from '../../../services/chatecnu'
 import {
-  AI_PROTOCOL_OPTIONS, buildAiConfigFile, modelIdsText, modelsFromIdText,
+  AI_MAX_MODELS, AI_PROTOCOL_OPTIONS, AI_RETIRED_MODELS, buildAiConfigFile, normalizeModelList,
   parseAiConfigFile, runtimeOverrideForDraft, validateAiBaseUrlInput,
 } from '../../../services/aiProviderConfig'
 import Icon from '../../ui/Icon.vue'
@@ -198,7 +246,10 @@ const testing = ref(false)
 const thinkingLevel = ref('off')
 const baseUrlDraft = ref('')
 const protocolDraft = ref('openai-compatible')
-const modelsText = ref('')
+const modelDrafts = ref([])
+const expandedModelKey = ref(null)
+const modelListRef = ref(null)
+let modelKeySeed = 0
 const configOpen = ref(false)
 const configText = ref('')
 const configError = ref('')
@@ -208,11 +259,8 @@ const protocolOptions = AI_PROTOCOL_OPTIONS
 const currentProvider = computed(() => ai.getProvider(providerId.value))
 const isProviderCustomized = computed(() => !!ai.getProviderOverride(providerId.value))
 // 旧别名仍保留在目录中兼容旧配置，但不再作为新用户的可选项；只有当前已选中时才显示。
-const currentModels = computed(() => {
-  const models = (currentProvider.value && currentProvider.value.models) || []
-  return models.filter((m) => !m.legacy || m.id === modelId.value)
-})
-const currentModel = computed(() => currentModels.value.find((m) => m.id === modelId.value) || null)
+const currentModels = computed(() => modelDrafts.value.filter((m) => m.id && (!m.legacy || m.id === modelId.value)))
+const currentModel = computed(() => modelDrafts.value.find((m) => m.id === modelId.value) || null)
 const reasoningEfforts = computed(() => {
   const m = currentModel.value
   return m && m.thinking && Array.isArray(m.reasoningEfforts) ? m.reasoningEfforts : []
@@ -258,11 +306,17 @@ function reasoningPayload(model) {
   }
 }
 
+function newModelKey() {
+  modelKeySeed += 1
+  return 'model-' + modelKeySeed
+}
+
 function resetProviderDraft() {
   const p = currentProvider.value
   baseUrlDraft.value = (p && p.baseUrl) || ''
   protocolDraft.value = (p && p.apiStyle) || 'openai-compatible'
-  modelsText.value = modelIdsText((p && p.models) || [])
+  modelDrafts.value = normalizeModelList((p && p.models) || []).map((m) => ({ ...m, _key: newModelKey() }))
+  expandedModelKey.value = null
 }
 
 // 打开设置/切换 tab 时由父组件调用（先保证 provider 目录就绪再回填表单）
@@ -270,13 +324,11 @@ function loadForm() {
   return ai.ensureProviders().then(() => {
     const ac = data.state.aiConfig || {}
     providerId.value = ac.provider || 'ecnu'
-    const remembered = (data.state.aiConfig.modelByProvider || {})[providerId.value]
-    modelId.value = remembered || ac.model || ai.defaultModelFor(providerId.value)
-    const allModels = (currentProvider.value && currentProvider.value.models) || []
-    if (allModels.length > 0 && !allModels.some((m) => m.id === modelId.value)) {
+    resetProviderDraft()
+    modelId.value = ai.recalledModel(providerId.value)
+    if (modelDrafts.value.length > 0 && !modelDrafts.value.some((m) => m.id === modelId.value)) {
       modelId.value = ai.defaultModelFor(providerId.value)
     }
-    resetProviderDraft()
     apiKeyInput.value = ''
     keyVisible.value = false
     selfCheck.value = ac.selfCheck === true
@@ -297,16 +349,84 @@ function loadForm() {
 }
 
 function onProviderChange() {
+  resetProviderDraft()
   modelId.value = ai.defaultModelFor(providerId.value)
   apiKeyInput.value = ''
   thinkingLevel.value = 'off'
-  resetProviderDraft()
   statusMsg.value = ''
   ensureReasoningDefaults(true)
 }
 
 function onModelChange() {
   ensureReasoningDefaults()
+}
+
+function toggleModelDetails(model) {
+  expandedModelKey.value = expandedModelKey.value === model._key ? null : model._key
+}
+
+function setModelId(model, raw) {
+  const oldId = model.id || ''
+  const nextId = String(raw || '')
+  if (!model.name || model.name === oldId) model.name = nextId
+  model.id = nextId
+  if (modelId.value === oldId) modelId.value = nextId
+}
+
+function trimModelId(model) {
+  const raw = String(model.id || '')
+  const trimmed = raw.trim()
+  if (trimmed === raw) return
+  if (!model.name || model.name === raw) model.name = trimmed
+  model.id = trimmed
+  if (modelId.value === raw) modelId.value = trimmed
+}
+
+async function addModel() {
+  if (modelDrafts.value.length >= AI_MAX_MODELS) return
+  const providerModels = (currentProvider.value && currentProvider.value.models) || []
+  const template = currentModel.value || providerModels.find((m) => !m.legacy) || providerModels[0] || null
+  const normalizedTemplate = template ? normalizeModelList([template])[0] : null
+  const draft = normalizedTemplate
+    ? { ...normalizedTemplate }
+    : {
+        streaming: true,
+        jsonSchema: false,
+        jsonObject: true,
+        vision: false,
+        thinking: false,
+        context: 128000,
+        maxOutput: 8192,
+      }
+  draft.id = ''
+  draft.name = ''
+  draft._key = newModelKey()
+  for (const key of ['description', 'recommended', 'aliasOf', 'legacy', 'concurrency']) delete draft[key]
+  modelDrafts.value.push(draft)
+  expandedModelKey.value = draft._key
+  await nextTick()
+  const input = modelListRef.value && modelListRef.value.querySelector('[data-model-key="' + draft._key + '"] .ai-model-id')
+  if (input) {
+    input.focus()
+    if (typeof input.scrollIntoView === 'function') input.scrollIntoView({ block: 'nearest' })
+  }
+}
+
+function removeModel(model) {
+  const index = modelDrafts.value.indexOf(model)
+  if (index < 0) return
+  const wasSelected = !!model.id && model.id === modelId.value
+  if (expandedModelKey.value === model._key) expandedModelKey.value = null
+  modelDrafts.value.splice(index, 1)
+  if (!wasSelected) return
+  const fallback = modelDrafts.value.find((m) => m.id && !m.legacy) || modelDrafts.value.find((m) => m.id) || null
+  modelId.value = fallback ? fallback.id : ''
+  if (fallback) {
+    thinkingLevel.value = defaultThinkingLevel(fallback)
+    ensureReasoningDefaults()
+  } else {
+    thinkingLevel.value = 'off'
+  }
 }
 
 // v3.33.1 修复：Modal 关闭即销毁内容（v-if），重开/切 tab 时父组件 watch 在
@@ -322,15 +442,47 @@ function collectFormDraft() {
   if (!protocolOptions.some((item) => item.value === protocolDraft.value)) {
     throw new Error('请选择有效的 API 协议')
   }
-  const models = modelsFromIdText(modelsText.value, provider.models || [], currentModel.value)
-  if (models.length === 0) throw new Error('模型列表不能为空，请至少填写一个模型 ID')
-  let model = modelId.value
+
+  const prepared = []
+  const seen = new Set()
+  for (const draft of modelDrafts.value) {
+    const id = String(draft.id || '').trim()
+    if (!id) throw new Error('模型 ID 不能为空')
+    if (id.length > 128) throw new Error('模型 ID 不能超过 128 个字符')
+    if (AI_RETIRED_MODELS.has(id)) {
+      throw new Error(id + ' 已不再支持，请改用 ' + AI_RETIRED_MODELS.get(id))
+    }
+    if (seen.has(id)) throw new Error('模型 ID 不能重复：' + id)
+    seen.add(id)
+
+    if (draft.context !== undefined && draft.context !== null && draft.context !== '') {
+      if (!Number.isInteger(draft.context) || draft.context < 1024 || draft.context > 10000000) {
+        throw new Error('模型 ' + id + ' 的上下文大小需为 1024 到 10000000 的整数')
+      }
+    }
+    if (draft.concurrency !== undefined && draft.concurrency !== null && draft.concurrency !== '') {
+      if (!Number.isInteger(draft.concurrency) || draft.concurrency < 0 || draft.concurrency > 100) {
+        throw new Error('模型 ' + id + ' 的并发上限需为 0 到 100 的整数')
+      }
+    }
+    const copy = { ...draft, id }
+    delete copy._key
+    prepared.push(copy)
+  }
+  if (prepared.length === 0) throw new Error('模型列表不能为空，请至少填写一个模型 ID')
+  if (prepared.length > AI_MAX_MODELS) throw new Error('模型列表最多 ' + AI_MAX_MODELS + ' 个')
+  const models = normalizeModelList(prepared)
+  if (models.length !== prepared.length) throw new Error('模型配置无效，请检查模型 ID 与能力字段')
+
+  let model = String(modelId.value || '').trim()
   if (!models.some((m) => m.id === model)) {
     const fallback = models.find((m) => !m.legacy) || models[0]
     model = fallback.id
     modelId.value = model
     thinkingLevel.value = defaultThinkingLevel(fallback)
     ensureReasoningDefaults()
+  } else if (modelId.value !== model) {
+    modelId.value = model
   }
   return {
     provider: providerId.value,
@@ -480,23 +632,12 @@ async function clearKey() {
   ui.toast('已清除 ' + providerId.value + ' 的密钥', 'info')
 }
 
-function formatContext(n) {
-  if (!n) return ''
-  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(0) + 'M'
-  if (n >= 1024) return Math.round(n / 1024) + 'K'
-  return String(n)
-}
-
 defineExpose({ loadForm })
 </script>
 
 <style scoped>
 .settings-row { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-md) 0; border-bottom: 1px solid var(--border-light); }
 .settings-row label:not(.toggle-switch) { min-width: 110px; font-size: var(--fs-base); color: var(--text-primary); flex-shrink: 0; }
-.settings-row .toggle-switch { min-width: var(--track-width); max-width: var(--track-width); }
-.row-desc { flex: 1; font-size: var(--fs-sm); color: var(--text-secondary); }
-.row-desc em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
-.ai-desc { color: var(--text-secondary); font-size: var(--fs-sm); margin-bottom: var(--space-sm); }
 .ecnu-onboard { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); margin: var(--space-md) 0; padding: var(--space-md); border: 1px solid rgba(65, 118, 230, 0.18); border-radius: var(--radius-md); background: rgba(65, 118, 230, 0.06); }
 .ecnu-onboard-copy { min-width: 0; }
 .ecnu-onboard-copy strong { display: block; margin-bottom: 4px; color: var(--text-primary); font-size: var(--fs-sm); }
@@ -505,34 +646,45 @@ defineExpose({ loadForm })
 @media (max-width: 640px) {
   .ecnu-onboard { flex-direction: column; }
 }
-.ai-provider-meta { margin: var(--space-sm) 0; }
-.ai-model-meta { margin: 0 0 var(--space-sm); padding: var(--space-sm) var(--space-md); border: 1px solid var(--border-light); border-radius: var(--radius-md); background: var(--surface-hover); }
-.ai-model-desc { margin: 0 0 6px; font-size: var(--fs-xs); color: var(--text-secondary); }
-.reasoning-select { flex: 0 0 180px; max-width: 180px; }
-.ai-meta-row { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm); }
-.ai-meta-label { font-size: var(--fs-xs); color: var(--text-muted); min-width: 56px; }
-.ai-meta-url { font-size: var(--fs-xs); color: var(--text-secondary); background: var(--surface-hover); padding: 2px 8px; border-radius: var(--radius-sm); word-break: break-all; }
-.cap-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.cap-chip-custom { border-color: rgba(65, 118, 230, 0.35); color: var(--color-primary); }
-.ai-provider-desc { margin: 0 0 8px; font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.65; }
-.ai-file-entry { border-bottom: 0; }
-.ai-file-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .key-row { display: flex; gap: 6px; flex: 1; }
 .key-input { flex: 1; }
-.settings-col { padding: var(--space-md) 0; border-bottom: 1px solid var(--border-light); }
-.col-label { font-size: var(--fs-base); display: block; margin-bottom: 4px; }
-.col-hint { color: var(--text-muted); font-size: var(--fs-xs); margin-bottom: 8px; }
 .ai-advanced { border-top: 1px solid var(--border-light); }
 .ai-advanced > summary { cursor: pointer; list-style: none; padding: 12px 0 4px; color: var(--color-primary); font-size: var(--fs-sm); font-weight: 600; display: flex; align-items: center; gap: 6px; }
 .ai-advanced > summary::-webkit-details-marker { display: none; }
 .ai-advanced > summary::before { content: '▸'; font-size: 11px; transition: transform var(--transition-fast); }
 .ai-advanced[open] > summary::before { transform: rotate(90deg); }
-.ai-advanced-body { padding-top: 4px; }
+.ai-advanced-body { padding-top: 4px; display: flex; flex-direction: column; }
+.ai-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: var(--space-md) 0; border-bottom: 1px solid var(--border-light); }
+.ai-field-label { font-size: var(--fs-base); color: var(--text-primary); }
+.ai-field-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.65; }
+.ai-field-hint span { margin-left: 4px; }
+.ai-select { max-width: 260px; }
+.ai-models-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.ai-model-list { border: 1px solid var(--border-light); border-radius: var(--radius-md); overflow: hidden; }
+.ai-model-empty { padding: 18px 12px; text-align: center; color: var(--text-muted); font-size: var(--fs-sm); }
+.ai-model-entry { border-bottom: 1px solid var(--border-light); }
+.ai-model-entry:last-child { border-bottom: 0; }
+.ai-model-row { display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 8px; }
+.ai-model-id { flex: 1; min-width: 0; }
+.ai-icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; }
+.ai-icon-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+.ai-icon-btn-danger:hover { color: var(--color-danger); }
+.ai-model-details { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)); gap: 10px 12px; padding: 2px 8px 12px; }
+.ai-subfield { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ai-subfield > span { font-size: var(--fs-xs); color: var(--text-muted); }
+.ai-toggle-field { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); padding: var(--space-md) 0; border-bottom: 1px solid var(--border-light); }
+.ai-toggle-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ai-toggle-desc { color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.65; }
+.ai-toggle-desc em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
+.ai-file-entry { border-bottom: 0; }
+.ai-file-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ai-actions { display: flex; gap: var(--space-sm); margin-top: var(--space-lg); }
 .ai-status { margin-top: var(--space-sm); font-size: var(--fs-sm); color: var(--text-muted); }
 .ai-status-ok { color: var(--color-success); }
 .ai-status-err { color: var(--color-danger); }
 .ai-status-info { color: var(--color-primary); }
-.ai-help { font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.9; }
-.ai-help-note { margin-top: 8px; color: var(--text-muted); font-size: var(--fs-xs); }
+@media (max-width: 640px) {
+  .ai-select { max-width: none; }
+  .ai-model-details { grid-template-columns: 1fr; }
+}
 </style>

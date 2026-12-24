@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
-  applyProviderOverride, buildAiConfigFile, buildProviderOverride,
-  modelIdsText, modelsFromIdText, normalizeProviderOverride, normalizeProviderOverrides,
-  parseAiConfigFile, runtimeOverrideFrom, validateAiBaseUrlInput,
+  AI_PROTOCOL_OPTIONS, applyProviderOverride, buildAiConfigFile, buildProviderOverride,
+  migrateAiModelId, modelIdsText, modelsFromIdText, normalizeModelList, normalizeProviderOverride,
+  normalizeProviderOverrides, parseAiConfigFile, runtimeOverrideFrom, validateAiBaseUrlInput,
 } from './aiProviderConfig'
 
 const baseProvider = {
@@ -42,6 +42,48 @@ function makeConfig(overrides = {}) {
 }
 
 describe('AI 高级配置：覆盖与配置文件', () => {
+  it('协议选项使用 DSH 产品名', () => {
+    expect(AI_PROTOCOL_OPTIONS).toEqual([
+      { value: 'openai-compatible', label: 'OpenAI Chat Completions' },
+      { value: 'gemini', label: 'Gemini API' },
+    ])
+  })
+
+  it('ecnu-turbo 从模型列表剔除，旧选择迁移到 ecnu-plus', () => {
+    const turbo = {
+      id: 'ecnu-turbo', name: 'ecnu-turbo', aliasOf: 'ecnu-plus', legacy: true,
+      context: 524288, concurrency: 5,
+    }
+    expect(normalizeModelList([baseProvider.models[0], turbo]).map((m) => m.id)).toEqual(['deepseek-flash'])
+    expect(migrateAiModelId('ecnu-turbo')).toBe('ecnu-plus')
+    expect(migrateAiModelId('ecnu-max')).toBe('ecnu-max')
+    expect(applyProviderOverride(baseProvider, { models: [baseProvider.models[0], turbo] }).models
+      .some((m) => m.id === 'ecnu-turbo')).toBe(false)
+    expect(() => modelsFromIdText('ecnu-turbo', baseProvider.models, baseProvider.models[0]))
+      .toThrow(/ecnu-turbo 已不再支持/)
+    const file = makeConfig()
+    file.models.push(turbo)
+    expect(() => parseAiConfigFile(JSON.stringify(file), { providerIds: ['deepseek'] }))
+      .toThrow(/ecnu-turbo 已不再支持/)
+  })
+
+  it('模型上下文与并发上限随高级设置保存并往返', () => {
+    const models = [
+      { ...baseProvider.models[0], context: 524288, concurrency: 2 },
+      baseProvider.models[1],
+    ]
+    const override = buildProviderOverride(baseProvider, {
+      baseUrl: baseProvider.baseUrl,
+      protocol: baseProvider.apiStyle,
+      models,
+    })
+    expect(override.models[0]).toMatchObject({ context: 524288, concurrency: 2 })
+    const runtime = runtimeOverrideFrom(override, 'deepseek-flash')
+    expect(runtime.modelConfig).toMatchObject({ context: 524288, concurrency: 2 })
+    const parsed = parseAiConfigFile(JSON.stringify(makeConfig({ models })), { providerIds: ['deepseek'] })
+    expect(parsed.models[0]).toMatchObject({ context: 524288, concurrency: 2 })
+  })
+
   it('覆盖只保存与基础目录不同的字段，模型能力按稳定结构比较', () => {
     expect(buildProviderOverride(baseProvider, {
       baseUrl: 'https://api.deepseek.com',
@@ -110,7 +152,7 @@ describe('AI 高级配置：覆盖与配置文件', () => {
     const file = makeConfig({
       models: [
         ...baseProvider.models,
-        { id: 'my-model', name: '我的模型', thinking: true, reasoningEfforts: ['low', 'high'], jsonSchema: true },
+        { id: 'my-model', name: '我的模型', thinking: true, reasoningEfforts: ['low', 'high'], jsonSchema: true, context: 256000, concurrency: 2 },
       ],
     })
     const text = JSON.stringify(file, null, 2)
@@ -120,6 +162,7 @@ describe('AI 高级配置：覆盖与配置文件', () => {
     const parsed = parseAiConfigFile(text, { providerIds: ['deepseek'] })
     expect(parsed).toEqual(file)
     expect(parsed.models.find((m) => m.id === 'my-model').jsonSchema).toBe(true)
+    expect(parsed.models.find((m) => m.id === 'my-model')).toMatchObject({ context: 256000, concurrency: 2 })
     expect(parsed.reasoningEffort).toBe('high')
   })
 

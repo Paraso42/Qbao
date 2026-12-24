@@ -33,13 +33,6 @@ export const AI_PROVIDER_FALLBACK = [
         vision: true, thinking: true, reasoningEfforts: ['low', 'high', 'xhigh'], defaultReasoningEffort: 'high',
         context: 524288, maxOutput: 262144, concurrency: 5
       },
-      {
-        id: 'ecnu-turbo', name: 'ecnu-turbo（旧版兼容）', description: 'ecnu-plus 的历史兼容别名，仅保留给旧配置',
-        aliasOf: 'ecnu-plus', legacy: true, streaming: true, jsonSchema: true,
-        jsonObject: true, vision: true, thinking: true,
-        reasoningEfforts: ['low', 'high', 'xhigh'], defaultReasoningEffort: 'high',
-        context: 524288, maxOutput: 262144, concurrency: 5
-      }
     ]
   },
   {

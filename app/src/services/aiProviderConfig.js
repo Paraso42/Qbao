@@ -2,14 +2,17 @@
 // 放在纯服务层，设置页、store、持久化迁移共用同一套归一化逻辑。
 
 export const AI_PROTOCOL_OPTIONS = [
-  { value: 'openai-compatible', label: 'OpenAI 兼容' },
-  { value: 'gemini', label: 'Gemini 原生' },
+  { value: 'openai-compatible', label: 'OpenAI Chat Completions' },
+  { value: 'gemini', label: 'Gemini API' },
 ]
 
 export const AI_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+export const AI_MAX_MODELS = 64
+// 华师大 turbo 已不再适合出题，新目录、旧覆盖和配置文件统一剔除。
+// 旧配置里选中的 ecnu-turbo 由 store 迁移到 ecnu-plus。
+export const AI_RETIRED_MODELS = new Map([['ecnu-turbo', 'ecnu-plus']])
 const PROTOCOL_VALUES = new Set(AI_PROTOCOL_OPTIONS.map((item) => item.value))
 const EFFORT_VALUES = new Set(AI_REASONING_EFFORTS)
-const MAX_MODELS = 64
 const CONFIG_KEYS = new Set([
   'schemaVersion',
   'provider',
@@ -86,13 +89,18 @@ export function normalizeModelList(raw) {
   const seen = new Set()
   const out = []
   for (const item of raw) {
-    if (out.length >= MAX_MODELS) break
+    if (out.length >= AI_MAX_MODELS) break
     const model = normalizeModel(item)
-    if (!model || seen.has(model.id)) continue
+    if (!model || AI_RETIRED_MODELS.has(model.id) || seen.has(model.id)) continue
     seen.add(model.id)
     out.push(model)
   }
   return out
+}
+
+export function migrateAiModelId(modelId) {
+  const id = String(modelId || '').trim()
+  return AI_RETIRED_MODELS.get(id) || id
 }
 
 export function normalizeProviderOverride(raw) {
@@ -152,10 +160,13 @@ export function modelsFromIdText(text, currentModels, templateModel) {
     .filter(Boolean)
   const unique = []
   for (const id of ids) {
+    if (AI_RETIRED_MODELS.has(id)) {
+      throw new Error(id + ' 已不再支持，请改用 ' + AI_RETIRED_MODELS.get(id))
+    }
     if (!unique.includes(id)) unique.push(id)
   }
-  if (unique.length > MAX_MODELS) {
-    throw new Error('模型列表最多 ' + MAX_MODELS + ' 个')
+  if (unique.length > AI_MAX_MODELS) {
+    throw new Error('模型列表最多 ' + AI_MAX_MODELS + ' 个')
   }
   const existing = normalizeModelList(currentModels)
   const template = normalizeModel(
@@ -248,7 +259,7 @@ export function buildProviderOverride(baseProvider, draft) {
   if (!baseProvider) return null
   const baseUrl = validateAiBaseUrlInput(draft.baseUrl)
   if (!baseUrl.ok) throw new Error(baseUrl.error)
-  if (!PROTOCOL_VALUES.has(draft.protocol)) throw new Error('协议必须是 OpenAI 兼容或 Gemini 原生')
+  if (!PROTOCOL_VALUES.has(draft.protocol)) throw new Error('协议必须是 OpenAI Chat Completions 或 Gemini API')
   const draftModels = normalizeModelList(draft.models)
   if (draftModels.length === 0) throw new Error('模型列表不能为空')
 
@@ -295,7 +306,7 @@ export function buildAiConfigFile({
 }) {
   const normalizedBase = validateAiBaseUrlInput(baseUrl)
   if (!normalizedBase.ok) throw new Error(normalizedBase.error)
-  if (!PROTOCOL_VALUES.has(protocol)) throw new Error('协议必须是 OpenAI 兼容或 Gemini 原生')
+  if (!PROTOCOL_VALUES.has(protocol)) throw new Error('协议必须是 OpenAI Chat Completions 或 Gemini API')
   const normalizedModels = normalizeModelList(models)
   if (normalizedModels.length === 0) throw new Error('模型列表不能为空')
   if (!normalizedModels.some((m) => m.id === model)) throw new Error('当前模型不在模型列表中')
@@ -348,14 +359,18 @@ export function parseAiConfigFile(text, options = {}) {
   if (typeof raw.model !== 'string' || !raw.model.trim()) throw new Error('model 不能为空')
   const model = raw.model.trim()
   if (!Array.isArray(raw.models) || raw.models.length === 0) throw new Error('models 必须是非空数组')
-  if (raw.models.length > MAX_MODELS) throw new Error('模型列表最多 ' + MAX_MODELS + ' 个')
+  if (raw.models.length > AI_MAX_MODELS) throw new Error('模型列表最多 ' + AI_MAX_MODELS + ' 个')
   const seen = new Set()
   for (const item of raw.models) {
     if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) {
       throw new Error('models 中每个模型都必须有非空 id')
     }
-    if (seen.has(item.id.trim())) throw new Error('模型 ID 重复：' + item.id.trim())
-    seen.add(item.id.trim())
+    const id = item.id.trim()
+    if (AI_RETIRED_MODELS.has(id)) {
+      throw new Error(id + ' 已不再支持，请改用 ' + AI_RETIRED_MODELS.get(id))
+    }
+    if (seen.has(id)) throw new Error('模型 ID 重复：' + id)
+    seen.add(id)
   }
   const models = normalizeModelList(raw.models)
   if (models.length !== raw.models.length) throw new Error('models 中存在无法识别的模型配置')

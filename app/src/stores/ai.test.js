@@ -228,7 +228,7 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
         {
           id: 'my-model', name: '我的模型', streaming: true, jsonSchema: true,
           jsonObject: true, vision: true, thinking: true, reasoningEfforts: ['low', 'high'],
-          defaultReasoningEffort: 'high', context: 200000, maxOutput: 8192,
+          defaultReasoningEffort: 'high', context: 200000, maxOutput: 8192, concurrency: 2,
         },
       ],
       thinking: true,
@@ -248,6 +248,7 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
     expect(ai.getProvider('deepseek').baseUrl).toBe('https://8.8.8.8/v1')
     expect(ai.getProvider('deepseek').apiStyle).toBe('gemini')
     expect(ai.getProvider('deepseek').models.some((m) => m.id === 'my-model')).toBe(true)
+    expect(ai.getProvider('deepseek').models.find((m) => m.id === 'my-model')).toMatchObject({ context: 200000, concurrency: 2 })
     expect(ai.effectiveModel()).toBe('my-model')
 
     aiTest.mockClear()
@@ -258,7 +259,7 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
       aiOverride: expect.objectContaining({
         baseUrl: 'https://8.8.8.8/v1',
         protocol: 'gemini',
-        modelConfig: expect.objectContaining({ id: 'my-model', jsonSchema: true }),
+        modelConfig: expect.objectContaining({ id: 'my-model', jsonSchema: true, context: 200000, concurrency: 2 }),
       }),
     }))
   })
@@ -291,6 +292,18 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
     expect(ai.recalledModel('ecnu')).toBe('ecnu-max') // 默认回退（一般推荐 max）
     ai.rememberModel('gemini', 'gemini-2.0-flash')
     expect(ai.recalledModel('gemini')).toBe('gemini-2.0-flash')
+  })
+
+  it('旧配置中的 ecnu-turbo 自动迁移为 ecnu-plus', () => {
+    const { ai } = setupStores()
+    const data = useDataStore()
+    data.state.aiConfig.model = 'ecnu-turbo'
+    data.state.aiConfig.modelByProvider = { ecnu: 'ecnu-turbo' }
+    expect(ai.effectiveModel()).toBe('ecnu-plus')
+    expect(ai.recalledModel('ecnu')).toBe('ecnu-plus')
+    ai.saveAiConfig({ provider: 'ecnu', model: 'ecnu-turbo' })
+    expect(data.state.aiConfig.model).toBe('ecnu-plus')
+    expect(data.state.aiConfig.modelByProvider.ecnu).toBe('ecnu-plus')
   })
 })
 

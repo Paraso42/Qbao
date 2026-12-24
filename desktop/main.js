@@ -1,12 +1,14 @@
 // Qbao 桌面端主进程
 // 职责：窗口管理、单实例、运行时配置注入、系统级操作（打开外链/更新）、凭据安全存储。
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog, Notification, safeStorage, protocol, session } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog, Notification, safeStorage, protocol, session, Tray, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { setupUpdater, configureUpdaterRuntime } = require('./updater');
 const updaterUtil = require('./updater-util');
 const { serveAppRequest } = require('./appProtocol');
 const contentUpdate = require('./content-update');
+const { createTrayManager } = require('./tray-manager');
+const { CLOSE_ACTIONS, normalizeCloseAction, firstCloseOptions } = require('./tray-util');
 
 // 打包版通过 qbao-app://app 提供受控静态资源；必须在 app ready 之前注册。
 protocol.registerSchemesAsPrivileged([{
@@ -19,6 +21,9 @@ let recreatingWindow = false; // save-server 重建窗口期间阻止 window-all
 let activeContentDir = ''; // 当前 qbao-app:// 加载的目录：下载的内容更新或安装包内嵌前端
 let contentCheckStarted = false;
 let contentChecking = false;
+let trayManager = null;
+let isQuitting = false;
+let closePromptOpen = false;
 
 function loadRuntimeConfig() {
   // 优先级：环境变量 > config.local.json（开发者） > 用户设置（应用内配置） > config.json（仓库默认）
@@ -38,6 +43,100 @@ function readUserSettings() {
   } catch (e) {
     return {};
   }
+}
+
+function writeUserSettings(patch) {
+  const next = Object.assign({}, readUserSettings(), patch || {});
+  fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify(next, null, 2));
+  return next;
+}
+
+function readCloseAction() {
+  return normalizeCloseAction(readUserSettings().closeAction);
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    // 窗口在切换服务器时会被销毁，此时由重建流程负责；普通托盘唤回则按当前内容重建。
+    if (!recreatingWindow && BrowserWindow.getAllWindows().length === 0) {
+      syncActiveContentDir();
+      createWindow();
+    }
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  if (trayManager) trayManager.refresh();
+}
+
+function hideMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.hide();
+  if (trayManager) trayManager.refresh();
+}
+
+// 关闭主窗口：按已记住的偏好执行；未选择过则弹出系统对话框（含“记住我的选择”）。
+function onWindowClose(event) {
+  if (isQuitting || recreatingWindow) return;
+  const action = readCloseAction();
+  if (action === 'quit') {
+    event.preventDefault();
+    isQuitting = true;
+    app.quit();
+    return;
+  }
+
+  if (action === 'tray') {
+    event.preventDefault();
+    // 托盘创建失败时不能藏起窗口，退回正常退出，避免应用失去入口。
+    if (trayManager && trayManager.isAvailable()) hideMainWindow();
+    else { isQuitting = true; app.quit(); }
+    return;
+  }
+
+  event.preventDefault();
+  if (closePromptOpen) return;
+  closePromptOpen = true;
+  dialog.showMessageBox(mainWindow, firstCloseOptions()).then((result) => {
+    if (isQuitting) return;
+    const choice = result.response === 1 ? 'quit' : result.response === 0 ? 'tray' : 'cancel';
+    if (choice === 'cancel') return;
+    if (result.checkboxChecked) {
+      try { writeUserSettings({ closeAction: choice }); }
+      catch (e) { console.warn('[desktop] 保存关闭偏好失败:', e.message); }
+    }
+    if (choice === 'quit') {
+      isQuitting = true;
+      app.quit();
+      return;
+    }
+    if (trayManager && trayManager.isAvailable()) {
+      hideMainWindow();
+    } else {
+      isQuitting = true;
+      app.quit();
+    }
+  }).catch((e) => {
+    console.warn('[desktop] 关闭选择对话框失败:', e.message);
+  }).finally(() => {
+    closePromptOpen = false;
+  });
+}
+
+function setupTray() {
+  if (trayManager) return;
+  trayManager = createTrayManager({
+    Tray,
+    Menu,
+    nativeImage,
+    iconPath: path.join(__dirname, 'assets', 'tray.png'),
+    getWindow: () => mainWindow,
+    showWindow: showMainWindow,
+    quitApp: () => { isQuitting = true; app.quit(); },
+  });
+  trayManager.create();
+  if (mainWindow) trayManager.refresh();
 }
 
 function embeddedAppDir() {
@@ -98,12 +197,15 @@ function createWindow() {
     minWidth: 960,
     minHeight: 620,
     title: 'Qbao',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: [runtimeArg],
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      // 最小化到托盘后仍需持续轮询聊天未读（否则隐藏窗口的定时器会被节流）。
+      backgroundThrottling: false
     }
   });
   // 开发模式: 加载 Vite dev server（app/ 为 Vue+Vite 工程，ES modules 需要 HTTP 服务）；
@@ -145,7 +247,19 @@ function createWindow() {
   mainWindow.webContents.on('will-redirect', guardNavigation);
   mainWindow.webContents.on('will-attach-webview', (event) => event.preventDefault());
   recreatingWindow = false;
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('close', onWindowClose);
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    if (trayManager) trayManager.refresh();
+  });
+  for (const evt of ['show', 'hide', 'minimize', 'restore']) {
+    mainWindow.on(evt, () => { if (trayManager) trayManager.refresh(); });
+  }
+  // Windows 关机/注销时不能因为“关闭到托盘”拦住会话结束。
+  for (const evt of ['query-session-end', 'session-end']) {
+    mainWindow.on(evt, () => { isQuitting = true; });
+  }
+  if (trayManager) trayManager.refresh();
 }
 
 // 单实例锁
@@ -154,7 +268,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+    showMainWindow();
   });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null); // 隐藏默认 File/Edit 菜单（应用内自带导航）
@@ -168,10 +282,18 @@ if (!gotLock) {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(allowedPermissions.has(permission)));
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowedPermissions.has(permission));
     createWindow();
+    setupTray();
     // v3.35：更新源跟随用户配置的服务器（generic feed），运行时注入 runtime 供 updater 使用
     setupUpdater(() => mainWindow, runtime);
     startContentChecks();
-    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) { syncActiveContentDir(); createWindow(); } });
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) { syncActiveContentDir(); createWindow(); }
+      showMainWindow();
+    });
+  });
+  app.on('before-quit', () => { isQuitting = true; });
+  app.on('will-quit', () => {
+    if (trayManager) { trayManager.destroy(); trayManager = null; }
   });
   app.on('window-all-closed', () => { if (recreatingWindow) return; if (process.platform !== 'darwin') app.quit(); });
 }
@@ -210,7 +332,37 @@ ipcMain.handle('qbao:get-app-info', () => {
   const runtime = loadRuntimeConfig();
   let autoStart = false;
   try { autoStart = app.getLoginItemSettings().openAtLogin; } catch (e) { /* 忽略 */ }
-  return { version: app.getVersion(), apiBase: runtime.apiBase, serverLabel: runtime.serverLabel, autoStart, updateChannel: runtime.updateChannel };
+  const trayState = trayManager ? trayManager.getState() : { unreadCount: 0, trayBadge: false, trayFlashing: false };
+  return {
+    version: app.getVersion(),
+    apiBase: runtime.apiBase,
+    serverLabel: runtime.serverLabel,
+    autoStart,
+    updateChannel: runtime.updateChannel,
+    closeAction: readCloseAction(),
+    trayAvailable: !!(trayManager && trayManager.isAvailable()),
+    unreadCount: trayState.unreadCount,
+    trayBadge: trayState.trayBadge,
+    trayFlashing: trayState.trayFlashing,
+  };
+});
+
+// 关闭行为（后续可在设置中更改）：ask=每次询问 / tray=最小化到托盘 / quit=完全退出。
+ipcMain.handle('qbao:set-close-action', (_e, action) => {
+  if (!CLOSE_ACTIONS.includes(action)) return { ok: false, error: '无效的关闭行为' };
+  try {
+    writeUserSettings({ closeAction: action });
+    return { ok: true, closeAction: action };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+// 渲染进程推送未读数量与角标图标（PNG data URL）。
+ipcMain.handle('qbao:set-unread-count', (_e, payload) => {
+  if (!payload || typeof payload !== 'object') return { ok: false, error: '参数错误' };
+  if (!trayManager) return { ok: false, error: '系统托盘未初始化' };
+  return Object.assign({ ok: true }, trayManager.setUnread(payload));
 });
 // 开机自启开关（Windows 写入注册表 Run 键；仅打包版有意义，开发模式同样可切换）
 ipcMain.handle('qbao:set-auto-start', (_e, enabled) => {

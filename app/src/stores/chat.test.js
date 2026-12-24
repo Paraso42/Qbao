@@ -203,4 +203,61 @@ describe('chat store 核心流转 (P1.4)', () => {
     chat.clearQuizCart()
     expect(chat.quizCart).toHaveLength(0)
   })
+
+  it('桌面后台轮询：关闭聊天弹窗后仍更新未读数；reset 时停止并清零', async () => {
+    vi.useFakeTimers()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({ totalUnread: 3, pendingRequests: 1, updatedRoomIds: [] }),
+    }))
+    try {
+      const { chat } = setup()
+      chat.startPolling({ background: true })
+      await chat.poll()
+      expect(chat.polling).toBe(true)
+      expect(chat.backgroundPolling).toBe(true)
+      expect(chat.totalUnread).toBe(3)
+      expect(chat.pendingRequests).toBe(1)
+
+      chat.modalOpen = true
+      chat.closeChatModal()
+      expect(chat.modalOpen).toBe(false)
+      expect(chat.polling).toBe(true)
+
+      chat.reset()
+      expect(chat.polling).toBe(false)
+      expect(chat.backgroundPolling).toBe(false)
+      expect(chat.totalUnread).toBe(0)
+      expect(chat.pendingRequests).toBe(0)
+    } finally {
+      if (originalFetch === undefined) delete globalThis.fetch
+      else globalThis.fetch = originalFetch
+      vi.useRealTimers()
+    }
+  })
+
+  it('网页端轮询：普通打开后关闭聊天弹窗会停止轮询', () => {
+    vi.useFakeTimers()
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({ totalUnread: 0, pendingRequests: 0, updatedRoomIds: [] }),
+    }))
+    try {
+      const { chat } = setup()
+      chat.startPolling()
+      expect(chat.polling).toBe(true)
+      chat.modalOpen = true
+      chat.closeChatModal()
+      expect(chat.polling).toBe(false)
+      expect(chat.backgroundPolling).toBe(false)
+    } finally {
+      if (originalFetch === undefined) delete globalThis.fetch
+      else globalThis.fetch = originalFetch
+      vi.useRealTimers()
+    }
+  })
 })
