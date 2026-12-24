@@ -133,11 +133,11 @@ v1.1 及以前：本地测完直接部署生产，测试动作（测试账号、
 
 - `server`: `npx vitest run` 全绿（基线 **455 例 / 70 文件**，2026-12-23 复核；v3.39 新增 AI 高级设置覆盖、协议切换、模型能力覆盖、SSRF 防护与学校 Key 预检拒绝自定义地址回归）；含**服务端可撤销会话、scrypt 密码升级、登录限速、敏感操作重新验证、默认 API 鉴权、CORS/CSP 响应头、启动主密钥校验、JSON 数组体量保护**，以及鉴权媒体票据、迁移完整性 + 路由唯一性、优雅停机、客户端错误上报守卫、**AI 出题任务全链路 e2e 与自检空转兜底**、**直连/流式/共享出题链路回归**、**补题共享提示词与 DeepSeek 对象格式回归**、**运行环境配置集中与动态读取回归**、**数据同步并发首写与虚拟 rev=1 回归**、**受保护媒体缓存头与两端点防回退**、**列表缩略图 ?w= 与票据时间桶稳定性**、**聊天媒体四道闸门（配额/水位/归属/回收）与下载侧次数+字节双预算**；**ChatECNU 思考强度、并发闸门、429 限流错误映射与前端不叠压重试**；**图片输入校验/多模态消息/任务队列图片透传**）
 - `server`: 数据库变更后跑 `node scripts/run_migration.js --verify`（打印未落库的迁移编号 / 仓库缺失的已记账版本）
-- `app`: `npx vitest run` 全绿（基线 **411 用例 / 40 文件**，2026-12-23 复核；v3.39 新增 AI 高级设置覆盖差异、模型列表继承、配置文件往返与密钥/提示词分离、Store 保存与请求参数回归）；**登录门禁：未登录整页登录门禁、匿名零写盘、匿名改动锁重建**；**图片上传前压缩的安全网（非图片/GIF/小图不压、压大即弃、异常回退原件）**；**图片本地缓存键稳定性（票据变化不改键、缩略图与整图分键、无 IndexedDB 环境静默降级）**；**AI 图片资料格式/数量上限**；**AI 429 服务端明确 `retryable:false` 时客户端不重试**；**题库：身份共享、差异上传、章节迁移不丢本地答案、墓碑复活、全量重置、409 重试、配额 422 不自动重试、基线持久化、缓存读取失败不误删服务端、清空题库意图**
+- `app`: `npx vitest run` 全绿（基线 **420 用例 / 41 文件**，2026-12-24 复核；v3.40 新增桌面未读角标文案/IPC 载荷、chat 后台轮询与退出重置回归；v3.39 新增 AI 高级设置覆盖差异、模型列表继承、配置文件往返与密钥/提示词分离、Store 保存与请求参数回归）；**登录门禁：未登录整页登录门禁、匿名零写盘、匿名改动锁重建**；**图片上传前压缩的安全网（非图片/GIF/小图不压、压大即弃、异常回退原件）**；**图片本地缓存键稳定性（票据变化不改键、缩略图与整图分键、无 IndexedDB 环境静默降级）**；**AI 图片资料格式/数量上限**；**AI 429 服务端明确 `retryable:false` 时客户端不重试**；**题库：身份共享、差异上传、章节迁移不丢本地答案、墓碑复活、全量重置、409 重试、配额 422 不自动重试、基线持久化、缓存读取失败不误删服务端、清空题库意图**
 - **手机竖屏检查**（≤768px：360/390 两档）无横向滚动、输入控件 ≥16px、主操作按钮 ≤1 屏内可达、无「查看报告」章节入口、活动会话大键不落 localStorage
 - **科目总览数字自洽检查**（涉及看板/统计改动时）：总览与题库 tab 同数；环形图分母 = 图例合计；跳过不计正确率；科目级 = Σ章节（单测锁定）
 - `scripts`: `node --test scripts/installer-lib.test.js` 全绿（6 例）
-- `desktop`: `node --check main.js content-update.js appProtocol.js preload.js updater.js updater-util.js` + `node --test desktop/test/appProtocol.test.js desktop/test/content-update.test.js desktop/test/updater.test.js desktop/test/updater-runtime.test.js` 全绿（26 例，含内容清单/路径隔离/壳版本匹配/失败回滚）
+- `desktop`: `node --check main.js content-update.js appProtocol.js preload.js updater.js updater-util.js tray-manager.js tray-util.js` + `node --test desktop/test/*.test.js` 全绿（34 例，含内容清单/路径隔离/壳版本匹配/失败回滚，以及关闭偏好、托盘管理器、未读角标与闪烁状态）
 - `npx eslint .`（app/server）0 error（2026-12-23 复核：server 137 warning、app 169 warning，均为既有风格项）
 - `app`: `npx vite build` 成功；`dist/index.html` 大小**以字节核对**；涉及 Vue 模板时 compiler-sfc 扫描无悬空绑定
 

@@ -54,7 +54,8 @@
           ]
         }
       ],
-      "signAndEditExecutable": false,
+      "icon": "assets/icon.png",
+      "signExecutable": false,
       "artifactName": "Qbao-Setup-${version}.${ext}"
     },
     "nsis": {
