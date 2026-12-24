@@ -11,8 +11,10 @@
 
 ### 质量
 - 新增 app 未读角标文案/IPC 载荷测试、chat 后台轮询与退出重置回归；新增 desktop 托盘管理器、关闭偏好纯函数与首次关闭选项测试。
-- app 420 例 / 41 文件、desktop 34 例全绿，app lint 0 error；版本对齐 app/server/desktop 3.40.0。
+- server 455 例 / 70 文件、app 420 例 / 41 文件、desktop 34 例、scripts 6 例全绿；app/server lint 0 error；版本对齐 app/server/desktop 3.40.0。
 - **本地桌面实测**：首次关闭提示包含「记住我的选择」与三个按钮；勾选后选托盘可隐藏并在重启后记住，设置改回「每次询问」后提示重新出现，取消关闭保持前台；勾选后选「完全退出」可退出并在重启后直接退出、不再提示；未读 12 条时隐藏到托盘，角标就绪且进入闪烁，唤回窗口后停止闪烁；相关角标图片已核对。
+- **打包与内测**：`Qbao-Setup-3.40.0-beta.1`（85,486,419 B，sha256 `989c5fc9…`）已发布到生产服务器 beta 渠道；全新 profile 实测 beta 登录、后台轮询、67 文件内容更新、隐藏闪烁与第二实例恢复均正常。
+- **发布记录（2026-12-24）**：用户验收通过后，prod 与 beta 部署 3.40.0（index SHA-256 `0ef66281…`，内容清单 `2b21dd68…` / 67 文件），迁移无待执行，生产只读冒烟 4/4 通过；`main` 与 `v3.40.0` tag 已推送，CI、Release、Pages 均成功，GitHub Release 已公开且为 latest。三资产：exe 85,484,280 B / sha256 `b09fa228…`，blockmap 90,386 B / `1533ccf1…`，latest.yml 339 B / `9870fc4d…`；本机下载 SHA-256 与 GitHub 官方 digest 逐项一致。因 stable 最高号仍为已撤回的 3.44.0，按 v3.39.0 既有约定执行 `add --force --prune --keep 3`：stable 现为 [已撤回]3.44.0、3.40.0、3.39.0（3.38.0 已剪枝）；`/latest` 与 stable feed 均为 3.40.0，公网完整下载与 GitHub 官方 digest 一致，3.44.0 下载仍返回 410。
 
 ## v3.39.0（正式版 · questionbox.cn）
 
