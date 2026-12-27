@@ -117,8 +117,8 @@ const avatarUrl = ref(resolveMediaUrl((user.user && (user.user.avatarUrl || user
 watch(() => (user.user && (user.user.avatarUrl || user.user.avatar)) || '', (v) => { avatarUrl.value = resolveMediaUrl(v) })
 
 const aiRunning = computed(() => {
-  const queue = data.state.aiTaskQueue || []
-  return queue.filter((t) => t.status === 'pending' || t.status === 'running').length
+  const tasks = ai.serverTasks || []
+  return tasks.filter((t) => t.status === 'queued' || t.status === 'running').length
 })
 
 function chapterTotal(cid) {

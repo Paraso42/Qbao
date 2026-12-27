@@ -200,7 +200,7 @@ export function applyBankSnapshotToState(state, snap, chapterIds) {
     if (!ch || !sc) return
     // 正在作答的轮次按 _rid 记忆；远端增删轮次后不能仅靠旧下标。
     const currentBefore = Array.isArray(ch.quizSets) ? ch.quizSets[ch.currentQuizSetIdx] : null
-    const currentRid = currentBefore && currentBefore._rid
+    const currentRid = ch.currentQuizSetId || (currentBefore && currentBefore._rid)
     const qMap = new Map()
     const questions = []
     const userAnswers = []
@@ -230,17 +230,29 @@ export function applyBankSnapshotToState(state, snap, chapterIds) {
     ch.userAnswers = userAnswers
     ch.quizSets = quizSets
     if (quizSets.length > 0) {
-      const keptIdx = currentRid ? quizSets.findIndex((s) => s._rid === currentRid) : -1
-      if (keptIdx >= 0) {
-        ch.currentQuizSetIdx = keptIdx
+      if (currentRid) {
+        const keptIdx = quizSets.findIndex((s) => s._rid === currentRid)
+        ch.currentQuizSetId = currentRid
+        if (keptIdx >= 0) {
+          ch.currentQuizSetIdx = keptIdx
+        } else {
+          // 当前轮被删除时保持“无当前轮”，由界面提示选择；绝不因下标变化自动落到上一轮。
+          const idx = ch.currentQuizSetIdx
+          if (typeof idx !== 'number' || idx < 0 || idx >= quizSets.length) {
+            ch.currentQuizSetIdx = Math.max(0, quizSets.length - 1)
+          }
+        }
       } else {
         const idx = ch.currentQuizSetIdx
         if (typeof idx !== 'number' || idx < 0 || idx >= quizSets.length) {
           ch.currentQuizSetIdx = quizSets.length - 1
         }
+        const selected = quizSets[ch.currentQuizSetIdx]
+        if (selected && selected._rid) ch.currentQuizSetId = selected._rid
       }
     } else {
       ch.currentQuizSetIdx = 0
+      delete ch.currentQuizSetId
     }
   })
 }

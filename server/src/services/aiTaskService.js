@@ -33,6 +33,7 @@ const pointsService = require('./pointsService');
 const P = require('../config/points');
 const { assertImagesSupported } = require('../lib/aiImages');
 const { assertSafeAiBaseUrl } = require('../lib/aiEndpoint');
+const { materializeTaskRound } = require('./aiRoundService');
 
 const TASK_STATUS = {
   QUEUED: 'queued',
@@ -65,13 +66,25 @@ function formatTaskRequest(request) {
 
 function formatTask(row) {
   if (!row) return null;
+  const raw = row.result_json && typeof row.result_json === 'object' ? row.result_json : null;
+  const questionCount = raw && Array.isArray(raw.questions) ? raw.questions.length : 0;
+  // 题目正文只保存在服务端任务记录中供审计。客户端通过题库同步拿题，
+  // 不再从任务结果导入；这里绝不能返回 questions，避免旧客户端再次复制轮次。
+  const result = raw ? {
+    questionCount,
+    roundId: row.result_round_id || null,
+    selfCheck: raw.selfCheck || null,
+    usage: raw.usage || null,
+  } : null;
   return {
     id: row.id,
     userId: row.user_id,
     chapterId: row.chapter_id,
     status: row.status,
     request: formatTaskRequest(row.request_json),
-    result: row.result_json || null,
+    result,
+    resultRoundId: row.result_round_id || null,
+    clientRequestId: row.client_request_id || null,
     error: row.error || null,
     createdAt: row.created_at,
     startedAt: row.started_at,
@@ -80,6 +93,22 @@ function formatTask(row) {
 }
 
 async function createAiTask(userId, { providerName, model, apiKey, body }) {
+  if (!body.chapterId) throw new ApiError(422, 'AI 出题任务必须指定章节');
+  // 请求重试复用原任务，不能再消耗一次生成机会。必须先于章节锁与守卫执行：
+  // 原任务已经完成后重放时，章节守卫看到的应是同一条任务而不是新建。
+  if (body.clientRequestId) {
+    const prior = await pool.query(
+      'SELECT * FROM ai_tasks WHERE user_id = $1 AND client_request_id = $2 LIMIT 1',
+      [userId, body.clientRequestId]
+    );
+    if (prior.rows[0]) {
+      if ((prior.rows[0].chapter_id || null) !== (body.chapterId || null)) {
+        throw new ApiError(409, '该提交标识已用于其他章节，请重新开始出题');
+      }
+      return formatTask(prior.rows[0]);
+    }
+  }
+
   // 章节未完成规则校验（与 /ai/generate 一致）：未做完题目不允许继续出题
   await assertChapterCanGenerate(userId, body.chapterId || null);
 
@@ -152,8 +181,8 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
     };
 
     const result = await pool.query(
-      'INSERT INTO ai_tasks (user_id, chapter_id, status, request_json) VALUES ($1, $2, $3, $4::jsonb) RETURNING *',
-      [userId, body.chapterId || null, TASK_STATUS.QUEUED, JSON.stringify(request)]
+      'INSERT INTO ai_tasks (user_id, chapter_id, status, request_json, client_request_id) VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING *',
+      [userId, body.chapterId || null, TASK_STATUS.QUEUED, JSON.stringify(request), body.clientRequestId || null]
     );
 
     const task = result.rows[0];
@@ -167,6 +196,15 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
   } catch (e) {
     // 抢锁成功但后续失败（409/429/DB 错误）→ 立即释放，避免锁泄漏
     if (releaseLock) await releaseLock();
+    // 极端并发：两个相同 clientRequestId 同时落库，唯一索引只允许一个。
+    // 落败方返回已创建的原任务，而不是把 23505 暴露成 500。
+    if (e && e.code === '23505' && body.clientRequestId) {
+      const prior = await pool.query(
+        'SELECT * FROM ai_tasks WHERE user_id = $1 AND client_request_id = $2 LIMIT 1',
+        [userId, body.clientRequestId]
+      );
+      if (prior.rows[0]) return formatTask(prior.rows[0]);
+    }
     throw e;
   }
 }
@@ -319,13 +357,46 @@ async function runTaskGeneration(task, secret, signal) {
 }
 
 async function finishTask(taskId, result) {
-  await pool.query(
-    `UPDATE ai_tasks
-     SET status = $2, result_json = $3::jsonb, finished_at = NOW()
-     WHERE id = $1`,
-    [taskId, TASK_STATUS.COMPLETED, JSON.stringify(result || {})]
-  );
-  taskSecrets.delete(taskId);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // 与删除/取消竞争：以持锁读到的最新状态为准，取消后绝不落轮。
+    const taskRes = await client.query('SELECT * FROM ai_tasks WHERE id = $1 FOR UPDATE', [taskId]);
+    const task = taskRes.rows[0];
+    if (!task) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    if (task.status === TASK_STATUS.CANCELED) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    if (task.status === TASK_STATUS.COMPLETED && task.result_round_id) {
+      await client.query('COMMIT');
+      taskSecrets.delete(taskId);
+      return { roundId: task.result_round_id };
+    }
+    if (task.status !== TASK_STATUS.RUNNING) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    const materialized = await materializeTaskRound(client, task, result);
+    await client.query(
+      `UPDATE ai_tasks
+       SET status = $2, result_json = $3::jsonb, result_round_id = $4, finished_at = NOW()
+       WHERE id = $1`,
+      [taskId, TASK_STATUS.COMPLETED, JSON.stringify(result || {}), materialized.roundId]
+    );
+    await client.query('COMMIT');
+    taskSecrets.delete(taskId);
+    return materialized;
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 async function failTask(taskId, error) {
@@ -390,13 +461,16 @@ async function processNextAiTask() {
         taskSecrets.delete(task.id);
         return true;
       }
+      // 先在一个事务里生成轮次并标记任务完成；落轮失败（例如章节守卫）不得计费。
+      const finished = await finishTask(task.id, result);
       // T6：成功计费（与 /ai/generate 一致：成功才扣，失败/取消不扣；DB 瞬时错误仅日志）
-      try {
-        await pointsService.checkAndChargeAiQuota(pool, task.user_id, 'generate', { before: task.created_at });
-      } catch (e) {
-        console.warn('[points] ai task charge on success failed:', e.message);
+      if (finished) {
+        try {
+          await pointsService.checkAndChargeAiQuota(pool, task.user_id, 'generate', { before: task.created_at });
+        } catch (e) {
+          console.warn('[points] ai task charge on success failed:', e.message);
+        }
       }
-      await finishTask(task.id, result);
     } catch (e) {
       console.error('[ai-task] generation failed:', e.message);
       const statusCheck = await pool.query('SELECT status FROM ai_tasks WHERE id = $1', [task.id]);

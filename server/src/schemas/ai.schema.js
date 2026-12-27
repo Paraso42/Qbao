@@ -144,6 +144,8 @@ const aiGenerateBodySchema = z.object({
     .optional(),
   chapterHistory: chapterHistorySchema,
   chapterId: z.string().trim().max(64).nullable().optional(),
+  // 客户端每次点击生成的幂等标识；同键重试只会得到原任务。
+  clientRequestId: z.string().trim().min(8, '提交标识过短').max(80, '提交标识过长').optional(),
   selfCheck: z.boolean({ invalid_type_error: 'selfCheck 必须是布尔值' }).optional().default(false),
   reasoning: reasoningSchema.optional(),
   aiOverride: aiOverrideSchema.optional(),

@@ -136,6 +136,56 @@ describe('quiz store 核心流转 (P1.4)', () => {
     }
   })
 
+  it('恢复服务端会话只并入匹配轮次，不把正在作答的当前轮切回上一轮', async () => {
+    const state = seedState()
+    const ch = state.chapters.c1
+    const oldSet = {
+      questions: [q('旧轮题')],
+      userAnswers: [undefined],
+      currentIdx: 0,
+      createdAt: 1,
+      _rid: 'r_old',
+    }
+    ch.quizSets.unshift(oldSet)
+    ch.quizSets[1]._rid = 'r_now'
+    ch.currentQuizSetId = 'r_now'
+    ch.currentQuizSetIdx = 1
+    const { quiz, data } = setup(state)
+    useUserStore().applyAuth({ token: 'test-token', user: { id: 1, username: 'a' } })
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).includes('/quiz/sessions?status=in_progress')) {
+        return { ok: true, status: 200, json: async () => ({ sessions: [{ id: 7, chapterId: 'c1' }] }) }
+      }
+      if (String(url).includes('/quiz/session/7')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            session: {
+              roundId: 'r_old',
+              questions: oldSet.questions,
+              userAnswers: [0],
+            },
+          }),
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({}) }
+    })
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = fetchMock
+    try {
+      await quiz.restoreQuizFromServer()
+      expect(ch.currentQuizSetId).toBe('r_now')
+      expect(ch.currentQuizSetIdx).toBe(1)
+      expect(quiz.activeSet._ref._rid).toBe('r_now')
+      // 旧轮的进度允许合并，但当前选择不变。
+      expect(data.state.chapters.c1.quizSets[0].userAnswers[0]).toBe(0)
+      expect(data.state.currentChapterId).toBe('c1')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it('nextQuestion/goToQuestion：边界不越界、进度随动', () => {
     const { quiz } = setup(seedState())
     expect(quiz.currentQuestion.question).toBe('第一题')

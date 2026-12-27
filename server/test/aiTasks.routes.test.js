@@ -18,7 +18,7 @@ describe('AI 后台任务 API', () => {
     installFakePool([
       [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
       [/INSERT INTO ai_generation_locks/, async () => ({ rows: [{ id: 1 }] })],
-      [/INSERT INTO ai_tasks \(user_id, chapter_id, status, request_json\)/, async (_sql, params) => {
+      [/INSERT INTO ai_tasks \(user_id, chapter_id, status, request_json, client_request_id\)/, async (_sql, params) => {
         insertedRequest = JSON.parse(params[3]);
         return {
           rows: [{
@@ -66,7 +66,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '  ', typeCounts: { single: 1, judge: 0, term: 0, short: 0 } });
+      .send({ textContent: '  ', chapterId: 'ch1', typeCounts: { single: 1, judge: 0, term: 0, short: 0 } });
 
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('没有可用的复习资料');
@@ -128,6 +128,52 @@ describe('AI 后台任务 API', () => {
     expect(res.body.error).toContain('正在生成中');
   });
 
+  it('同一 clientRequestId 重试返回原任务，不重新校验资料/不落第二个任务', async () => {
+    let inserted = 0;
+    installFakePool([
+      [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
+      [/SELECT \* FROM ai_tasks WHERE user_id = \$1 AND client_request_id = \$2/, async () => ({
+        rows: [{
+          id: 7,
+          user_id: 1,
+          chapter_id: 'ch1',
+          status: 'queued',
+          client_request_id: 'ai-retry-12345678',
+          request_json: { },
+          result_json: null,
+          error: null,
+          created_at: new Date().toISOString(),
+        }],
+      })],
+      [/INSERT INTO ai_tasks/, async () => { inserted++; return { rows: [] }; }],
+    ]);
+
+    const res = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-1234567890')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({ textContent: '', chapterId: 'ch1', clientRequestId: 'ai-retry-12345678' });
+
+    expect(res.status).toBe(202);
+    expect(res.body.task.id).toBe(7);
+    expect(inserted).toBe(0);
+  });
+
+  it('创建任务缺少章节 → 422（任务必须能落成章节题库轮次）', async () => {
+    installFakePool([[/SELECT is_banned FROM users/, async () => ({ rows: [] })]]);
+    const res = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-1234567890')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({ textContent: '资料' });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toContain('必须指定章节');
+  });
+
   it('未知 Provider 创建任务 → 422', async () => {
     installFakePool([[/SELECT is_banned FROM users/, async () => ({ rows: [] })]]);
 
@@ -137,7 +183,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'unknown')
       .set('x-ai-model', 'unknown-model')
-      .send({ textContent: '资料' });
+      .send({ textContent: '资料', chapterId: 'ch1' });
 
     expect(res.status).toBe(422);
   });

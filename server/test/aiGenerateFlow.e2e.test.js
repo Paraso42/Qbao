@@ -33,7 +33,9 @@ function installStatefulPool() {
         chapter_id: params[1] || null,
         status: params[2],
         request_json: JSON.parse(params[3]),
+        client_request_id: params[4] || null,
         result_json: null,
+        result_round_id: null,
         error: null,
         created_at: new Date().toISOString(),
         started_at: null,
@@ -54,9 +56,29 @@ function installStatefulPool() {
     }
     if (/UPDATE ai_tasks\s+SET status = \$2, result_json/.test(s)) {
       const t = db.tasks.find((x) => x.id === params[0]);
-      if (t) { t.status = params[1]; t.result_json = JSON.parse(params[2]); t.finished_at = new Date().toISOString(); }
+      if (t) {
+        t.status = params[1];
+        t.result_json = JSON.parse(params[2]);
+        t.result_round_id = params[3] || null;
+        t.finished_at = new Date().toISOString();
+      }
       return { rows: [Object.assign({}, t)], rowCount: 1 };
     }
+    if (/SELECT \* FROM ai_tasks WHERE id = \$1\s+FOR UPDATE/.test(s)) {
+      const t = db.tasks.find((x) => x.id === params[0]);
+      return { rows: t ? [Object.assign({}, t)] : [] };
+    }
+    // 出题完成后的服务端落轮（用户题库）所需最小行为；轮次/题目正文由新集成测试
+    // 在真实 PostgreSQL 语义上覆盖，这里仅让任务状态机走完。
+    if (/SELECT rev FROM user_bank_meta/.test(s)) return { rows: [{ rev: 1 }] };
+    if (/INSERT INTO user_bank_meta/.test(s)) return { rows: [], rowCount: 1 };
+    if (/SELECT rid FROM user_bank_rounds WHERE user_id = \$1 AND origin_ai_task_id/.test(s)) return { rows: [] };
+    if (/SELECT rid, question_ids, user_answers, meta/.test(s)) return { rows: [] };
+    if (/SELECT COALESCE\(MAX\(sort_order\)/.test(s)) return { rows: [{ m: '0' }] };
+    if (/INSERT INTO user_bank_questions/.test(s)) return { rows: [], rowCount: 1 };
+    if (/INSERT INTO user_bank_rounds/.test(s)) return { rows: [], rowCount: 1 };
+    if (/INSERT INTO answer_sessions/.test(s)) return { rows: [], rowCount: 1 };
+    if (/UPDATE user_bank_meta SET rev/.test(s)) return { rows: [], rowCount: 1 };
     if (/UPDATE ai_tasks\s+SET status = \$2, error/.test(s)) {
       const t = db.tasks.find((x) => x.id === params[0]);
       if (t) { t.status = params[1]; t.error = params[2]; t.finished_at = new Date().toISOString(); }
@@ -152,6 +174,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-model', 'ecnu-plus')
       .send({
         textContent: '操作系统是管理计算机硬件与软件资源的程序。CPU 是中央处理器，RAM 是随机存取存储器。',
+        chapterId: 'ch-test',
         typeCounts: { single: 2, judge: 1, term: 1, short: 1 },
         selfCheck: false,
       });
@@ -185,19 +208,24 @@ describe('AI 出题全链路（任务队列）', () => {
     expect(task.status).toBe('completed');
     expect(task.error).toBe(null);
     const result = task.result;
-    expect(Array.isArray(result.questions)).toBe(true);
-    expect(result.questions.length).toBe(5);
+    // 任务 API 不再返回可导入的题目正文，防止旧客户端绕过服务端落轮。
+    expect(result.questions).toBeUndefined();
+    expect(result.questionCount).toBe(5);
+    expect(task.resultRoundId).toBe('r_ai_1');
+    const generated = db.tasks[0].result_json.questions;
+    expect(Array.isArray(generated)).toBe(true);
+    expect(generated.length).toBe(5);
     const byType = {};
-    result.questions.forEach((q) => { byType[q.type] = (byType[q.type] || 0) + 1; });
+    generated.forEach((q) => { byType[q.type] = (byType[q.type] || 0) + 1; });
     expect(byType).toEqual({ single: 2, judge: 1, term: 1, short: 1 });
     // 客观题答案必须是合法下标；判断题选项固定
-    result.questions.filter((q) => q.type === 'single').forEach((q) => {
+    generated.filter((q) => q.type === 'single').forEach((q) => {
       expect(q.options.length).toBeGreaterThanOrEqual(2);
       expect(Number.isInteger(q.answer)).toBe(true);
       expect(q.answer).toBeGreaterThanOrEqual(0);
       expect(q.answer).toBeLessThan(q.options.length);
     });
-    const judge = result.questions.find((q) => q.type === 'judge');
+    const judge = generated.find((q) => q.type === 'judge');
     expect(judge.options).toEqual(['正确', '错误']);
     expect([0, 1]).toContain(judge.answer);
     // 用量透传（前端显示 token 消耗）
@@ -216,6 +244,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-model', 'ecnu-max')
       .send({
         textContent: '操作系统是管理计算机硬件与软件资源的程序。',
+        chapterId: 'ch-test',
         typeCounts: { single: 2, judge: 1, term: 1, short: 1 },
         selfCheck: false,
         reasoning: { enabled: true, effort: 'max' },
@@ -244,6 +273,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-model', 'my-model')
       .send({
         textContent: '操作系统是管理计算机硬件与软件资源的程序。',
+        chapterId: 'ch-test',
         typeCounts: { single: 1, judge: 0, term: 0, short: 0 },
         selfCheck: false,
         reasoning: { enabled: false },
@@ -297,6 +327,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .send({
         textContent: '',
         imageUrls: [image],
+        chapterId: 'ch-test',
         typeCounts: { single: 1, judge: 0, term: 0, short: 0 },
         selfCheck: false,
       });
@@ -335,6 +366,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .send({
         textContent: '资料',
         imageUrls: [image],
+        chapterId: 'ch-test',
         typeCounts: { single: 1 },
       });
 
@@ -354,6 +386,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-model', 'ecnu-max')
       .send({
         textContent: '资料',
+        chapterId: 'ch-test',
         typeCounts: { single: 1 },
         reasoning: { enabled: true, effort: 'medium' },
       });
@@ -373,7 +406,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-bad-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
+      .send({ textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker();
 
@@ -399,7 +432,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-test-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
+      .send({ textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker(10);
 
@@ -410,8 +443,8 @@ describe('AI 出题全链路（任务队列）', () => {
     expect(upstream.calls[1].body.messages[1].content).toContain('上次返回了无效JSON');
     const task = await getAiTask(1, 1);
     expect(task.status).toBe('completed');
-    expect(task.result.questions.length).toBe(1);
-    expect(task.result.questions[0].question).toBe('1+1=?');
+    expect(task.result.questionCount).toBe(1);
+    expect(db.tasks[0].result_json.questions[0].question).toBe('1+1=?');
   });
 
   it('上游连续返回非 JSON 垃圾 → 重试后 0 题，任务必须 failed（不得报完成却 0 题）', async () => {
@@ -423,7 +456,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-test-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
+      .send({ textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker(10);
 

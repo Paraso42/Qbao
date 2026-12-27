@@ -494,34 +494,18 @@ describe('多端并发出题/答题合并 (round4)', () => {
   })
 })
 
-describe('aiTaskQueue 合并 (round4.1)', () => {
-  it('同 id 本地优先（恢复/失败决策不被云端旧状态回滚），云端独有任务并入', () => {
-    const mk = (id, status, extra = {}) => ({ id, chapterId: 'c1', chapterName: '章一', status, promptText: 'p', materialNames: [], strategySnapshot: null, createdAt: 1, completedAt: null, questionCount: 0, error: '', streamQuestionCount: 0, ...extra })
+describe('旧本地出题队列已废弃', () => {
+  it('本地与云端的 aiTaskQueue 都不再合并或复活，任务只以服务端为准', () => {
     const local = {
       subjects: {}, chapters: {}, history: [], lastScreen: 'start', aiConfig: {},
-      aiTaskQueue: [
-        mk('t1', 'failed', { error: '出题过程中页面被刷新，本轮已取消，请重新点击「开始出题」' }), // 本地已裁决失败
-        mk('t3', 'pending'), // 本地新建未推送
-      ],
+      aiTaskQueue: [{ id: 't1', chapterId: 'c1', status: 'pending' }],
     }
     const cloud = {
       subjects: {}, chapters: {}, history: [], lastScreen: 'start', aiConfig: {},
-      aiTaskQueue: [
-        mk('t1', 'running'),  // 云端旧状态：仍 running
-        mk('t2', 'completed'), // 云端独有（其他设备）
-      ],
+      aiTaskQueue: [{ id: 't1', chapterId: 'c1', status: 'running' }, { id: 't2', status: 'completed' }],
     }
     const m = mergeStates(local, cloud).state
-    const byId = Object.fromEntries(m.aiTaskQueue.map((t) => [t.id, t]))
-    // t1 本地失败状态保留，不被云端 running 回滚
-    expect(byId.t1.status).toBe('failed')
-    expect(byId.t1.error).toContain('页面被刷新')
-    // t2/t3 各自并入
-    expect(byId.t2.status).toBe('completed')
-    expect(byId.t3.status).toBe('pending')
-    expect(m.aiTaskQueue).toHaveLength(3)
-    // 云端在前、本地补入的次序（t1 原位保留、t3 追加）
-    expect(m.aiTaskQueue.map((t) => t.id)).toEqual(['t1', 't2', 't3'])
+    expect(m.aiTaskQueue).toBeUndefined()
   })
 })
 
@@ -711,6 +695,7 @@ describe('v3.37.1 多标签页账号钉扎', () => {
     holder.state.chapters.c1.questions = [localQ]
     holder.state.chapters.c1.userAnswers = [1]
     holder.state.chapters.c1.quizSets = [{ questions: [localQ], userAnswers: [1], _rid: 'r1' }]
+    holder.state.chapters.c1.currentQuizSetId = 'r1'
     holder.state.chapters.c1.importBackups = [backup]
     engine.setSyncingReady(true)
     await engine.flushSync()
@@ -719,23 +704,22 @@ describe('v3.37.1 多标签页账号钉扎', () => {
     expect(pushed.chapters.c1.questions).toBeUndefined()
     expect(pushed.chapters.c1.userAnswers).toBeUndefined()
     expect(pushed.chapters.c1.quizSets).toBeUndefined()
+    expect(pushed.chapters.c1.currentQuizSetId).toBeUndefined()
     expect(pushed.chapters.c1.importBackups).toBeUndefined()
     expect(holder.state.chapters.c1.questions[0]).toBe(localQ)
     expect(holder.state.chapters.c1.importBackups[0]).toBe(backup)
   })
 
-  it('账号推送剔除流式任务里的轮次引用，但本地仍保留该引用', async () => {
+  it('账号推送完全剔除已废弃的本地任务队列与导入标记', async () => {
     const fm = installFetchMock()
     const { engine, holder } = await makeEngine(storage)
-    const localQ = { question: '流式题', _qid: 'q_stream' }
-    const streamSet = { questions: [localQ], userAnswers: [1], _rid: 'r_stream' }
-    holder.state.aiTaskQueue = [{ id: 't1', status: 'running', streamSetRef: streamSet }]
+    holder.state.aiTaskQueue = [{ id: 't1', status: 'running' }]
+    holder.state.importedServerTaskIds = ['st1']
     engine.setSyncingReady(true)
     await engine.flushSync()
     const pushed = JSON.parse(fm.putBodies[0]).state_json
-    expect(pushed.aiTaskQueue[0].streamSetRef).toBeUndefined()
-    expect(pushed.aiTaskQueue[0].id).toBe('t1')
-    expect(holder.state.aiTaskQueue[0].streamSetRef).toBe(streamSet)
+    expect(pushed.aiTaskQueue).toBeUndefined()
+    expect(pushed.importedServerTaskIds).toBeUndefined()
   })
 
   it('章节删除墓碑压过并集：云端章节和科目引用一起移除，当前章节回退到现存章节', () => {
@@ -795,20 +779,42 @@ describe('v3.37.1 多标签页账号钉扎', () => {
     expect(state.deletedChapterIds).toEqual(['c2'])
   })
 
-  it('账号合并后重新挂回本地活跃流式任务的轮次引用', () => {
-    const streamSet = { questions: [{ question: '流式题' }] }
+  it('账号合并后不会重新挂回/恢复本地任务引用', () => {
     const local = {
       chapters: {}, subjects: {},
-      aiTaskQueue: [{ id: 't1', status: 'running', streamSetRef: streamSet }],
+      aiTaskQueue: [{ id: 't1', status: 'running', streamSetRef: { questions: [] } }],
     }
     const cloud = {
       chapters: {}, subjects: {},
       aiTaskQueue: [{ id: 't1', status: 'running' }, { id: 't2', status: 'pending' }],
     }
     const { state } = mergeAccountStates(local, cloud)
-    const task = state.aiTaskQueue.find((t) => t.id === 't1')
-    expect(task.streamSetRef).toBe(streamSet)
-    expect(state.aiTaskQueue.some((t) => t.id === 't2')).toBe(true)
+    expect(state.aiTaskQueue).toBeUndefined()
+  })
+
+  it('账号合并保留本机当前轮 ID，不接受云端设备的当前轮选择', () => {
+    const localQ = { question: '本轮题' }
+    const local = {
+      chapters: {
+        c1: {
+          id: 'c1', name: '本机章', questions: [localQ], userAnswers: [0],
+          quizSets: [{ _rid: 'r_local', questions: [localQ], userAnswers: [0] }],
+          currentQuizSetId: 'r_local', currentQuizSetIdx: 0,
+        },
+      },
+    }
+    const cloud = {
+      chapters: {
+        c1: {
+          name: '云端旧章',
+          quizSets: [{ _rid: 'r_cloud', questions: [{ question: '旧题' }], userAnswers: [1] }],
+          currentQuizSetId: 'r_cloud', currentQuizSetIdx: 1,
+        },
+      },
+    }
+    const { state } = mergeAccountStates(local, cloud)
+    expect(state.chapters.c1.currentQuizSetId).toBe('r_local')
+    expect(state.chapters.c1.quizSets.map((s) => s._rid)).toEqual(['r_local'])
   })
 
   it('账号合并只采用本地题库字段，云端遗留题库字段不会覆盖本地', () => {

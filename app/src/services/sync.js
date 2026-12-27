@@ -156,6 +156,8 @@ function mergeChapterQuestions(localCh, cloudCh) {
 function mergeChapter(localCh, cloudCh, tombSigs) {
   const out = JSON.parse(JSON.stringify(cloudCh || {}))
   const L = localCh || {}
+  // 当前轮只在本机选择，不接受云端或旧版本写入。
+  delete out.currentQuizSetId
 
   // 1) 题库并集（本地答案优先）
   const qm = mergeChapterQuestions(L, out)
@@ -171,7 +173,7 @@ function mergeChapter(localCh, cloudCh, tombSigs) {
   }
 
   // 3) 操作性字段本地优先（正在作答的进度、策略、最近生成状态）
-  ;['currentQuizSetIdx', 'currentIdx', 'strategy', '_hasNewFilesSinceLastGen', '_lastGenTime'].forEach((k) => {
+  ;['currentQuizSetIdx', 'currentQuizSetId', 'currentIdx', 'strategy', '_hasNewFilesSinceLastGen', '_lastGenTime'].forEach((k) => {
     if (typeof L[k] !== 'undefined' && L[k] !== null) out[k] = L[k]
   })
   // 越界归正：quizSets 去重合并后数量可能减少，本地 currentQuizSetIdx 指向不存在的 set
@@ -199,22 +201,15 @@ export function stripBankForAccount(state) {
     }
     const clean = {}
     Object.keys(ch).forEach((k) => {
-      if (k !== 'questions' && k !== 'userAnswers' && k !== 'quizSets' && k !== 'importBackups') clean[k] = ch[k]
+      // 当前轮次是本机界面状态，不能经云端带到另一台设备。
+      if (k !== 'questions' && k !== 'userAnswers' && k !== 'quizSets' && k !== 'importBackups' && k !== 'currentQuizSetId') clean[k] = ch[k]
     })
     cleanChapters[cid] = clean
   })
   out.chapters = cleanChapters
-  // 流式 AI 任务可能持有 ch.quizSets 中某个轮次的引用；它的真实题目在题库接口，
-  // 不能在账号状态里再传一份。传输/合并副本去掉引用，本地仍保留。
-  if (Array.isArray(state.aiTaskQueue)) {
-    out.aiTaskQueue = state.aiTaskQueue.map((task) => {
-      if (!task || typeof task !== 'object' || Array.isArray(task)) return task
-      const clean = { ...task }
-      delete clean.streamSetRef
-      delete clean._ssr
-      return clean
-    })
-  }
+  // 出题任务只存在服务端；旧本地任务/导入标记既不上传，也不接受旧设备回写。
+  delete out.aiTaskQueue
+  delete out.importedServerTaskIds
   return out
 }
 
@@ -236,18 +231,15 @@ export function mergeAccountStates(localState, cloudState) {
       if (Array.isArray(localCh.questions)) target.questions = localCh.questions
       if (Array.isArray(localCh.userAnswers)) target.userAnswers = localCh.userAnswers
       if (Array.isArray(localCh.quizSets)) target.quizSets = localCh.quizSets
+      // 当前轮是本机界面选择：stripBankForAccount 已把云端副本剥离，这里必须
+      // 把本机选择补回，否则账号同步会把按 ID 的选择降级为按旧下标选择。
+      if (typeof localCh.currentQuizSetId === 'string' && localCh.currentQuizSetId) {
+        target.currentQuizSetId = localCh.currentQuizSetId
+      } else {
+        delete target.currentQuizSetId
+      }
       // 导入替换时生成的本地隐藏备份不属于云端账号状态，保留在本机，不随同步传输。
       if (Array.isArray(localCh.importBackups)) target.importBackups = localCh.importBackups
-    })
-  }
-  // 活跃流式任务的轮次引用也只属于本机；合并结果重新挂回，避免答题流中断。
-  if (Array.isArray(localState && localState.aiTaskQueue) && Array.isArray(merged && merged.aiTaskQueue)) {
-    const refs = new Map()
-    localState.aiTaskQueue.forEach((t) => {
-      if (t && t.id && t.streamSetRef) refs.set(t.id, t.streamSetRef)
-    })
-    merged.aiTaskQueue.forEach((t) => {
-      if (t && t.id && refs.has(t.id)) t.streamSetRef = refs.get(t.id)
     })
   }
   return result
@@ -267,6 +259,9 @@ function mergeTombstoneIds(cloudList, localList) {
 export function mergeStates(localState, cloudState) {
   const m = JSON.parse(JSON.stringify(cloudState || {}))
   const L = localState || {}
+  // 旧的本地出题队列与“已导入”标记已废弃，云端旧副本不得复活它们。
+  delete m.aiTaskQueue
+  delete m.importedServerTaskIds
   const deletedChapterIds = mergeTombstoneIds(m.deletedChapterIds, L.deletedChapterIds)
   const deletedSubjectIds = mergeTombstoneIds(m.deletedSubjectIds, L.deletedSubjectIds)
   if (deletedChapterIds.length > 0) m.deletedChapterIds = deletedChapterIds
@@ -394,22 +389,6 @@ export function mergeStates(localState, cloudState) {
     L.history.forEach(function (h) { if (h && h.id && !have[h.id]) m.history.push(h) })
   } else if (Array.isArray(L.history)) {
     m.history = L.history
-  }
-  // aiTaskQueue：按任务 id 并集，同 id 本地优先——出题任务由本地 runner 裁决
-  // （刷新后的恢复/失败标记、执行进度不受云端旧状态回滚），云端独有任务并入
-  if (Array.isArray(L.aiTaskQueue) || Array.isArray(m.aiTaskQueue)) {
-    const cloudQ = Array.isArray(m.aiTaskQueue) ? m.aiTaskQueue : []
-    const localQ = Array.isArray(L.aiTaskQueue) ? L.aiTaskQueue : []
-    const outQ = []
-    const byId = new Map()
-    const push = (t) => { if (!t || !t.id) return; if (byId.has(t.id)) return; byId.set(t.id, outQ.length); outQ.push(t) }
-    cloudQ.forEach(push)
-    localQ.forEach((t) => {
-      if (!t || !t.id) return
-      if (byId.has(t.id)) { const i = byId.get(t.id); outQ[i] = t; return } // 本地同 id 覆盖云端副本
-      push(t)
-    })
-    m.aiTaskQueue = outQ
   }
   // aiTombstones：轮次删除墓碑并集（cid+sig），上限 100 条（只增于数据修复操作）
   {

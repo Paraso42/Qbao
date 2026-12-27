@@ -14,6 +14,7 @@ const postSessionSchema = z.object({
   }).trim().min(1, '缺少 chapterId').max(64, 'chapterId 过长'),
   subjectId: z.string().max(128, 'subjectId 过长').nullable().optional(),
   setId: z.string().max(128, 'setId 过长').optional(),
+  roundId: z.string().trim().max(80, 'roundId 过长').optional(),
   sessionName: z.string().max(256, 'sessionName 过长').nullable().optional(),
   questions: z.array(z.unknown()).nullable().optional(),
   userAnswers: z.array(z.unknown()).nullable().optional(),

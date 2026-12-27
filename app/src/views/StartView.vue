@@ -84,8 +84,8 @@
         </div>
         <div class="quick-action">
           <div class="wb-cta-row">
-            <button class="btn btn-primary wb-cta" :disabled="!primaryAction.enabled || checkingKey" @click="onPrimaryAction">
-              <Icon :name="checkingKey ? 'refresh' : primaryAction.icon" :size="15" :class="{ 'setup-spinning': checkingKey }" /> {{ checkingKey ? '检查 API Key…' : primaryAction.label }}
+            <button class="btn btn-primary wb-cta" :disabled="!primaryAction.enabled || submitting" @click="onPrimaryAction">
+              <Icon :name="submitting ? 'refresh' : primaryAction.icon" :size="15" :class="{ 'setup-spinning': submitting }" /> {{ submitting ? '提交中…' : primaryAction.label }}
             </button>
             <p v-if="primaryAction.reason" class="wb-cta-reason">{{ primaryAction.reason }}</p>
           </div>
@@ -125,7 +125,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useDataStore } from '../stores/data'
 import { useSubjectStore } from '../stores/subjects'
 import { useUiStore } from '../stores/ui'
@@ -166,7 +166,6 @@ const providerName = computed(() => {
 const aiKeyMissing = computed(() => aiEnabled.value && !ai.hasKeyForProvider(currentProviderId.value))
 const aiKeyInvalid = computed(() => aiEnabled.value && ai.keyCheck &&
   ai.keyCheck.provider === currentProviderId.value && ai.keyCheck.state === 'invalid')
-const checkingKey = ref(false)
 
 // 题量口径：有轮次（quizSets）时按各轮题数之和（题库按轮次展示），旧章节回退题库数组
 const count = computed(() => chapterQuestionTotal(ch.value))
@@ -258,7 +257,12 @@ function createFirstSubject() {
 
 // AI 生成
 const materials = computed(() => (ch.value ? ai.getChapterMaterials(ch.value.id) : []))
-const hasTask = computed(() => (ch.value ? ai.hasTaskForChapter(ch.value.id) : false))
+// 进入章节/切换章节时刷新服务端任务，避免另一端刚提交的任务在本机仍显示可出题。
+watch(() => (ch.value && ch.value.id) || '', () => {
+  if (user.isOnline) ai.refreshServerTasks()
+}, { immediate: true })
+const submitting = computed(() => (ch.value ? ai.isSubmitting(ch.value.id) : false))
+const hasTask = computed(() => (ch.value ? (ai.hasTaskForChapter(ch.value.id) || ai.isSubmitting(ch.value.id)) : false))
 // 任意一轮仍有未做完的题目 → 不允许继续出题（K1 规则；服务端同样有 409 兜底；
 // 与 ai.js 守卫、可操作轮次入口同口径——有未完成轮次时一定有对应答题入口）
 const hasUnfinishedSet = computed(() => data.hasUnfinishedQuizSet(ch.value))
@@ -285,30 +289,15 @@ const aiQuotaHint = computed(() => {
 
 // 任务状态变化（开始/完成/失败）后刷新出题配额，避免提示一直停留在页面打开时的旧值
 watch(
-  () => (data.state.aiTaskQueue || []).map((t) => `${t.id}:${t.status}:${t.completedAt || 0}`).join('|'),
+  () => (ai.serverTasks || []).map((t) => `${t.id}:${t.status}:${t.finishedAt || ''}`).join('|'),
   () => { points.loadQuota(); points.refreshBalance() }
 )
 
 async function generate() {
-  if (!ch.value || !strategy.value || checkingKey.value) return
-  checkingKey.value = true
-  try {
-    // 空白/失效 Key 在任务入队前拦住：给出可操作的引导，避免被上游 401
-    // 或本地 apiFetch 误判成「登录已过期」。
-    const check = await ai.validateKeyForGeneration()
-    if (!check.ok) {
-      if (currentProviderId.value === 'ecnu') {
-        ui.openAiSetup({ reason: 'start', message: check.message })
-      } else {
-        ui.toast(check.message || '请先在设置中检查 AI API Key', 'err', 6000)
-        ui.openSettings('aiconfig')
-      }
-      return
-    }
-    ai.enqueueGenerate(ch.value.id, { ...strategy.value.typeCounts })
-  } finally {
-    checkingKey.value = false
-  }
+  if (!ch.value || !strategy.value || submitting.value) return
+  // 点击时的章节在 enqueueGenerate 入口处固定；不做联网 Key 预检，
+  // 提交后由服务端生成任务给出失败原因，避免等待期间切章误判。
+  await ai.enqueueGenerate(ch.value.id, { ...strategy.value.typeCounts })
 }
 
 const promptText = computed(() => (ch.value ? generatePromptText(data.state, ch.value.id) : ''))

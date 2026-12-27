@@ -22,15 +22,32 @@ function formatSession(row) {
     id: row.id, chapterId: row.chapter_id, subjectId: row.subject_id,
     sessionName: row.session_name, status: row.status,
     questions: row.questions, userAnswers: row.user_answers,
-    stats: row.stats, createdAt: row.created_at, updatedAt: row.updated_at
+    stats: row.stats, roundId: row.round_id || null,
+    createdAt: row.created_at, updatedAt: row.updated_at
   };
 }
 
 module.exports = function (app) {
   // POST /api/v1/quiz/session — create or update answer session
   app.post('/api/v1/quiz/session', validate({ body: postSessionSchema }), requireAuth, asyncHandler(async (req, res) => {
-    const { chapterId, subjectId, setId, sessionName, questions, userAnswers, stats, status } = req.body;
+    const { chapterId, subjectId, setId, roundId, sessionName, questions, userAnswers, stats, status } = req.body;
     const newStatus = status || 'in_progress';
+
+    // 旧轮次的延迟同步不能覆盖新轮次的答题会话。只有当前轮可以写入/完成；
+    // 不提供 roundId 的旧客户端保持原先行为（新客户端始终携带）。
+    if (roundId) {
+      const currentRes = await pool.query(
+        'SELECT round_id FROM answer_sessions WHERE user_id = $1 AND chapter_id = $2 LIMIT 1',
+        [req.userId, chapterId]
+      );
+      const currentRoundId = currentRes.rows[0] && currentRes.rows[0].round_id;
+      if (currentRoundId && currentRoundId !== roundId) {
+        throw new ApiError(409, '答题会话已切换到新的一轮，请刷新本章节后再继续', {
+          code: 'SESSION_ROUND_MISMATCH',
+          roundId: currentRoundId,
+        });
+      }
+    }
 
     // 完成：找到 in_progress 会话并更新为 completed
     if (newStatus === 'completed') {

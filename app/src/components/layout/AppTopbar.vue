@@ -53,8 +53,8 @@ watch(() => (user.user && (user.user.avatarUrl || user.user.avatar)) || '', (v) 
 
 const chatBadge = computed(() => (chat.totalUnread || 0) + (chat.pendingRequests || 0))
 const aiRunning = computed(() => {
-  const queue = data.state.aiTaskQueue || []
-  return queue.filter((t) => t.status === 'pending' || t.status === 'running').length
+  const tasks = ai.serverTasks || []
+  return tasks.filter((t) => t.status === 'queued' || t.status === 'running').length
 })
 const syncShort = computed(() => {
   if (!sync.online) return '离线'

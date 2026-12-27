@@ -55,6 +55,36 @@ describe('quiz 路由校验与错误', () => {
     expect(res.body.error).toBe('会话不存在');
   });
 
+  it('携带旧轮 roundId 的延迟同步 → 409，不得覆盖新轮会话', async () => {
+    installFakePool([
+      [/SELECT round_id FROM answer_sessions WHERE user_id = \$1 AND chapter_id = \$2/, () => ({ rows: [{ round_id: 'r_new' }] })],
+    ]);
+    const res = await request(app)
+      .post('/api/v1/quiz/session')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ chapterId: 'ch1', roundId: 'r_old', status: 'in_progress', questions: [{ id: 'q1' }], userAnswers: [0] });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('答题会话已切换到新的一轮');
+  })
+
+  it('携带当前轮 roundId 的同步正常写入', async () => {
+    installFakePool([
+      [/SELECT round_id FROM answer_sessions WHERE user_id = \$1 AND chapter_id = \$2/, () => ({ rows: [{ round_id: 'r_now' }] })],
+      [/SELECT id, status FROM answer_sessions WHERE user_id = \$1 AND chapter_id = \$2 AND status = 'completed'/, () => ({ rows: [] })],
+      [/INSERT INTO answer_sessions/, () => ({ rows: [{
+        id: 8, chapter_id: 'ch1', subject_id: 's1', session_name: '章节 1',
+        questions: [{ id: 'q1' }], user_answers: [0], stats: {}, status: 'in_progress',
+        round_id: 'r_now', created_at: new Date(), updated_at: new Date(),
+      }] })],
+    ]);
+    const res = await request(app)
+      .post('/api/v1/quiz/session')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ chapterId: 'ch1', roundId: 'r_now', status: 'in_progress', questions: [{ id: 'q1' }], userAnswers: [0] });
+    expect(res.status).toBe(200);
+    expect(res.body.session.roundId).toBe('r_now');
+  })
+
   it('completed → in_progress 开始新一轮时清空上一轮积分快照', async () => {
     let updateCall = null;
     installFakePool([

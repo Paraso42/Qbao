@@ -485,8 +485,6 @@ export function saveState(state) {
     qs = state.quizSession
     state.quizSession = null
 
-    if (state.aiTaskQueue) state.aiTaskQueue.forEach(function (t) { t._ssr = t.streamSetRef; delete t.streamSetRef })
-
     origCm = state.chapterMaterials
     if (origCm) {
       const cleanCm = {}
@@ -507,7 +505,6 @@ export function saveState(state) {
     return { ok: false }
   } finally {
     // 恢复瞬态字段：无论序列化成功/失败都恢复，避免内存状态被污染
-    if (state.aiTaskQueue) state.aiTaskQueue.forEach(function (t) { t.streamSetRef = t._ssr; delete t._ssr })
     state.quizSession = qs
     state.chapterMaterials = origCm
   }
@@ -669,11 +666,10 @@ export function migrateState(s) {
   // 新用户默认直接开启 AI 出题；没有密钥时由 StartView 的新手引导接住，
   // 而不是让用户先猜到哪里开功能。已有用户明确选择的 false 会原样保留。
   if (typeof s.aiEnabled !== 'boolean') s.aiEnabled = true
-  if (!s.aiTaskQueue) s.aiTaskQueue = []
-  if (!s.importedServerTaskIds || !Array.isArray(s.importedServerTaskIds)) s.importedServerTaskIds = []
-  // 页面刷新后重置 running 任务为 pending，清掉不可序列化的流引用；
-  // _wasRunning 标记供 ai store 恢复逻辑区分“未开始”与“请求已在途”（避免刷新后重复调用 AI）
-  s.aiTaskQueue.forEach((t) => { if (t.status === 'running') { t.status = 'pending'; t._wasRunning = true } delete t.streamSetRef })
+  // 出题任务只存在于服务端。旧本地队列与“已导入”标记直接废弃，
+  // 不自动重提未完成任务（否则可能在服务端多出一轮），服务端任务由接口列表恢复。
+  delete s.aiTaskQueue
+  delete s.importedServerTaskIds
   // quizSession 为瞬态，不持久化
   s.quizSession = null
   return s

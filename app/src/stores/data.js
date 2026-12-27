@@ -40,9 +40,16 @@ export const useDataStore = defineStore('data', () => {
     const ch = getCh()
     if (!ch) return null
     if (ch.quizSets && ch.quizSets.length > 0) {
-      // 越界防御：currentQuizSetIdx 指向不存在的 set（合并/去重后）→ 回退到最后一个
-      let idx = (typeof ch.currentQuizSetIdx === 'number' && ch.currentQuizSetIdx >= 0) ? ch.currentQuizSetIdx : ch.quizSets.length - 1
-      if (idx >= ch.quizSets.length) idx = ch.quizSets.length - 1
+      // 本机当前轮由稳定 ID 固定。ID 存在但本轮已被另一端删除时返回空，
+      // 不静默选到相邻轮次；只有在从未记录 ID 的旧数据上才按下标取。
+      let idx
+      if (ch.currentQuizSetId) {
+        idx = ch.quizSets.findIndex((s) => s && s._rid === ch.currentQuizSetId)
+        if (idx < 0) return null
+      } else {
+        idx = (typeof ch.currentQuizSetIdx === 'number' && ch.currentQuizSetIdx >= 0) ? ch.currentQuizSetIdx : ch.quizSets.length - 1
+        if (idx >= ch.quizSets.length) idx = ch.quizSets.length - 1
+      }
       const qs = ch.quizSets[idx]
       if (qs && Array.isArray(qs.questions)) {
         return {
@@ -68,11 +75,17 @@ export const useDataStore = defineStore('data', () => {
   function getCurrentQuizSet() {
     const ch = getCh()
     if (!ch || !ch.quizSets || ch.quizSets.length === 0) return null
-    let idx = (typeof ch.currentQuizSetIdx === 'number' && ch.currentQuizSetIdx >= 0) ? ch.currentQuizSetIdx : ch.quizSets.length - 1
-    // 越界防御：合并/去重后 currentQuizSetIdx 可能指向不存在的 set
-    if (idx >= ch.quizSets.length) {
-      idx = ch.quizSets.length - 1
-      ch.currentQuizSetIdx = idx
+    let idx
+    if (ch.currentQuizSetId) {
+      idx = ch.quizSets.findIndex((s) => s && s._rid === ch.currentQuizSetId)
+      if (idx < 0) return null
+    } else {
+      idx = (typeof ch.currentQuizSetIdx === 'number' && ch.currentQuizSetIdx >= 0) ? ch.currentQuizSetIdx : ch.quizSets.length - 1
+      // 越界防御：合并/去重后 currentQuizSetIdx 可能指向不存在的 set
+      if (idx >= ch.quizSets.length) {
+        idx = ch.quizSets.length - 1
+        ch.currentQuizSetIdx = idx
+      }
     }
     const qs = ch.quizSets[idx]
     if (!qs || !Array.isArray(qs.questions)) return null
@@ -113,10 +126,19 @@ export const useDataStore = defineStore('data', () => {
     if (!ch || !set) return false
     const idx = ch.quizSets.indexOf(set)
     if (idx < 0) return false
+    let changed = false
     if (ch.currentQuizSetIdx !== idx) {
       ch.currentQuizSetIdx = idx
-      saveState()
+      changed = true
     }
+    const rid = set._rid
+    if (rid) {
+      if (ch.currentQuizSetId !== rid) { ch.currentQuizSetId = rid; changed = true }
+    } else if (ch.currentQuizSetId) {
+      delete ch.currentQuizSetId
+      changed = true
+    }
+    if (changed) saveState()
     return true
   }
 
@@ -131,6 +153,8 @@ export const useDataStore = defineStore('data', () => {
         s.questions.map((q) => JSON.stringify([q.question, q.type, q.answer])).join('\u0001') === sig)
       if (dup) {
         ch.currentQuizSetIdx = ch.quizSets.indexOf(dup)
+        if (dup._rid) ch.currentQuizSetId = dup._rid
+        else delete ch.currentQuizSetId
         return dup
       }
     }
@@ -142,6 +166,8 @@ export const useDataStore = defineStore('data', () => {
     }
     ch.quizSets.push(set)
     ch.currentQuizSetIdx = ch.quizSets.length - 1
+    if (set._rid) ch.currentQuizSetId = set._rid
+    else delete ch.currentQuizSetId
     // 同步到 ch.questions 题库，供科目总览/生成考卷/SRS 等聚合功能使用
     if (!ch.questions) ch.questions = []
     questions.forEach((q) => ch.questions.push(q))

@@ -53,6 +53,13 @@ export const useQuizStore = defineStore('quiz', () => {
   })
   const stats = computed(() => calcStats(activeSet.value))
 
+  // 只有服务端原子落下的 AI 轮次才携带 roundId 守卫；手工导入的轮次没有
+  // answer_sessions.round_id 绑定，继续沿用旧会话同步语义，避免被误判为旧轮。
+  function guardedRoundId(as) {
+    const set = as && as._ref
+    return (set && set._rid && set.meta && set.meta._source === 'ai_task') ? set._rid : undefined
+  }
+
   // —— 服务端答题会话同步（节流 5s，语义同 legacy） ——
   function syncAnswerToServer(opts) {
     if (!user.isOnline || !user.token) return
@@ -84,6 +91,7 @@ export const useQuizStore = defineStore('quiz', () => {
         chapterId,
         subjectId,
         setId: as.setId,
+        roundId: guardedRoundId(as),
         sessionName: as.setName || (ch ? ch.name : ''),
         questions: as.questions,
         userAnswers: syncAnswers,
@@ -119,6 +127,7 @@ export const useQuizStore = defineStore('quiz', () => {
         chapterId,
         subjectId,
         setId: as.setId,
+        roundId: guardedRoundId(as),
         sessionName: as.setName || (ch ? ch.name : ''),
         questions: as.questions,
         userAnswers: as.userAnswers,
@@ -264,16 +273,24 @@ export const useQuizStore = defineStore('quiz', () => {
     if (!ch.quizSets) ch.quizSets = []
 
     let matchingSet = null
-    for (let si = ch.quizSets.length - 1; si >= 0; si--) {
-      const qs = ch.quizSets[si]
-      if (qs && qs.questions && qs.questions.length === srvQs.length) {
-        if (qs.questions[0] && srvQs[0] && qs.questions[0].question === srvQs[0].question) {
-          matchingSet = qs
-          break
+    // 优先按稳定轮次 ID 匹配；旧会话没有 roundId 时才退回题干舍入匹配。
+    if (srv.roundId) {
+      matchingSet = ch.quizSets.find((qs) => qs && qs._rid === srv.roundId) || null
+    }
+    if (!matchingSet) {
+      for (let si = ch.quizSets.length - 1; si >= 0; si--) {
+        const qs = ch.quizSets[si]
+        if (qs && qs.questions && qs.questions.length === srvQs.length) {
+          if (qs.questions[0] && srvQs[0] && qs.questions[0].question === srvQs[0].question) {
+            matchingSet = qs
+            break
+          }
         }
       }
     }
 
+    // 只把进度并入同一轮，绝不在这里改当前轮。新轮由题库同步带来，
+    // 章节页/恢复的延迟响应不能把正在作答的界面切回旧轮。
     if (matchingSet) {
       for (let j = 0; j < matchingSet.userAnswers.length && j < srv.userAnswers.length; j++) {
         const srvAns = srv.userAnswers[j]
@@ -283,24 +300,8 @@ export const useQuizStore = defineStore('quiz', () => {
         }
         if (matchingSet.userAnswers[j] === null) matchingSet.userAnswers[j] = undefined
       }
-      const idx = ch.quizSets.indexOf(matchingSet)
-      if (ch.currentQuizSetIdx !== idx) ch.currentQuizSetIdx = idx
-    } else {
-      const cleanAnswers = srv.userAnswers.map((a) => (a === null ? undefined : a))
-      const newSet = { questions: srvQs.slice(), userAnswers: cleanAnswers, currentIdx: 0, createdAt: Date.now() }
-      ch.quizSets.push(newSet)
-      ch.currentQuizSetIdx = ch.quizSets.length - 1
-      // 服务端会话并入本地题库（按题干去重补漏），绝不整体覆盖——多端合并时
-      // 本地题库可能比服务端会话更大更全，覆盖即丢题
-      if (!Array.isArray(ch.questions)) ch.questions = []
-      const have = new Set(ch.questions.map((q) => (q && q.question) || null))
-      srvQs.forEach((q) => {
-        if (q && q.question && !have.has(q.question)) { have.add(q.question); ch.questions.push(q) }
-      })
-      if (!Array.isArray(ch.userAnswers)) ch.userAnswers = []
-      rebuildChapterAnswersFromSets(ch)
+      data.saveState()
     }
-    data.saveState()
   }
 
   // —— 答题流程 ——
@@ -316,16 +317,12 @@ export const useQuizStore = defineStore('quiz', () => {
       data.saveState()
     }
     session.endedFromExam = false
-    // 检测当前章节是否有正在流式注入的任务
-    const runningStreamTask = (data.state.aiTaskQueue || []).find((t) => t.chapterId === ch.id && t.status === 'running')
-    if (runningStreamTask && runningStreamTask.streamSetRef) {
-      ch.currentQuizSetIdx = ch.quizSets.indexOf(runningStreamTask.streamSetRef)
-      data.saveState()
-      openQuiz('quiz')
-      return
-    }
     if (ch.quizSets && ch.quizSets.length > 0) {
       const qs = data.getCurrentQuizSet()
+      if (!qs && ch.currentQuizSetId) {
+        ui.toast('当前轮次已不存在，请回到章节页重新选择题目', 'err')
+        return
+      }
       if (qs && qs.questions && qs.questions.length > 0) {
         const answered = qs.userAnswers ? qs.userAnswers.filter((a) => a !== undefined && a !== null && a !== -1).length : 0
         if (answered >= qs.questions.length && qs.questions.length > 0) { endExam(); return }

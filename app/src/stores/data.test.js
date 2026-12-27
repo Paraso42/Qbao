@@ -131,4 +131,23 @@ describe('data store：K1 轮次守卫与可操作轮次 (round5)', () => {
     expect(data.activateQuizSet(ch, {})).toBe(false)
     expect(ch.currentQuizSetIdx).toBe(0)
   })
+
+  it('当前轮用稳定 ID 固定：按 ID 取轮；当前轮被删后不退回相邻轮', () => {
+    const data = setup(seedState([[0, undefined, undefined], [0, 1, 2]]))
+    const ch = data.state.chapters.c1
+    ch.quizSets[0]._rid = 'r1'
+    ch.quizSets[1]._rid = 'r2'
+    ch.currentQuizSetId = 'r1'
+    ch.currentQuizSetIdx = 1
+    expect(data.getCurrentQuizSet()).toBe(ch.quizSets[0])
+    expect(data.getActiveSet().questions).toBe(ch.quizSets[0].questions)
+    data.activateQuizSet(ch, ch.quizSets[1])
+    expect(ch.currentQuizSetId).toBe('r2')
+    expect(ch.currentQuizSetIdx).toBe(1)
+
+    // 当前轮在另一端被删除：不能因旧下标仍有效就自动显示相邻轮。
+    ch.currentQuizSetId = 'r_gone'
+    expect(data.getCurrentQuizSet()).toBeNull()
+    expect(data.getActiveSet()).toBeNull()
+  })
 })

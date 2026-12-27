@@ -83,6 +83,62 @@ describe('bankModel identity and snapshot', () => {
     expect(state.chapters.c1.currentQuizSetIdx).toBe(1)
   })
 
+  it('pins the explicitly selected round by id when a newer round arrives', () => {
+    const q1 = q('一')
+    const a = { questions: [q1], userAnswers: [0], currentIdx: 0, _rid: 'r_a' }
+    const b = { questions: [q1], userAnswers: [null], currentIdx: 0, _rid: 'r_b' }
+    const state = {
+      chapters: {
+        c1: {
+          id: 'c1', questions: [q1], userAnswers: [0],
+          quizSets: [a, b], currentQuizSetIdx: 0, currentQuizSetId: 'r_a',
+        },
+      },
+    }
+    const snap = {
+      chapters: {
+        c1: {
+          questions: [{ qid: 'q1', payload: q('一'), answer: null }],
+          rounds: [
+            { rid: 'r_new', qids: ['q1'], answers: [null], currentIdx: 0, meta: {} },
+            { rid: 'r_a', qids: ['q1'], answers: [0], currentIdx: 0, meta: {} },
+            { rid: 'r_b', qids: ['q1'], answers: [null], currentIdx: 0, meta: {} },
+          ],
+        },
+      },
+    }
+    applyBankSnapshotToState(state, snap, ['c1'])
+    expect(state.chapters.c1.quizSets.map((s) => s._rid)).toEqual(['r_new', 'r_a', 'r_b'])
+    expect(state.chapters.c1.currentQuizSetId).toBe('r_a')
+    expect(state.chapters.c1.currentQuizSetIdx).toBe(1)
+  })
+
+  it('does not silently select another round when the pinned round was deleted', () => {
+    const q1 = q('一')
+    const b = { questions: [q1], userAnswers: [null], currentIdx: 0, _rid: 'r_b' }
+    const state = {
+      chapters: {
+        c1: {
+          id: 'c1', questions: [q1], userAnswers: [],
+          quizSets: [b], currentQuizSetIdx: 0, currentQuizSetId: 'r_gone',
+        },
+      },
+    }
+    const snap = {
+      chapters: {
+        c1: {
+          questions: [{ qid: 'q1', payload: q('一'), answer: null }],
+          rounds: [
+            { rid: 'r_new', qids: ['q1'], answers: [null], currentIdx: 0, meta: {} },
+            { rid: 'r_b', qids: ['q1'], answers: [null], currentIdx: 0, meta: {} },
+          ],
+        },
+      },
+    }
+    applyBankSnapshotToState(state, snap, ['c1'])
+    expect(state.chapters.c1.currentQuizSetId).toBe('r_gone')
+  })
+
   it('moves a round-only question into the shared pool', () => {
     const q1 = q('一')
     const roundQ = q('二')
