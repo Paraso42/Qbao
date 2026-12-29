@@ -38,10 +38,10 @@ export const useAiStore = defineStore('ai', () => {
   const keyCheck = ref({ state: 'idle', provider: '', message: '', checkedAt: 0 })
   // 服务端任务列表/轮询由独立 controller 提供；客户端不再导入结果。
   const {
-    serverTasks, serverTasksLoading, queueDialogOpen,
+    serverTasks, serverTasksLoading, queueDialogOpen, unreadFailureIds,
     refreshServerTasks, hasActiveServerTasks, startServerTaskPolling, stopServerTaskPolling,
     cancelServerTask, openQueueDialog, closeQueueDialog,
-  } = createServerTaskController({ user, ui })
+  } = createServerTaskController({ user, ui, data })
   const submittingChapters = ref([])
   // v3.32 (P2.1)：章节资料管理（元数据/IDB/文件池关联）独立成 manager
   const {
@@ -398,7 +398,7 @@ export const useAiStore = defineStore('ai', () => {
 
   return {
     providers, providersLoaded, providersError,
-    queueDialogOpen, serverTasks, serverTasksLoading,
+    queueDialogOpen, serverTasks, serverTasksLoading, unreadFailureIds,
     aiConfig, keyRevision, keyCheck,
     getChapterMaterials, saveChapterMaterials,
     ensureProviders, getProvider, getBaseProvider, getProviderOverride, defaultModelFor, rememberModel, recalledModel, effectiveModel,

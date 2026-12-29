@@ -70,6 +70,19 @@
         <button class="ai-warn-link" @click="ui.openSettings('aiconfig')">前往配置</button>
       </div>
 
+      <!-- 最近一次出题失败：任务已结束，顶栏红色入口可能被用户错过，章节页保留明确提示和重试入口。 -->
+      <div v-if="chapterFailure" class="ai-task-failed" role="alert">
+        <span class="ai-task-failed-icon" aria-hidden="true"><Icon name="warning" :size="18" /></span>
+        <div class="ai-task-failed-copy">
+          <strong class="ai-task-failed-title">最近一次出题失败</strong>
+          <span class="ai-task-failed-reason">{{ chapterFailure.error || '服务端未提供具体原因，请打开任务列表查看。' }}</span>
+        </div>
+        <div class="ai-task-failed-actions">
+          <button class="btn btn-secondary btn-small" type="button" @click="ai.openQueueDialog">查看任务</button>
+          <button v-if="primaryAction.state === 'generate'" class="btn btn-primary btn-small" type="button" :disabled="!primaryAction.enabled || submitting" @click="generate">重新出题</button>
+        </div>
+      </div>
+
       <!-- 章节工作台：单一主按钮槽位（开始出题 ↔ 开始答题，按状态机同位置切换） -->
       <div class="card quick-card">
         <div class="quick-head">
@@ -263,6 +276,22 @@ watch(() => (ch.value && ch.value.id) || '', () => {
 }, { immediate: true })
 const submitting = computed(() => (ch.value ? ai.isSubmitting(ch.value.id) : false))
 const hasTask = computed(() => (ch.value ? (ai.hasTaskForChapter(ch.value.id) || ai.isSubmitting(ch.value.id)) : false))
+// 当前章节的最新一次任务若失败，在章节页保留错误原因；后续有新任务（进行中/成功/取消）
+// 覆盖它，避免旧的失败条一直挂着。
+const chapterFailure = computed(() => {
+  const c = ch.value
+  if (!c) return null
+  const tasks = (ai.serverTasks || [])
+    .filter((t) => t && t.chapterId === c.id)
+    .slice()
+    .sort((a, b) => {
+      const ta = Date.parse(a.createdAt || '') || 0
+      const tb = Date.parse(b.createdAt || '') || 0
+      return tb - ta || (Number(b.id) || 0) - (Number(a.id) || 0)
+    })
+  const newest = tasks[0]
+  return newest && newest.status === 'failed' ? newest : null
+})
 // 任意一轮仍有未做完的题目 → 不允许继续出题（K1 规则；服务端同样有 409 兜底；
 // 与 ai.js 守卫、可操作轮次入口同口径——有未完成轮次时一定有对应答题入口）
 const hasUnfinishedSet = computed(() => data.hasUnfinishedQuizSet(ch.value))
@@ -413,6 +442,26 @@ html.dark-mode .stat-card:hover { border-color: rgba(103, 158, 254, 0.35); }
 .ai-warn span { flex: 1; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-warn-link { color: var(--color-warning); font-weight: 500; flex-shrink: 0; }
 .ai-warn-link:hover { text-decoration: underline; }
+.ai-task-failed {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: var(--space-md);
+  background: var(--color-danger-light);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: var(--radius-card);
+}
+.ai-task-failed-icon { display: flex; align-items: center; color: var(--color-danger); flex-shrink: 0; }
+.ai-task-failed-copy { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.ai-task-failed-title { font-size: var(--fs-sm); color: var(--text-primary); }
+.ai-task-failed-reason { font-size: var(--fs-sm); color: var(--color-danger); line-height: 1.45; overflow-wrap: anywhere; }
+.ai-task-failed-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+@media (max-width: 768px) {
+  .ai-task-failed { align-items: flex-start; flex-wrap: wrap; }
+  .ai-task-failed-copy { flex-basis: calc(100% - 30px); }
+  .ai-task-failed-actions { margin-left: 30px; }
+}
 .chat-setup-card {
   display: flex;
   align-items: center;

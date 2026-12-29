@@ -23,8 +23,11 @@
       <span v-if="chatBadge > 0" class="tb-chat-badge">{{ chatBadge > 99 ? '99+' : chatBadge }}</span>
     </button>
     <button class="tb-item" aria-label="设置" @click="ui.openSettings"><Icon name="settings" :size="15" /><span class="tb-label"> 设置</span></button>
-    <button v-if="aiRunning > 0" class="tb-ai" title="AI 任务状态" @click="ai.openQueueDialog">
+    <button v-if="aiRunning > 0" class="tb-ai" title="AI 任务正在进行" @click="ai.openQueueDialog">
       <Icon name="sparkle" :size="14" /><span class="tb-label"> {{ aiRunning }}</span>
+    </button>
+    <button v-if="aiFailed > 0" class="tb-ai tb-ai-fail" :title="aiFailed + ' 个出题任务失败，点击查看原因'" :aria-label="aiFailed + ' 个出题任务失败，点击查看原因'" @click="ai.openQueueDialog">
+      <Icon name="warning" :size="14" /><span class="tb-label"> 失败 {{ aiFailed }}</span>
     </button>
   </header>
 </template>
@@ -56,6 +59,7 @@ const aiRunning = computed(() => {
   const tasks = ai.serverTasks || []
   return tasks.filter((t) => t.status === 'queued' || t.status === 'running').length
 })
+const aiFailed = computed(() => (ai.unreadFailureIds || []).length)
 const syncShort = computed(() => {
   if (!sync.online) return '离线'
   if (sync.syncing) return '同步中'
@@ -184,6 +188,11 @@ function onChatClick() {
   font-weight: 500;
 }
 .tb-ai:hover { background: var(--color-primary); color: #fff; }
+.tb-ai-fail {
+  background: var(--color-danger-light);
+  color: var(--color-danger);
+}
+.tb-ai-fail:hover { background: var(--color-danger); color: #fff; }
 @media (max-width: 900px) {
   .tb-icon-btn { display: inline-flex; align-items: center; justify-content: center; }
 }

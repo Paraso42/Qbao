@@ -45,9 +45,10 @@
     </div>
 
     <div id="sidebar-footer">
-      <div class="ai-row" :class="{ 'ai-row-open': data.state.aiEnabled }" :title="data.state.aiEnabled ? '点击查看 AI 任务' : ''" @click="onAiRowClick">
+      <div class="ai-row" :class="{ 'ai-row-open': data.state.aiEnabled || aiFailed > 0 }" :title="aiRowTitle" @click="onAiRowClick">
         <span class="ai-label"><Icon name="sparkle" :size="14" /> AI 出题</span>
-        <span v-if="aiRunning > 0" class="ai-row-badge run">{{ aiRunning }}</span>
+        <span v-if="aiRunning > 0" class="ai-row-badge run" :aria-label="aiRunning + ' 个出题任务进行中'">{{ aiRunning }}</span>
+        <span v-if="aiFailed > 0" class="ai-row-badge fail" :aria-label="aiFailed + ' 个出题任务失败'">{{ aiFailed }}</span>
         <span class="ai-row-switch" @click.stop><Toggle :model-value="data.state.aiEnabled" @change="toggleAi" /></span>
       </div>
       <button class="side-link feedback-row" type="button"
@@ -120,6 +121,12 @@ const aiRunning = computed(() => {
   const tasks = ai.serverTasks || []
   return tasks.filter((t) => t.status === 'queued' || t.status === 'running').length
 })
+const aiFailed = computed(() => (ai.unreadFailureIds || []).length)
+const aiRowTitle = computed(() => {
+  if (!data.state.aiEnabled && aiFailed.value === 0) return ''
+  if (aiFailed.value > 0) return aiFailed.value + ' 个出题任务失败，点击查看原因'
+  return '点击查看 AI 任务'
+})
 
 function chapterTotal(cid) {
   // 题量口径与题库一致：轮次题数之和，旧章节回退题库数组
@@ -189,7 +196,7 @@ function selectChapter(cid) {
 }
 
 function onAiRowClick() {
-  if (!data.state.aiEnabled) return
+  if (!data.state.aiEnabled && aiFailed.value === 0) return
   openAiQueue()
 }
 function openAiQueue() {
@@ -505,6 +512,7 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 .side-unread-badge { background: var(--color-danger); box-shadow: 0 0 0 2px var(--surface-card); }
+.ai-row-badge.fail { background: var(--color-danger); box-shadow: 0 0 0 2px var(--surface-card); }
 .ai-row-switch { display: flex; align-items: center; }
 .user-row {
   display: flex;
