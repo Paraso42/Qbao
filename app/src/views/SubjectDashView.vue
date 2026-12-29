@@ -23,6 +23,7 @@
             <option value="">移动到章节…</option>
             <option v-for="m in qbMoveChapters" :key="m.cid" :value="m.cid">{{ m.name }}</option>
           </select>
+          <button class="btn btn-secondary btn-small" :title="qbSelected.size > 1 ? '打包分享所选题目' : '分享所选题目'" @click="qbBulkShare"><Icon name="share" :size="12" /> 分享</button>
           <button class="btn btn-secondary btn-small" @click="qbBulkTag"><Icon name="tag" :size="12" /> 设标签</button>
           <button class="btn btn-danger btn-small" @click="qbBulkDelete"><Icon name="trash" :size="12" /> 删除</button>
           <button class="btn btn-ghost btn-small" @click="qbExitSelect">退出</button>
@@ -179,6 +180,7 @@ import { useSubjectStore } from '../stores/subjects'
 import { useUiStore } from '../stores/ui'
 import { downloadTextFile, exportQuestionsJson } from '../services/importExport'
 import { useQuizStore } from '../stores/quiz'
+import { useUserStore } from '../stores/user'
 import { isObjType, getCi } from '../services/utils'
 import { flattenQbankSelection, applyQbankTag, questionAnswerState } from '../services/questions'
 import { getAnswerResult, correctIndices, normalizeIndexSet } from '../services/utils'
@@ -193,6 +195,7 @@ const data = useDataStore()
 const subjects = useSubjectStore()
 const ui = useUiStore()
 const quiz = useQuizStore()
+const user = useUserStore()
 
 function exportChapter() {
   const ch = data.getCh()
@@ -308,7 +311,7 @@ const qbankGroups = computed(() => {
         })
         if (items.length === 0) return
         const si = sets.length - 1 - rev
-        rounds.push({ key: cid + ':r' + si, title: '第 ' + (si + 1) + ' 轮出题 · ' + fmtRoundTime(set.createdAt), items, createdAt: set.createdAt || 0 })
+        rounds.push({ key: cid + ':r' + si, title: (set.title ? set.title : '第 ' + (si + 1) + ' 轮出题') + ' · ' + fmtRoundTime(set.createdAt), items, createdAt: set.createdAt || 0 })
       })
     } else if (Array.isArray(ch.questions)) {
       const items = []
@@ -364,6 +367,22 @@ function qbToggleSelect(key) { if (qbSelected.has(key)) qbSelected.delete(key); 
 
 // 选中项还原为 qbankGroups 中的条目（含 q/章节引用）
 const qbSelectedItems = computed(() => flattenQbankSelection(qbankGroups.value, qbSelected))
+function qbBulkShare() {
+  const items = qbSelectedItems.value
+  if (!items.length) { ui.toast('请先勾选题目', 'err'); return }
+  if (!user.isOnline) { ui.toast('请先登录', 'err'); return }
+  if (items.length > 500) { ui.toast('一次最多分享 500 道题', 'err'); return }
+  const questions = items.map((item) => item.q)
+  const pack = questions.length > 1
+  ui.openQuizShare({
+    questions,
+    pack,
+    setName: pack ? '' : (questions[0].question || '').substring(0, 30),
+    chapterName: '',
+    fromUserName: (user.user && (user.user.displayName || user.user.username)) || '',
+    fromUserId: user.userId
+  })
+}
 function qbBulkDelete() {
   const items = qbSelectedItems.value
   if (!items.length) { ui.toast('请先勾选题目', 'err'); return }

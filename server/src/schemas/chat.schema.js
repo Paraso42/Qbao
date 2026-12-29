@@ -43,7 +43,7 @@ const sendMessageSchema = z.object({
   content: z.string().max(20000).optional(),
   images: z.array(z.string().max(1024)).max(20).optional(),
   file_info: z.record(z.unknown()).nullable().optional(),
-  msg_type: z.enum(['text', 'image', 'file', 'quiz_share', 'bank_share']).optional(),
+  msg_type: z.enum(['text', 'image', 'file', 'quiz_share', 'bank_share', 'quiz_pack']).optional(),
   quiz_data: z.record(z.unknown()).nullable().optional(),
   reply_to: z.record(z.unknown()).nullable().optional(),
 });
@@ -54,6 +54,13 @@ const addMembersSchema = z.object({
 
 const updateQuizSchema = z.object({
   quiz_data: z.record(z.unknown(), { required_error: 'quiz_data is required' }),
+});
+
+// 题包作答进度：每个接收人各存一份，不写题目分享消息本身。
+const saveQuizAttemptSchema = z.object({
+  user_answers: z.array(z.unknown()).max(500),
+  current_idx: z.number().int().min(0).max(2000).optional(),
+  status: z.enum(['in_progress', 'completed']).optional(),
 });
 
 module.exports = {
@@ -68,4 +75,5 @@ module.exports = {
   sendMessageSchema,
   addMembersSchema,
   updateQuizSchema,
+  saveQuizAttemptSchema,
 };

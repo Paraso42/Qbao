@@ -14,7 +14,13 @@
         </div>
         <input v-model="filter" class="chat-user-search-input" placeholder="搜索题目（可在任意层级搜索）..." />
         <div class="picker-list">
-          <div v-for="item in viewItems" :key="item.key" class="chat-quiz-select-item" @click="onItemClick(item)">
+          <div
+            v-for="item in viewItems"
+            :key="item.key"
+            class="chat-quiz-select-item"
+            :class="{ selected: item.type === 'question' && inCart(item.flatIdx) }"
+            @click="onItemClick(item)"
+          >
             <div class="chat-quiz-select-info">
               <div class="chat-quiz-select-name">
                 <Icon v-if="item.icon" :name="item.icon" :size="13" />
@@ -22,9 +28,16 @@
               </div>
               <div class="chat-quiz-select-meta">{{ item.meta }}</div>
             </div>
-            <span v-if="item.arrow" class="picker-arrow">▶</span>
+            <Icon v-if="item.type === 'question' && inCart(item.flatIdx)" name="check" :size="16" />
+            <span v-else-if="item.arrow" class="picker-arrow">▶</span>
           </div>
           <div v-if="viewItems.length === 0" class="chat-user-search-empty">{{ filter ? '无匹配的题目' : '暂无内容' }}</div>
+        </div>
+        <div class="picker-footer">
+          <span class="picker-count">已选 {{ store.quizCart.length }} 题</span>
+          <button class="btn btn-primary btn-small" :disabled="store.quizCart.length === 0" @click="shareCart">
+            {{ store.quizCart.length > 1 ? '打包分享' : '分享' }}
+          </button>
         </div>
       </div>
     </div>
@@ -66,10 +79,10 @@ function buildTree() {
       const treeCh = { id: cid, name: ch.name, quizSets: [] }
       ;(ch.quizSets || []).forEach((qs, qsIdx) => {
         if (!qs.questions || qs.questions.length === 0) return
-        const treeQs = { name: '第' + (qsIdx + 1) + '轮', qsIdx, questions: [] }
+        const treeQs = { name: qs.title || ('第' + (qsIdx + 1) + '轮'), qsIdx, questions: [] }
         qs.questions.forEach((q, qi) => {
           const fi = f.length
-          f.push({ question: q, qIndex: qi, path: subj.name + ' > ' + ch.name + ' > 第' + (qsIdx + 1) + '轮 > Q' + (qi + 1), sid, cid, qsIdx })
+          f.push({ question: q, qIndex: qi, path: subj.name + ' > ' + ch.name + ' > ' + treeQs.name + ' > Q' + (qi + 1), sid, cid, qsIdx })
           treeQs.questions.push({ question: q, qIndex: qi, flatIdx: fi })
         })
         treeCh.quizSets.push(treeQs)
@@ -194,14 +207,29 @@ function onItemClick(item) {
   } else if (item.type === 'quizset') {
     drill.level = 'question'; drill.quizSetIdx = item.quizSetIdx; filter.value = ''
   } else if (item.type === 'question') {
-    selectQuiz(item.flatIdx)
+    toggleQuiz(item.flatIdx)
   }
 }
 
-function selectQuiz(flatIdx) {
+function inCart(flatIdx) {
+  return store.quizCart.some((c) => c.flatIdx === flatIdx)
+}
+
+function toggleQuiz(flatIdx) {
+  const at = store.quizCart.findIndex((c) => c.flatIdx === flatIdx)
+  if (at >= 0) {
+    store.removeFromQuizCart(at)
+    return
+  }
   const item = flat.value[flatIdx]
   if (!item) return
   store.addToQuizCart({ question: item.question, path: item.path, flatIdx, qIndex: item.qIndex })
+}
+
+function shareCart() {
+  if (store.quizCart.length === 0) return
+  store.shareQuizCart()
+  store.closeSharePicker()
 }
 
 function drillBack() {
@@ -294,6 +322,7 @@ onMounted(() => {
   transition: background var(--transition-fast);
 }
 .chat-quiz-select-item:hover { background: var(--surface-hover); }
+.chat-quiz-select-item.selected { background: var(--color-primary-light); color: var(--color-primary); }
 .chat-quiz-select-info { flex: 1; min-width: 0; }
 .chat-quiz-select-name { font-size: var(--fs-sm); font-weight: 500; color: var(--text-primary); display: flex; align-items: center; gap: 5px; }
 .chat-quiz-select-meta { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
@@ -304,4 +333,15 @@ onMounted(() => {
   color: var(--text-muted);
   font-size: var(--fs-xs);
 }
+.picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding-top: 10px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border-light);
+}
+.picker-count { font-size: var(--fs-sm); color: var(--text-secondary); }
+.picker-footer .btn:disabled { opacity: .5; cursor: not-allowed; }
 </style>

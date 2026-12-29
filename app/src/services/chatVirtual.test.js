@@ -7,6 +7,8 @@ describe('chatVirtual 窗口计算 (P2.4)', () => {
     expect(msgEstimateHeight({ msg_type: 'text' }, 84)).toBe(84)
     expect(msgEstimateHeight({ msg_type: 'image' }, 84)).toBe(202)
     expect(msgEstimateHeight({ msg_type: 'quiz_share' }, 84)).toBe(160)
+    expect(msgEstimateHeight({ msg_type: 'quiz_share', quiz_data: { questions: [{}, {}] } }, 84)).toBe(176)
+    expect(msgEstimateHeight({ msg_type: 'quiz_pack' }, 84)).toBe(176)
     expect(msgEstimateHeight({ msg_type: 'file' }, 84)).toBe(118)
     expect(msgEstimateHeight(null, 84)).toBe(84)
   })

@@ -19,6 +19,7 @@ const {
   sendMessageSchema,
   addMembersSchema,
   updateQuizSchema,
+  saveQuizAttemptSchema,
 } = require('../schemas/chat.schema');
 
 const {
@@ -149,6 +150,43 @@ function enforceTypeLimit(file) {
     throw new ApiError(413, (isImage ? '图片' : '文件') + '超过 ' + mb + ' 上限，请压缩后再发送');
   }
   return file;
+}
+
+// 题包（quiz_pack）以及旧版多题分享（quiz_share + questions>1）共用一套作答流程。
+function quizPackQuestionsOf(row) {
+  const qd = row && row.quiz_data;
+  const qs = qd && Array.isArray(qd.questions) ? qd.questions : [];
+  if (row && row.msg_type === 'quiz_pack') return qs;
+  if (row && (row.msg_type === 'quiz_share' || row.msg_type === 'bank_share') && qs.length > 1) return qs;
+  return [];
+}
+
+function quizAttemptFromRow(row) {
+  if (!row) return null;
+  return {
+    message_id: row.message_id,
+    user_id: row.user_id,
+    user_answers: row.user_answers || [],
+    current_idx: row.current_idx || 0,
+    status: row.status || 'in_progress',
+    completed_at: row.completed_at || null,
+    updated_at: row.updated_at || null,
+  };
+}
+
+// 每条消息只带当前用户自己的作答，避免群聊里互相看到/覆盖别人的进度。
+async function attachMyQuizAttempts(rows, userId) {
+  const ids = (rows || []).filter((r) => quizPackQuestionsOf(r).length > 0).map((r) => r.id);
+  if (ids.length === 0) return rows;
+  const result = await pool.query(
+    `SELECT message_id, user_id, user_answers, current_idx, status, completed_at, updated_at
+     FROM chat_quiz_attempts
+     WHERE user_id = $1 AND message_id = ANY($2::int[])`,
+    [userId, ids]
+  );
+  const byMessage = new Map(result.rows.map((r) => [Number(r.message_id), quizAttemptFromRow(r)]));
+  for (const row of rows) row.quiz_attempt = byMessage.get(Number(row.id)) || null;
+  return rows;
 }
 
 module.exports = function (app) {
@@ -584,7 +622,9 @@ module.exports = function (app) {
     params.push(limit);
 
     const result = await pool.query(query, params);
-    res.json({ messages: sanitizeMessageRows(result.rows.reverse(), req.sessionId) });
+    const rows = result.rows.reverse();
+    await attachMyQuizAttempts(rows, req.userId);
+    res.json({ messages: sanitizeMessageRows(rows, req.sessionId) });
   }));
 
   app.post('/api/v1/chat/rooms/:roomId/messages', validate({ params: chatIdParamsSchema, body: sendMessageSchema }), requireAuth, asyncHandler(async (req, res) => {
@@ -606,8 +646,13 @@ module.exports = function (app) {
     }
     if (finalType === 'image' && finalImages.length === 0) throw new ApiError(422, '图片消息需要包含图片');
     if (finalType === 'file' && !req.body.file_info) throw new ApiError(422, '文件消息需要包含文件信息');
-    if ((finalType === 'quiz_share' || finalType === 'bank_share') && !req.body.quiz_data) {
+    if ((finalType === 'quiz_share' || finalType === 'bank_share' || finalType === 'quiz_pack') && !req.body.quiz_data) {
       throw new ApiError(422, '题目分享需要包含题目数据');
+    }
+    if (finalType === 'quiz_pack') {
+      const qs = req.body.quiz_data && req.body.quiz_data.questions;
+      if (!Array.isArray(qs) || qs.length < 2) throw new ApiError(422, '题包至少需要包含 2 道题目');
+      if (qs.length > 500) throw new ApiError(422, '题包最多包含 500 道题目');
     }
     // v3.37.7：一条消息最多带几张图（schema 的 20 是硬上限，这里是业务上限）
     if (finalImages.length > CHAT_MAX_IMAGES_PER_MESSAGE) {
@@ -735,7 +780,7 @@ module.exports = function (app) {
   }));
 
   app.post('/api/v1/chat/messages/:id/update-quiz', validate({ params: chatMessageIdParamsSchema, body: updateQuizSchema }), requireAuth, asyncHandler(async (req, res) => {
-    const msgResult = await pool.query('SELECT room_id FROM chat_messages WHERE id = $1', [req.params.id]);
+    const msgResult = await pool.query('SELECT room_id, msg_type, quiz_data FROM chat_messages WHERE id = $1', [req.params.id]);
     if (msgResult.rows.length === 0) throw new ApiError(404, '消息不存在');
 
     // 越权修复：必须确认当前用户是该消息所属房间成员。
@@ -745,11 +790,72 @@ module.exports = function (app) {
     );
     if (memberCheck.rows.length === 0) throw new ApiError(403, '无权修改此消息');
 
+    // 题包按接收人分别保存进度；整体覆盖 quiz_data 会把题目改坏，也会让作答对不上。
+    if (quizPackQuestionsOf(msgResult.rows[0]).length > 0) {
+      throw new ApiError(422, '题包消息不支持整体修改');
+    }
+
     await pool.query(
       'UPDATE chat_messages SET quiz_data = $1, updated_at = NOW() WHERE id = $2',
       [JSON.stringify(req.body.quiz_data), req.params.id]
     );
     res.json({ updated: true });
+  }));
+
+  // 题包作答进度：只允许房间成员写「自己的」记录。
+  app.post('/api/v1/chat/messages/:id/quiz-attempt', validate({ params: chatMessageIdParamsSchema, body: saveQuizAttemptSchema }), requireAuth, asyncHandler(async (req, res) => {
+    const msgResult = await pool.query(
+      'SELECT room_id, msg_type, quiz_data, is_revoked FROM chat_messages WHERE id = $1',
+      [req.params.id]
+    );
+    if (msgResult.rows.length === 0) throw new ApiError(404, '消息不存在');
+    const msg = msgResult.rows[0];
+    if (msg.is_revoked) throw new ApiError(422, '该题包已撤回');
+
+    const memberCheck = await pool.query(
+      'SELECT 1 FROM chat_room_members WHERE room_id = $1 AND user_id = $2',
+      [msg.room_id, req.userId]
+    );
+    if (memberCheck.rows.length === 0) throw new ApiError(403, '无权作答此消息');
+
+    const questions = quizPackQuestionsOf(msg);
+    if (questions.length === 0) throw new ApiError(422, '该消息不是可作答的题包');
+    if (req.body.user_answers.length !== questions.length) {
+      throw new ApiError(422, '作答进度与题包题目数量不一致');
+    }
+    const currentIdx = req.body.current_idx === undefined ? 0 : req.body.current_idx;
+    if (currentIdx >= questions.length) throw new ApiError(422, '当前题号超出题包范围');
+    const status = req.body.status === 'completed' ? 'completed' : 'in_progress';
+
+    // $5 同时写入 varchar 列并参与比较；统一转 text 防止 PostgreSQL 推断出冲突类型。
+    const saved = await pool.query(
+      `INSERT INTO chat_quiz_attempts
+         (message_id, user_id, user_answers, current_idx, status, completed_at, updated_at)
+       VALUES ($1, $2, $3::jsonb, $4, $5::text, CASE WHEN $5::text = 'completed' THEN NOW() ELSE NULL END, NOW())
+       ON CONFLICT (message_id, user_id) DO UPDATE SET
+         user_answers = CASE
+           WHEN chat_quiz_attempts.status = 'completed' THEN chat_quiz_attempts.user_answers
+           ELSE EXCLUDED.user_answers
+         END,
+         current_idx = CASE
+           WHEN chat_quiz_attempts.status = 'completed' THEN chat_quiz_attempts.current_idx
+           ELSE EXCLUDED.current_idx
+         END,
+         status = CASE
+           WHEN chat_quiz_attempts.status = 'completed' THEN 'completed'
+           ELSE EXCLUDED.status
+         END,
+         completed_at = CASE
+           WHEN chat_quiz_attempts.status = 'completed' THEN chat_quiz_attempts.completed_at
+           WHEN EXCLUDED.status = 'completed' THEN NOW()
+           ELSE NULL
+         END,
+         updated_at = NOW()
+       RETURNING message_id, user_id, user_answers, current_idx, status, completed_at, updated_at`,
+      [req.params.id, req.userId, JSON.stringify(req.body.user_answers), currentIdx, status]
+    );
+    await pool.query('UPDATE chat_messages SET updated_at = NOW() WHERE id = $1', [req.params.id]);
+    res.json({ attempt: quizAttemptFromRow(saved.rows[0]) });
   }));
 
   app.get('/api/v1/chat/updates', requireAuth, asyncHandler(async (req, res) => {

@@ -28,6 +28,8 @@
       <ImportDialog />
       <ChatModal />
       <ShareQuizDialog />
+      <SharedPackQuiz />
+      <SharedPackImportDialog />
       <UserCenterModal />
       <FeedbackBubble />
       <ToastHost />
@@ -55,6 +57,8 @@ import AiTaskQueueDialog from './components/features/ai/AiTaskQueueDialog.vue'
 import ImportDialog from './components/features/quiz/ImportDialog.vue'
 import ChatModal from './components/features/chat/ChatModal.vue'
 import ShareQuizDialog from './components/features/chat/ShareQuizDialog.vue'
+import SharedPackQuiz from './components/features/chat/SharedPackQuiz.vue'
+import SharedPackImportDialog from './components/features/chat/SharedPackImportDialog.vue'
 import UserCenterModal from './components/features/usercenter/UserCenterModal.vue'
 import FeedbackBubble from './components/features/issues/FeedbackBubble.vue'
 import ToastHost from './components/ui/ToastHost.vue'

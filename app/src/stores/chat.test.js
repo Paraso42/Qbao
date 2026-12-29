@@ -89,6 +89,7 @@ describe('chat store 核心流转 (P1.4)', () => {
     expect(chat.lastMsgPreview({ last_message: { msg_type: 'file' } })).toBe('[文件]')
     expect(chat.lastMsgPreview({ last_message: { msg_type: 'quiz_share' } })).toBe('[分享题目]')
     expect(chat.lastMsgPreview({ last_message: { msg_type: 'bank_share' } })).toBe('[分享题目]')
+    expect(chat.lastMsgPreview({ last_message: { msg_type: 'quiz_pack' } })).toBe('[分享题目]')
     expect(chat.lastMsgPreview({ last_message: { msg_type: 'text', content: '一段很长的消息内容' } })).toBe('一段很长的消息内容')
     expect(chat.lastMsgPreview({ last_message: null })).toBe('')
   })
@@ -225,6 +226,20 @@ describe('chat store 核心流转 (P1.4)', () => {
     expect(chat.quizCart.map((c) => c.flatIdx)).toEqual([8])
     chat.clearQuizCart()
     expect(chat.quizCart).toHaveLength(0)
+  })
+
+  it('分享车多题：打开目标选择框并标记为题包，不再逐题直发', () => {
+    const { chat, ui } = setup()
+    chat.quizCart = [
+      { question: { id: 1, question: 'Q1' }, path: 'p', flatIdx: 1, qIndex: 0 },
+      { question: { id: 2, question: 'Q2' }, path: 'p', flatIdx: 2, qIndex: 1 }
+    ]
+    chat.shareQuizCart()
+    expect(ui.quizShare.open).toBe(true)
+    expect(ui.quizShare.data.pack).toBe(true)
+    expect(ui.quizShare.data.fromCart).toBe(true)
+    expect(ui.quizShare.data.questions).toHaveLength(2)
+    expect(chatApi.sendMessage).not.toHaveBeenCalled()
   })
 
   it('桌面后台轮询：关闭聊天弹窗后仍更新未读数；reset 时停止并清零', async () => {

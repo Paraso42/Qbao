@@ -53,7 +53,26 @@
             </div>
             <div v-if="m.content && m.content.trim()" class="chat-msg-text">{{ m.content }}</div>
           </div>
-          <!-- 题目分享 -->
+          <!-- 多题题包：标题 + 开始答题/导入（完成后变为查看） -->
+          <div v-else-if="m.pack" class="chat-msg-content">
+            <div class="chat-quiz-pack">
+              <div class="chat-pack-top">
+                <span class="chat-pack-icon"><Icon name="books" :size="18" /></span>
+                <div class="chat-pack-heading">
+                  <div class="chat-pack-title">{{ m.packTitle }}</div>
+                  <div class="chat-pack-from">来自：{{ (m.quiz_data || {}).fromUserName || m.sender_name || '好友' }}</div>
+                </div>
+              </div>
+              <div class="chat-pack-summary" :class="{ done: m.packDone }">{{ m.packSummary }}</div>
+              <div class="chat-pack-actions">
+                <button class="btn btn-primary btn-small chat-pack-btn" @click="sharedQuiz.openPack(m)">
+                  {{ m.packDone ? '查看' : '开始答题' }}
+                </button>
+                <button class="btn btn-secondary btn-small chat-pack-btn" @click="sharedQuiz.openImport(m)">导入</button>
+              </div>
+            </div>
+          </div>
+          <!-- 单题分享（仅作答，不提供导入） -->
           <div v-else-if="m.msg_type === 'quiz_share' || m.msg_type === 'bank_share'" class="chat-msg-content">
             <div class="chat-msg-quiz-share">
               <div class="chat-quiz-share-header">
@@ -151,6 +170,9 @@ import Icon from '../../ui/Icon.vue'
 import { renderMarkdown, formatFileSize, resolveMediaUrl, resolveMediaSrc } from '../../../services/utils'
 import { msgEstimateHeight, computeChatWindow } from '../../../services/chatVirtual'
 import { mediaKey, ensureLoaded, warmMedia, withMediaWidth, cachedOrOriginal } from '../../../services/mediaCache'
+import { isQuizPackMessage, quizPackTitleOf } from '../../../services/quizPack'
+import { calcStats } from '../../../services/questions'
+import { useSharedQuizStore } from '../../../stores/sharedQuiz'
 
 // v3.37.6：列表只拉小图（?w=480），点开大图才拉原图。
 // 老消息没有派生小图时服务端会静默回退原图，所以这里无条件加参数是安全的。
@@ -161,6 +183,7 @@ function withThumbWidth(url) {
 
 const store = useChatStore()
 const user = useUserStore()
+const sharedQuiz = useSharedQuizStore()
 
 const container = ref(null)
 const previewUrl = ref(null)
@@ -229,11 +252,27 @@ const prepared = computed(() => {
     const isMine = m.user_id === user.userId
     const q = quizQuestion(m)
     const result = quizResult(m)
+    const pack = isQuizPackMessage(m)
+    const packCount = pack ? ((m.quiz_data || {}).questions || []).length : 0
+    const packAttempt = pack ? (m.quiz_attempt || null) : null
+    const packAnswerCount = packAttempt
+      ? (packAttempt.user_answers || []).filter((a) => a !== undefined && a !== null && a !== -1).length
+      : 0
+    const packStats = pack && packAttempt ? calcStats({ questions: (m.quiz_data || {}).questions || [], userAnswers: packAttempt.user_answers || [] }) : null
+    const packDone = !!(packAttempt && packAttempt.status === 'completed')
     return {
       ...m,
       isMine,
       q,
       result,
+      pack,
+      packTitle: pack ? quizPackTitleOf(m) : '',
+      packCount,
+      packDone,
+      packAnswerCount,
+      packSummary: packDone
+        ? '已完成 · 答对 ' + (packStats ? packStats.objCorrect + packStats.subjCount : 0) + '/' + packCount + ' 题'
+        : (packAttempt ? '已答 ' + packAnswerCount + '/' + packCount + ' 题' : packCount + ' 题'),
       typeName: q ? (typeMap[q.type] || q.type || '') : '',
       initial: isMine ? (user.shortName || '我') : (m.sender_name || '?').charAt(0).toUpperCase(),
       avatarUrl: avatarUrlOf(m),
@@ -560,6 +599,32 @@ onBeforeUnmount(() => { window.removeEventListener('resize', measureView) })
   text-overflow: ellipsis;
 }
 .chat-msg-file-size { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+
+/* 多题题包卡片：标题在上，开始答题/导入左右分列 */
+.chat-quiz-pack {
+  background: var(--surface-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  min-width: 240px;
+  max-width: 320px;
+  box-shadow: var(--shadow-sm);
+}
+.chat-pack-top { display: flex; align-items: flex-start; gap: 8px; }
+.chat-pack-icon {
+  width: 32px; height: 32px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+.chat-pack-heading { min-width: 0; flex: 1; }
+.chat-pack-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text-primary); line-height: 1.45; word-break: break-word; }
+.chat-pack-from { margin-top: 3px; font-size: 10px; color: var(--text-muted); }
+.chat-pack-summary { margin-top: 9px; font-size: 11px; color: var(--text-secondary); }
+.chat-pack-summary.done { color: var(--color-success); }
+.chat-pack-actions { display: flex; gap: 8px; margin-top: 10px; }
+.chat-pack-btn { flex: 1; justify-content: center; }
 
 /* 题目分享卡片 */
 .chat-msg-quiz-share {

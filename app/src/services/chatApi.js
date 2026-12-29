@@ -169,6 +169,17 @@ export async function updateQuizMessage(msgId, quizData) {
   return res.json()
 }
 
+// 题包作答进度（每个用户独立保存在聊天消息下）。
+export async function saveQuizAttempt(msgId, body) {
+  const res = await fetchWithAuth('/chat/messages/' + msgId + '/quiz-attempt', {
+    method: 'POST',
+    body: JSON.stringify(body)
+  })
+  if (!res || !res.ok) throw new Error(await readApiError(res, '保存答题进度失败'))
+  const data = await res.json()
+  return data.attempt || null
+}
+
 // —— 好友 / 申请 ——
 export async function getFriends() {
   const res = await fetchWithAuth('/chat/friends')

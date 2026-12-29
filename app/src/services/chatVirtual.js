@@ -8,7 +8,11 @@
 export function msgEstimateHeight(m, baseRow) {
   const t = m && m.msg_type
   if (t === 'image') return Math.round(baseRow * 2.4)
-  if (t === 'quiz_share' || t === 'bank_share') return Math.round(baseRow * 1.9)
+  if (t === 'quiz_pack') return Math.round(baseRow * 2.1)
+  if (t === 'quiz_share' || t === 'bank_share') {
+    const qs = (m.quiz_data && Array.isArray(m.quiz_data.questions)) ? m.quiz_data.questions.length : 0
+    return Math.round(baseRow * (qs > 1 ? 2.1 : 1.9))
+  }
   if (t === 'file') return Math.round(baseRow * 1.4)
   return baseRow
 }

@@ -396,7 +396,8 @@ function shareSet() {
   if (!user.isOnline) { ui.toast('请先登录', 'err'); return }
   ui.openQuizShare({
     questions: s.questions,
-    setName: s.setName || '题目分享',
+    pack: s.questions.length > 1,
+    setName: s.setName || '',
     chapterName: '',
     fromUserName: user.user.displayName || user.user.username,
     fromUserId: user.userId

@@ -35,7 +35,7 @@ describe('chat 路由治理', () => {
   it('非房间成员不能修改 quiz_data → 403', async () => {
     installFakePool([
       [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
-      [/SELECT room_id FROM chat_messages WHERE id = \$1/, async () => ({ rows: [{ room_id: 1 }] })],
+      [/SELECT room_id, msg_type, quiz_data FROM chat_messages WHERE id = \$1/, async () => ({ rows: [{ room_id: 1, msg_type: 'quiz_share' }] })],
       [/SELECT 1 FROM chat_room_members WHERE room_id = \$1 AND user_id = \$2/, async () => ({ rows: [] })],
     ]);
 
@@ -114,5 +114,95 @@ describe('chat 路由治理', () => {
     expect(res.body.deleted).toBe(true);
     expect(deletedRooms).toEqual([[7, 8]]);
     expect(removedOneSidedMember).toBe(false);
+  });
+
+  const packQuizData = {
+    title: '期末冲刺',
+    questions: [
+      { question: '1+1=?', type: 'single', options: ['1', '2'], answer: 1 },
+      { question: '地球是圆的', type: 'judge', options: ['正确', '错误'], answer: 0 },
+    ],
+  };
+
+  it('题包消息不允许整体覆盖 quiz_data → 422', async () => {
+    installFakePool([
+      [/SELECT room_id, msg_type, quiz_data FROM chat_messages WHERE id = \$1/, async () => ({ rows: [{ room_id: 1, msg_type: 'quiz_pack', quiz_data: packQuizData }] })],
+      [/SELECT 1 FROM chat_room_members WHERE room_id = \$1 AND user_id = \$2/, async () => ({ rows: [{ '?column?': 1 }] })],
+    ]);
+    const res = await request(app)
+      .post('/api/v1/chat/messages/1/update-quiz')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ quiz_data: { questions: [] } });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe('题包消息不支持整体修改');
+  });
+
+  it('题包作答：非房间成员 → 403', async () => {
+    installFakePool([
+      [/SELECT room_id, msg_type, quiz_data, is_revoked FROM chat_messages WHERE id = \$1/, async () => ({ rows: [{ room_id: 1, msg_type: 'quiz_pack', quiz_data: packQuizData, is_revoked: false }] })],
+      [/SELECT 1 FROM chat_room_members WHERE room_id = \$1 AND user_id = \$2/, async () => ({ rows: [] })],
+    ]);
+    const res = await request(app)
+      .post('/api/v1/chat/messages/1/quiz-attempt')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ user_answers: [1, 0], current_idx: 0, status: 'in_progress' });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('无权作答此消息');
+  });
+
+  it('题包作答：进度长度需与题目一致 → 422', async () => {
+    installFakePool([
+      [/SELECT room_id, msg_type, quiz_data, is_revoked FROM chat_messages WHERE id = \$1/, async () => ({ rows: [{ room_id: 1, msg_type: 'quiz_pack', quiz_data: packQuizData, is_revoked: false }] })],
+      [/SELECT 1 FROM chat_room_members WHERE room_id = \$1 AND user_id = \$2/, async () => ({ rows: [{ '?column?': 1 }] })],
+    ]);
+    const res = await request(app)
+      .post('/api/v1/chat/messages/1/quiz-attempt')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ user_answers: [1], current_idx: 0, status: 'in_progress' });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe('作答进度与题包题目数量不一致');
+  });
+
+  it('题包作答：保存本人进度并返回 attempt', async () => {
+    let savedParams = null;
+    let savedSql = '';
+    installFakePool([
+      [/SELECT room_id, msg_type, quiz_data, is_revoked FROM chat_messages WHERE id = \$1/, async () => ({ rows: [{ room_id: 1, msg_type: 'quiz_pack', quiz_data: packQuizData, is_revoked: false }] })],
+      [/SELECT 1 FROM chat_room_members WHERE room_id = \$1 AND user_id = \$2/, async () => ({ rows: [{ '?column?': 1 }] })],
+      [/INSERT INTO chat_quiz_attempts/, async (sql, params) => {
+        savedSql = sql;
+        savedParams = params;
+        return { rows: [{ message_id: 1, user_id: 1, user_answers: [1, 0], current_idx: 1, status: 'completed', completed_at: '2026-12-30T00:00:00.000Z', updated_at: '2026-12-30T00:00:00.000Z' }] };
+      }],
+      [/UPDATE chat_messages SET updated_at = NOW\(\) WHERE id = \$1/, async () => ({ rows: [], rowCount: 1 })],
+    ]);
+    const res = await request(app)
+      .post('/api/v1/chat/messages/1/quiz-attempt')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ user_answers: [1, 0], current_idx: 1, status: 'completed' });
+    expect(res.status).toBe(200);
+    expect(res.body.attempt.status).toBe('completed');
+    expect(res.body.attempt.user_answers).toEqual([1, 0]);
+    expect(savedSql).toContain('$5::text');
+    expect(savedParams[0]).toBe(1);
+    expect(savedParams[1]).toBe(1);
+    expect(savedParams[4]).toBe('completed');
+  });
+
+  it('消息列表只带当前用户自己的题包作答题', async () => {
+    installFakePool([
+      [/SELECT 1 FROM chat_room_members WHERE room_id = \$1 AND user_id = \$2/, async () => ({ rows: [{ '?column?': 1 }] })],
+      [/FROM chat_messages cm[\s\S]+ORDER BY cm\.created_at DESC LIMIT \$2/, async () => ({ rows: [{ id: 5, msg_type: 'quiz_pack', quiz_data: packQuizData, is_revoked: false }] })],
+      [/FROM chat_quiz_attempts/, async (sql, params) => {
+        expect(params[0]).toBe(1);
+        expect(params[1]).toEqual([5]);
+        return { rows: [{ message_id: 5, user_id: 1, user_answers: [1, null], current_idx: 0, status: 'in_progress', completed_at: null, updated_at: '2026-12-30T00:00:00.000Z' }] };
+      }],
+    ]);
+    const res = await request(app)
+      .get('/api/v1/chat/rooms/1/messages')
+      .set('Authorization', 'Bearer ' + token);
+    expect(res.status).toBe(200);
+    expect(res.body.messages[0].quiz_attempt.user_answers).toEqual([1, null]);
   });
 });

@@ -72,7 +72,7 @@ export const useChatStore = defineStore('chat', () => {
     if (!m) return ''
     if (m.msg_type === 'image') return '[图片]'
     if (m.msg_type === 'file') return '[文件]'
-    if (m.msg_type === 'quiz_share' || m.msg_type === 'bank_share') return '[分享题目]'
+    if (m.msg_type === 'quiz_share' || m.msg_type === 'bank_share' || m.msg_type === 'quiz_pack') return '[分享题目]'
     return (m.content || '').substring(0, 30)
   }
 
@@ -642,27 +642,35 @@ export const useChatStore = defineStore('chat', () => {
     quizCart.value = []
   }
 
-  // 一键分享：每道题走 sendMessage(msgType='quiz_share')
-  async function shareQuizCart() {
+  // 从分享车发起：单题走单题分享，多题打包成一个题包；由目标选择框统一发送。
+  function shareQuizCart() {
     if (quizCart.value.length === 0) return
-    if (!openRoomId.value) {
-      ui.toast('请先打开一个对话', 'info')
+    if (!user.isOnline) {
+      ui.toast('请先登录', 'err')
+      return
+    }
+    if (quizCart.value.length > 500) {
+      ui.toast('一次最多分享 500 道题', 'err')
       return
     }
     const items = quizCart.value.slice()
-    let allOk = true
-    for (const item of items) {
-      const quizData = {
-        questions: [item.question],
-        setName: (item.question.question || '').substring(0, 30),
-        chapterName: '',
-        fromUserName: (user.user && (user.user.displayName || user.user.username)) || '',
-        fromUserId: user.userId
-      }
-      const ok = await sendMessage({ roomId: openRoomId.value, content: '', msgType: 'quiz_share', quizData })
-      if (!ok) allOk = false
-    }
-    if (allOk) quizCart.value = []
+    const pack = items.length > 1
+    ui.openQuizShare({
+      questions: items.map((item) => item.question),
+      pack,
+      fromCart: true,
+      setName: pack ? '' : (items[0].question.question || '').substring(0, 30),
+      chapterName: '',
+      fromUserName: (user.user && (user.user.displayName || user.user.username)) || '',
+      fromUserId: user.userId
+    })
+  }
+
+  // 题包作答保存后，把最新进度同步回当前会话里的这条消息。
+  function applyQuizAttempt(messageId, attempt) {
+    const idx = messages.value.findIndex((m) => String(m.id) === String(messageId))
+    if (idx === -1) return
+    messages.value[idx] = { ...messages.value[idx], quiz_attempt: attempt }
   }
 
   async function markRead(roomId) {
@@ -705,7 +713,7 @@ export const useChatStore = defineStore('chat', () => {
     sendFriendRequest, acceptRequest, rejectRequest, deleteFriend, searchUsers,
     createDirectRoom, createGroupRoom, addMembers, leaveRoom,
     revokeMessage, updateQuizMessage, answerSharedQuiz, answerSharedQuizText,
-    addToQuizCart, removeFromQuizCart, clearQuizCart, shareQuizCart,
+    addToQuizCart, removeFromQuizCart, clearQuizCart, shareQuizCart, applyQuizAttempt,
     poll, startPolling, stopPolling, markRead,
     openSharePicker, closeSharePicker, toggleSelectedMember, clearSelectedMembers
   }
