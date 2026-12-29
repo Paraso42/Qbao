@@ -19,16 +19,23 @@
         </div>
 
         <!-- 客观题选项 -->
-        <div v-if="isObj" class="quiz-options">
+        <div v-if="isObj" class="quiz-options" :class="{ multi: isMulti }">
           <div v-for="(opt, i) in q.options" :key="i" class="quiz-option"
-            :class="optionClass(i)" @click="!hasAnswer && quiz.selectOption(i)">
+            :class="optionClass(i)" @click="onOptionClick(i)">
             <span class="opt-letter">{{ letter(i) }}</span>
             <span class="opt-text" v-html="optionHtml(i)"></span>
           </div>
         </div>
+        <p v-if="isMulti && !hasAnswer" class="quiz-multi-hint">
+          不定项：可选择一个或多个选项，选好后按 Enter 或点击「确定」提交；再按一次数字/字母可取消选择。
+        </p>
+        <div v-if="isMulti && hasAnswer && currentResult" class="quiz-result" :class="currentResult">
+          <strong>{{ resultLabel(currentResult) }}</strong>
+          <span>你的选择：{{ selectionText(currentAnswer) }}；标准答案：{{ selectionText(q.answer) }}</span>
+        </div>
 
         <!-- 主观题作答 -->
-        <div v-else class="quiz-options">
+        <div v-if="!isObj" class="quiz-options">
           <textarea v-if="!hasAnswer" ref="subjInput" v-model="subjective" class="textarea subj-input" rows="4"
             placeholder="输入你的答案..." @keydown="onSubjKeydown"></textarea>
           <div v-else class="subj-done">
@@ -49,6 +56,7 @@
           <span class="lg-item"><span class="lg-dot"></span>未答</span>
           <span class="lg-item"><span class="lg-dot ok"></span>答对</span>
           <span class="lg-item"><span class="lg-dot bad"></span>答错</span>
+          <span v-if="hasMultiInSet" class="lg-item"><span class="lg-dot partial"></span>部分正确</span>
         </div>
         <div v-if="as.questions && as.questions.length > 1" class="quiz-nav">
           <span v-if="dotWindow[0] > 0" class="dots-ellipsis">…</span>
@@ -64,6 +72,7 @@
         <div class="quiz-actions">
           <template v-if="!hasAnswer">
             <button v-if="!isObj" class="btn btn-primary" @click="submit">提交答案</button>
+            <button v-if="isMulti" class="btn btn-primary" @click="submitMultiDraft">确定</button>
             <button v-if="isObj" class="btn btn-danger" @click="quiz.markDontKnow">我不会</button>
           </template>
           <template v-else>
@@ -84,6 +93,7 @@
       <div v-if="as && as.questions.length" class="rp-content">
         <div class="report-grid">
           <div class="report-stat correct"><div class="num">{{ stats.objCorrect + stats.subjCount }}</div><div class="label">正确</div></div>
+          <div v-if="stats.partialCount > 0" class="report-stat partial"><div class="num">{{ stats.partialCount }}</div><div class="label">部分正确</div></div>
           <div class="report-stat wrong"><div class="num">{{ stats.wrongCount }}</div><div class="label">错误</div></div>
           <div class="report-stat rate"><div class="num">{{ rate }}%</div><div class="label">正确率</div></div>
           <div class="report-stat"><div class="num">{{ stats.answered }}/{{ stats.total }}</div><div class="label">进度</div></div>
@@ -106,8 +116,12 @@
             <span class="rv-text">第{{ qq.index + 1 }}题：<span v-html="renderMarkdown(qq.q.question)"></span></span>
           </div>
           <div v-if="qq.ans !== undefined" class="rv-detail">
-            <template v-if="isObjQ(qq.q)">
-              <span class="rv-ans" :class="qq.ci ? 'ok' : 'bad'">你的答案：{{ letter(qq.ans) }}. <span v-html="renderMarkdown(String(qq.q.options[qq.ans] ?? ''))"></span></span>
+            <template v-if="qq.q.type === 'multi'">
+              <span class="rv-ans" :class="answerClass(qq.result)">你的答案：{{ multiLetters(qq.ans) }}</span>
+              <span class="rv-ans ok">标准答案：{{ multiLetters(qq.q.answer) }}</span>
+            </template>
+            <template v-else-if="isObjQ(qq.q)">
+              <span class="rv-ans" :class="answerClass(qq.result)">你的答案：{{ letter(qq.ans) }}. <span v-html="renderMarkdown(String(qq.q.options[qq.ans] ?? ''))"></span></span>
               <span class="rv-ans ok">标准答案：{{ letter(qq.q.answer) }}. <span v-html="renderMarkdown(String(qq.q.options[qq.q.answer] ?? ''))"></span></span>
             </template>
             <template v-else>
@@ -133,7 +147,7 @@ import { useQuizStore } from '../stores/quiz'
 import { useDataStore } from '../stores/data'
 import { useUiStore } from '../stores/ui'
 import { useUserStore } from '../stores/user'
-import { renderMarkdown, isObjType, getCi } from '../services/utils'
+import { renderMarkdown, isObjType, getCi, getAnswerResult, correctIndices, normalizeIndexSet, indexLetters } from '../services/utils'
 import { readKeyboardShortcuts, hasShortcutModifier, shouldIgnoreQuizShortcut } from '../services/quizShortcuts'
 import Modal from '../components/ui/Modal.vue'
 import Icon from '../components/ui/Icon.vue'
@@ -147,7 +161,8 @@ const user = useUserStore()
 const subjective = ref('')
 const subjInput = ref(null)
 const wrongOnly = ref(false)
-const typeMap = { single: '单选题', judge: '判断题', term: '名词解释', short: '简答题' }
+const multiDraft = ref([])
+const typeMap = { single: '单选题', judge: '判断题', multi: '不定项选择题', term: '名词解释', short: '简答题' }
 
 const as = computed(() => quiz.activeSet)
 const q = computed(() => quiz.currentQuestion)
@@ -159,6 +174,9 @@ const idx = computed(() => {
 const hasAnswer = computed(() => quiz.hasAnswer)
 const currentAnswer = computed(() => quiz.currentAnswer)
 const isObj = computed(() => q.value && isObjType(q.value.type))
+const isMulti = computed(() => !!(q.value && q.value.type === 'multi'))
+const currentResult = computed(() => (q.value && hasAnswer.value ? getAnswerResult(q.value, currentAnswer.value) : null))
+const hasMultiInSet = computed(() => !!(as.value && as.value.questions && as.value.questions.some((qq) => qq && qq.type === 'multi')))
 const setName = computed(() => (as.value ? as.value.setName : ''))
 const quizFontSize = computed(() => (data.state.settings && data.state.settings.quizFontSize) || 17)
 const stats = computed(() => quiz.stats)
@@ -170,11 +188,17 @@ const shortcutHint = computed(() => {
   const keys = []
   if (!hasAnswer.value) {
     if (isObj.value) {
-      const n = Math.min(4, (q.value && q.value.options && q.value.options.length) || 0)
+      const n = Math.min(8, (q.value && q.value.options && q.value.options.length) || 0)
       if (n > 0) {
         const digits = n === 1 ? '1' : '1–' + n
         const letters = n === 1 ? 'A' : 'A–' + String.fromCharCode(64 + n)
-        keys.push(digits + ' / ' + letters + ' 选择答案')
+        if (isMulti.value) {
+          keys.push(digits + ' / ' + letters + ' 切换选项', 'Enter 确定提交')
+        } else {
+          keys.push(digits + ' / ' + letters + ' 选择答案')
+        }
+      } else if (isMulti.value) {
+        keys.push('Enter 确定提交')
       }
     } else {
       keys.push('Enter 提交答案', 'Shift+Enter 换行')
@@ -193,14 +217,78 @@ function letter(i) { return String.fromCharCode(65 + i) }
 
 function optionClass(i) {
   const cls = []
+  if (!q.value) return cls
   if (hasAnswer.value) {
-    if (i === currentAnswer.value) cls.push(currentAnswer.value === q.value.answer ? 'correct' : 'wrong')
-    else if (i === q.value.answer) cls.push('correct')
+    if (q.value.type === 'multi') {
+      const chosen = normalizeIndexSet(currentAnswer.value)
+      const correct = correctIndices(q.value)
+      if (chosen.includes(i) && correct.includes(i)) cls.push('correct')
+      else if (chosen.includes(i)) cls.push('wrong')
+      else if (correct.includes(i)) cls.push('missed')
+    } else {
+      if (i === currentAnswer.value) cls.push(currentAnswer.value === q.value.answer ? 'correct' : 'wrong')
+      else if (i === q.value.answer) cls.push('correct')
+    }
     cls.push('disabled')
+  } else if (q.value.type === 'multi') {
+    if (multiDraft.value.includes(i)) cls.push('selected')
   } else if (currentAnswer.value === i) {
     cls.push('selected')
   }
   return cls
+}
+
+function toggleMultiDraft(i) {
+  if (hasAnswer.value || !q.value || q.value.type !== 'multi') return
+  const n = (q.value.options || []).length
+  if (i < 0 || i >= n) return
+  const cur = multiDraft.value.slice()
+  const at = cur.indexOf(i)
+  if (at >= 0) cur.splice(at, 1)
+  else cur.push(i)
+  cur.sort((a, b) => a - b)
+  multiDraft.value = cur
+}
+
+function onOptionClick(i) {
+  if (hasAnswer.value) return
+  if (isMulti.value) toggleMultiDraft(i)
+  else quiz.selectOption(i)
+}
+
+function submitMultiDraft() {
+  if (!isMulti.value) return
+  if (multiDraft.value.length === 0) { ui.toast('请至少选择一个选项', 'err'); return }
+  if (quiz.confirmMultiAnswer(multiDraft.value)) multiDraft.value = []
+}
+
+function submitCurrent() {
+  if (isMulti.value) submitMultiDraft()
+  else submit()
+}
+
+function resultLabel(result) {
+  if (result === 'correct') return '回答正确'
+  if (result === 'partial') return '部分正确（少选）'
+  if (result === 'wrong') return '回答错误'
+  return ''
+}
+
+function selectionText(answer) {
+  const list = normalizeIndexSet(answer)
+  return list.length > 0 ? indexLetters(list) : '未选择'
+}
+
+function answerClass(result) {
+  if (result === 'correct') return 'ok'
+  if (result === 'partial') return 'partial'
+  if (result === 'wrong') return 'bad'
+  return ''
+}
+
+function multiLetters(answer) {
+  const list = normalizeIndexSet(answer)
+  return list.length > 0 ? indexLetters(list) : '未选择'
 }
 
 const wrongTags = computed(() => {
@@ -217,21 +305,25 @@ const reviewList = computed(() => {
   if (!as.value || !as.value.questions) return []
   return as.value.questions.map((qq, i) => {
     const ans = as.value.userAnswers && as.value.userAnswers[i]
-    const ci = ans !== undefined && ans !== -1 && ans !== null ? getCi(qq, ans) : null
-    return { q: qq, index: i, ans, ci }
+    const result = ans !== undefined && ans !== -1 && ans !== null ? getAnswerResult(qq, ans) : null
+    return { q: qq, index: i, ans, result }
   }).filter((item) => {
-    if (wrongOnly.value) return item.ci === false
+    if (wrongOnly.value) return item.result === 'wrong' || item.result === 'partial'
     return true
   })
 })
 function reviewClass(item) {
   if (item.ans === undefined || item.ans === -1 || item.ans === null) return ''
-  return item.ci === false ? 'is-wrong' : (item.ci === true ? 'is-correct' : '')
+  if (item.result === 'wrong') return 'is-wrong'
+  if (item.result === 'correct') return 'is-correct'
+  if (item.result === 'partial') return 'is-partial'
+  return ''
 }
 function reviewIconClass(item) {
   if (item.ans === undefined || item.ans === -1 || item.ans === null) return 'pending'
-  if (item.ci === true) return 'ok'
-  if (item.ci === false) return 'bad'
+  if (item.result === 'correct') return 'ok'
+  if (item.result === 'partial') return 'partial'
+  if (item.result === 'wrong') return 'bad'
   return 'subj'
 }
 function isObjQ(qq) { return isObjType(qq.type) }
@@ -252,7 +344,10 @@ function dotClass(i) {
   const ua = as.value.userAnswers
   const qs = as.value.questions
   if (ua && qs && ua[i] !== undefined && ua[i] !== null) {
-    cls.push(getCi(qs[i], ua[i]) ? 'answered' : 'wrong')
+    const result = getAnswerResult(qs[i], ua[i])
+    if (result === 'correct') cls.push('answered')
+    else if (result === 'partial') cls.push('partial')
+    else cls.push('wrong')
   }
   return cls
 }
@@ -309,12 +404,12 @@ function shareSet() {
 }
 
 watch(() => quiz.session.view, (v) => {
-  if (v === 'quiz') { subjective.value = ''; wrongOnly.value = false }
+  if (v === 'quiz') { subjective.value = ''; wrongOnly.value = false; multiDraft.value = [] }
 })
 
 // 修复：主观题答案复用 — 切换题目时清空输入框，防止上一题答案带入下一题
 // （已答题由 hasAnswer 分支显示历史答案，不受影响）
-watch(idx, () => { subjective.value = '' })
+watch(idx, () => { subjective.value = ''; multiDraft.value = [] })
 
 // 主观题自动聚焦：进入名词解释/简答题且未作答时，光标自动落入输入框并闪烁，
 // 用户可直接全键盘操作（答题→回车提交→下一题自动聚焦），省去一次鼠标点击
@@ -344,8 +439,13 @@ function onKeydown(e) {
   if (shouldIgnoreQuizShortcut(e, data.state.settings, target)) return
   // v3.36：IME 组合期（中文输入法候选/拼音）不响应方向键与回车快捷键
   if (e.isComposing || e.keyCode === 229) return
-  // Enter 在按钮/链接上应只激活该控件，避免按钮动作与全局“提交/下一题”双触发
-  if (e.key === 'Enter' && target && typeof target.closest === 'function' && target.closest('button, a, [role="button"]')) return
+  // Enter 在弹窗内按钮/链接上应只激活该控件，避免按钮动作与全局“提交/下一题”双触发。
+  // 注意不能因此忽略弹窗外（例如被遮住的“开始答题”）的焦点：答题弹窗打开后焦点仍可能
+  // 留在背景按钮上，那样用户选完选项按 Enter 会完全没反应。只对当前 dialog 内的控件让路。
+  if (e.key === 'Enter' && target && typeof target.closest === 'function') {
+    const control = target.closest('button, a, [role="button"]')
+    if (control && control.closest('[role="dialog"]')) return
+  }
   const s = as.value
   if (!s) return
   const qq = q.value
@@ -359,26 +459,30 @@ function onKeydown(e) {
     if (idx.value > 0) quiz.goToQuestion(idx.value - 1)
   } else if (e.key === 'Enter') {
     e.preventDefault()
-    if (!has) submit()
+    if (!has) submitCurrent()
     else if (idx.value >= s.questions.length - 1) quiz.endExam()
     else quiz.nextQuestion()
   }
   if (!has && isObj.value) {
-    const numKeys = { '1': 0, '2': 1, '3': 2, '4': 3 }
-    const letterKeys = { 'a': 0, 'b': 1, 'c': 2, 'd': 3 }
-    const k = e.key.toLowerCase()
-    if (e.key in numKeys && numKeys[e.key] < (qq.options ? qq.options.length : 0)) {
+    const optionCount = qq.options ? qq.options.length : 0
+    let optionIdx = -1
+    if (/^[1-8]$/.test(e.key)) optionIdx = Number(e.key) - 1
+    else if (/^[a-hA-H]$/.test(e.key)) optionIdx = e.key.toLowerCase().charCodeAt(0) - 97
+    if (optionIdx >= 0 && optionIdx < optionCount) {
       e.preventDefault()
-      quiz.selectOption(numKeys[e.key])
-    } else if (k in letterKeys && letterKeys[k] < (qq.options ? qq.options.length : 0)) {
-      e.preventDefault()
-      quiz.selectOption(letterKeys[k])
+      if (isMulti.value) toggleMultiDraft(optionIdx)
+      else quiz.selectOption(optionIdx)
     }
   }
 }
 watch(() => quiz.session.modalOpen, (open) => {
-  if (open) window.addEventListener('keydown', onKeydown)
-  else window.removeEventListener('keydown', onKeydown)
+  if (open) {
+    multiDraft.value = []
+    window.addEventListener('keydown', onKeydown)
+  } else {
+    multiDraft.value = []
+    window.removeEventListener('keydown', onKeydown)
+  }
 })
 </script>
 
@@ -406,7 +510,15 @@ watch(() => quiz.session.modalOpen, (open) => {
 .quiz-option.selected { border-color: var(--color-primary); background: var(--color-primary-light); }
 .quiz-option.correct { border-color: var(--color-success); background: var(--color-success-light); box-shadow: inset 0 0 0 1px var(--color-success); }
 .quiz-option.wrong { border-color: var(--color-danger); background: var(--color-danger-light); box-shadow: inset 0 0 0 1px var(--color-danger); }
+.quiz-option.missed { border-color: var(--color-success); border-style: dashed; background: var(--color-success-light); }
 .quiz-option.disabled { cursor: default; }
+.quiz-options.multi .opt-letter { border-radius: 6px; }
+.quiz-multi-hint { margin: -8px 0 var(--space-md); font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.6; }
+.quiz-result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 var(--space-md); padding: 10px 14px; border-radius: var(--radius-md); font-size: var(--fs-sm); }
+.quiz-result.correct { background: var(--color-success-light); color: var(--color-success); }
+.quiz-result.partial { background: var(--color-warning-light); color: var(--color-warning); }
+.quiz-result.wrong { background: var(--color-danger-light); color: var(--color-danger); }
+.quiz-result span { color: var(--text-secondary); }
 .opt-letter {
   width: 24px; height: 24px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
@@ -436,6 +548,7 @@ watch(() => quiz.session.modalOpen, (open) => {
 .lg-dot.current { background: var(--color-primary); border-color: var(--color-primary); }
 .lg-dot.ok { background: var(--color-success); border-color: var(--color-success); }
 .lg-dot.bad { background: var(--color-danger); border-color: var(--color-danger); }
+.lg-dot.partial { background: var(--color-warning); border-color: var(--color-warning); }
 .quiz-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: var(--space-sm) 0 var(--space-md); align-items: center; }
 .dots-ellipsis { color: var(--text-muted); font-size: var(--fs-xs); padding: 0 2px; }
 .dot {
@@ -451,6 +564,7 @@ watch(() => quiz.session.modalOpen, (open) => {
 .dot.current { background: var(--color-primary); border-color: var(--color-primary); color: #fff; font-weight: 600; }
 .dot.answered { border-color: var(--color-success); color: var(--color-success); }
 .dot.wrong { border-color: var(--color-danger); color: var(--color-danger); }
+.dot.partial { border-color: var(--color-warning); color: var(--color-warning); }
 /* v3.36：答题任务操作栏贴底（sticky 于弹窗滚动容器）——长题/长解析时按钮始终可见；
    负外边距抵消弹窗内边距形成通栏，safe-area 兜底 iPhone 底部 */
 .quiz-actions {
@@ -472,11 +586,12 @@ watch(() => quiz.session.modalOpen, (open) => {
 .report-shell { display: flex; flex-direction: column; }
 .rp-title { margin-bottom: var(--space-md); }
 .rp-content { flex: 1; }
-.report-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-sm); margin-bottom: var(--space-md); }
+.report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: var(--space-sm); margin-bottom: var(--space-md); }
 .report-stat { background: var(--surface-hover); border-radius: var(--radius-md); padding: var(--space-md); text-align: center; }
 .report-stat .num { font-size: var(--fs-xl); font-weight: 700; }
 .report-stat .label { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: 2px; }
 .report-stat.correct .num { color: var(--color-success); }
+.report-stat.partial .num { color: var(--color-warning); }
 .report-stat.wrong .num { color: var(--color-danger); }
 .report-stat.rate .num { color: var(--color-primary); }
 .wrong-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: var(--space-md); }
@@ -489,6 +604,7 @@ watch(() => quiz.session.modalOpen, (open) => {
 .review-item { border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: var(--space-md); margin-bottom: var(--space-sm); }
 .review-item.is-wrong { border-color: var(--color-danger-light); background: var(--color-danger-light); }
 .review-item.is-correct { border-color: var(--color-success-light); background: var(--color-success-light); }
+.review-item.is-partial { border-color: var(--color-warning-light); background: var(--color-warning-light); }
 .rv-q { display: flex; align-items: flex-start; gap: 6px; font-size: var(--fs-base); line-height: 1.6; }
 .rv-icon {
   flex-shrink: 0;
@@ -499,11 +615,13 @@ watch(() => quiz.session.modalOpen, (open) => {
   background: var(--text-faint);
 }
 .rv-icon.ok { background: var(--color-success); }
+.rv-icon.partial { background: var(--color-warning); }
 .rv-icon.bad { background: var(--color-danger); }
 .rv-icon.subj { background: var(--color-primary); }
 .rv-type { flex-shrink: 0; font-size: var(--fs-xs); background: var(--surface-hover); padding: 1px 8px; border-radius: var(--radius-sm); color: var(--text-secondary); }
 .rv-detail { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: var(--fs-sm); }
 .rv-ans.ok { color: var(--color-success); }
+.rv-ans.partial { color: var(--color-warning); }
 .rv-ans.bad { color: var(--color-danger); }
 .rv-subj { color: var(--text-secondary); }
 .rv-exp { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.6; }

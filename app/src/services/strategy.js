@@ -3,6 +3,7 @@
 // UI 层（滑杆/数量选择器/标签拖拽）以 Vue 组件绑定到 strategy 对象。
 // ============================================================
 import { getChStrategy } from './persistence'
+import { normalizeMultiSettings } from './questionSettings'
 
 export const TAG_CATS = ['error', 'review', 'new']
 
@@ -143,18 +144,22 @@ export function generatePromptText(state, chId) {
   if (!s) return ''
   const single = s.typeCounts.single || 0
   const judge = s.typeCounts.judge || 0
+  const multi = s.typeCounts.multi || 0
   const term = s.typeCounts.term || 0
   const short = s.typeCounts.short || 0
+  const totalQ = single + judge + multi + term + short
+  if (totalQ === 0) return ''
   const errPct = s.errPct || 0
   const reviewPct = s.reviewPct || 0
+  const multiSettings = normalizeMultiSettings(state.settings && state.settings.multiChoice)
 
   const parts = []
   if (single > 0) parts.push(single + ' 道单选题')
   if (judge > 0) parts.push(judge + ' 道判断题')
+  if (multi > 0) parts.push(multi + ' 道不定项选择题')
   if (term > 0) parts.push(term + ' 道名词解释题')
   if (short > 0) parts.push(short + ' 道简答题')
-  const qStr = parts.join('，') || '请自行决定题型与数量'
-  const totalQ = single + judge + term + short
+  const qStr = parts.join('，')
   const allocation = computeStrategyTargets(totalQ, errPct, reviewPct, s.errorTags, s.reviewTags)
   const errTarget = allocation.error
   const reviewTarget = allocation.review
@@ -186,8 +191,37 @@ export function generatePromptText(state, chId) {
   base += '2. 内容来源：必须严格基于提供的资料，不得编造资料中不存在的事实。\n'
   base += '3. 避免重复：同一知识点不得输出与资料示例或此前已出题目雷同的题，请变换问法、场景或数值（变式题）。\n'
   base += '4. 格式要求：只输出纯文本的 JSON 数组。含有数学符号、上下标、分式、根号、积分、求和等内容的题目，必须使用 $...$ 包裹行内公式（如 $E=mc^2$、$x_1$），使用 $$...$$ 包裹独立公式块（如 $$\\sum_{i=1}^{n} x_i$$）。\n'
-  base += '5. JSON 字段结构：所有题目必须包含 id, type("single"/"judge"/"term"/"short"), tag(知识点标签), question, explanation, strategy("error"/"review"/"new")。\n'
-  base += '   单选增加 options(数组), answer(索引 0-3)；判断增加 options(["正确","错误"]), answer(0或1)；名词解释和简答不需要 options 和 answer。\n'
+  const activeTypes = []
+  if (single > 0) activeTypes.push('single')
+  if (judge > 0) activeTypes.push('judge')
+  if (multi > 0) activeTypes.push('multi')
+  if (term > 0) activeTypes.push('term')
+  if (short > 0) activeTypes.push('short')
+  base += '5. JSON 字段结构：所有题目必须包含 id, type("' + activeTypes.join('/') + '"), tag(知识点标签), question, explanation, strategy("error"/"review"/"new")' +
+    (single + judge + multi > 0 ? '；客观题另含 options 与 answer' : '') + '。\n'
+  if (single > 0) base += '   - 单选题(single)：options 为 4 个选项的数组，answer 为 0-3 的整数索引。\n'
+  if (judge > 0) base += '   - 判断题(judge)：options 为 ["正确","错误"]，answer 为 0 或 1。\n'
+  if (multi > 0) {
+    const minCorrect = multiSettings.allowSingleCorrect ? 1 : 2
+    const maxCorrect = multiSettings.allowAllCorrect ? multiSettings.optionCount : multiSettings.optionCount - 1
+    const range = minCorrect === maxCorrect ? String(minCorrect) : (minCorrect + '~' + maxCorrect)
+    base += '   - 不定项选择题(multi)：options 必须恰好 ' + multiSettings.optionCount + ' 个选项；answer 必须是从 0 开始的升序去重整数下标数组，' +
+      '正确项数量为 ' + range + ' 个' +
+      (!multiSettings.allowSingleCorrect ? '（不能只有 1 个正确项）' : '') +
+      (!multiSettings.allowAllCorrect ? '（不能所有选项都正确）' : '') + '。\n'
+    const exampleAnswer = []
+    const exampleCount = Math.max(minCorrect, Math.min(maxCorrect, 2))
+    for (let i = 0; i < exampleCount; i++) exampleAnswer.push(i)
+    const exampleOptions = []
+    for (let i = 0; i < multiSettings.optionCount; i++) exampleOptions.push('选项' + (i + 1))
+    base += '     示例：' + JSON.stringify({ type: 'multi', question: '根据资料，下列说法正确的有哪些？', options: exampleOptions, answer: exampleAnswer, tag: '示例知识点', strategy: 'new', explanation: '正确项为 ' + exampleAnswer.map((i) => String.fromCharCode(65 + i)).join('、') + '。' }) + '\n'
+  }
+  if (term > 0) base += '   - 名词解释(term)：不需要 options 和 answer。\n'
+  if (short > 0) base += '   - 简答题(short)：不需要 options 和 answer。\n'
+  base += '   未列出的题型不要生成。输出顺序：' + activeTypes.map((t) => ({ single: '单选题', judge: '判断题', multi: '不定项选择题', term: '名词解释', short: '简答题' })[t]).join('→') + '。\n'
+  if (multi > 0) {
+    base += '   不定项选择题的 answer 只能是一个 JSON 数组（如 [0,2]），不要写成 "AC"、单个整数或布尔值。\n'
+  }
   base += '6. 出题策略分配（数量已按当前标签实际情况换算，请严格遵循）：\n'
   if (allocation.errMerged) {
     base += '   - 当前没有错题标签 → 错题回顾的配额已并入下方"新考点探索"，无需再出 strategy="error" 的题。\n'

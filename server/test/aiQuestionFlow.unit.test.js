@@ -1,6 +1,6 @@
 'use strict';
 
-const { buildQuestionContext, DEFAULT_SYSTEM_PROMPT } = require('../src/services/aiQuestionContext');
+const { buildQuestionContext, buildDefaultSystemPrompt } = require('../src/services/aiQuestionContext');
 const { parseQuestionArray, buildCallOptions } = require('../src/services/aiQuestionRequest');
 const { responseFormatFor } = require('../src/lib/aiResponseFormat');
 
@@ -12,9 +12,13 @@ describe('AI 出题共享上下文与请求层', () => {
       textContent: '资料',
       typeCounts: { single: 1, judge: 0, term: 0, short: 0 },
     });
-    expect(normal.systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT);
+    expect(normal.systemPrompt).toBe(buildDefaultSystemPrompt({ single: 1, judge: 0, multi: 0, term: 0, short: 0 }));
     expect(normal.systemPrompt).toContain('只输出纯JSON数组');
     expect(normal.systemPrompt).toContain('\\sum');
+    expect(normal.systemPrompt).not.toContain('判断题(judge)');
+    expect(normal.systemPrompt).not.toContain('不定项选择题(multi)');
+    expect(normal.systemPrompt).not.toContain('名词解释(term)');
+    expect(normal.systemPrompt).not.toContain('简答题(short)');
 
     const deepseek = await buildQuestionContext({
       userId: 1,
@@ -25,6 +29,24 @@ describe('AI 出题共享上下文与请求层', () => {
     });
     expect(deepseek.systemPrompt).toContain('{"questions": [...]}');
   });
+
+  it('不定项提示词遵循选项数/正确项设置；题量为 0 时整段不出现', () => {
+    const prompt = buildDefaultSystemPrompt(
+      { single: 0, judge: 0, multi: 2, term: 0, short: 0 },
+      { multi: { optionCount: 6, allowSingleCorrect: false, allowAllCorrect: false } }
+    );
+    expect(prompt).toContain('options必须恰好6个选项');
+    expect(prompt).toContain('2~5个正确项下标');
+    expect(prompt).toContain('不能只有一个正确项');
+    expect(prompt).toContain('不能所有选项都正确');
+    expect(prompt).toContain('只生成以下题型，未列出的题型不要生成：multi');
+    expect(prompt).not.toContain('单选题(single)');
+    expect(prompt).not.toContain('判断题(judge)');
+
+    const noMulti = buildDefaultSystemPrompt({ single: 1, judge: 0, multi: 0, term: 0, short: 0 });
+    expect(noMulti).not.toContain('不定项');
+    expect(noMulti).not.toContain('multi');
+  })
 
   it('只有图片没有文本时使用图片提示，并组装多模态 user content', async () => {
     const image = 'data:image/png;base64,AAAA';

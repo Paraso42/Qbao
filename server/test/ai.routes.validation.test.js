@@ -32,6 +32,32 @@ describe('AI 路由参数与 Provider 校验', () => {
     expect(res.status).toBe(422);
   });
 
+  it('全部题型题量都为 0 → 422（不能生成空题单）', async () => {
+    const res = await request(app)
+      .post('/api/v1/ai/generate')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ textContent: '资料', typeCounts: { single: 0, judge: 0, multi: 0, term: 0, short: 0 } });
+
+    expect(res.status).toBe(422);
+    expect(res.body.error).toContain('不能全部为 0');
+  });
+
+  it('multi 题量与选项设置进入参数校验；越界选项数被拒绝', async () => {
+    const ok = await request(app)
+      .post('/api/v1/ai/generate')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ textContent: '资料', typeCounts: { multi: 1 }, questionSettings: { multi: { optionCount: 8, partialCredit: true, allowSingleCorrect: false, allowAllCorrect: false } } });
+    // 通过参数校验后因缺少 AI Key 仍在 422，但错误应是 Key 而不是题型字段
+    expect(ok.status).toBe(422);
+    expect(ok.body.error).toContain('AI API Key');
+
+    const bad = await request(app)
+      .post('/api/v1/ai/generate')
+      .set('Authorization', 'Bearer ' + token)
+      .send({ textContent: '资料', typeCounts: { multi: 1 }, questionSettings: { multi: { optionCount: 9 } } });
+    expect(bad.status).toBe(422);
+  });
+
   it('缺少 AI API Key → 422（应用配置错误，不触发 Qbao 登录态失效）', async () => {
     const res = await request(app)
       .post('/api/v1/ai/generate')

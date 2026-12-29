@@ -70,7 +70,7 @@ describe('aiQuestionFinalizer 数量保障 (round6)', () => {
     expect(out.selfCheck.performed).toBe(true);
     expect(out.topUp.performed).toBe(true);
     expect(out.topUp.attempts).toBeGreaterThanOrEqual(1);
-    expect(out.typeShortfall).toEqual({ single: 0, judge: 0, term: 0, short: 0 });
+    expect(out.typeShortfall).toEqual({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
     expect(out.warnings.some((w) => w.indexOf('题型配额未完全满足') >= 0)).toBe(false);
     // 补出的题目确实并入
     expect(out.questions.some((x) => x.question === '补出的单选')).toBe(true);
@@ -100,7 +100,7 @@ describe('aiQuestionFinalizer 数量保障 (round6)', () => {
     }));
 
     expect(out.questions).toHaveLength(15);
-    expect(out.typeShortfall).toEqual({ single: 0, judge: 0, term: 0, short: 0 });
+    expect(out.typeShortfall).toEqual({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
     expect(out.questions.some((x) => x.question === '补出的名词解释')).toBe(true);
   });
 
@@ -115,7 +115,7 @@ describe('aiQuestionFinalizer 数量保障 (round6)', () => {
     expect(out.validation.validCount).toBe(2);
     expect(out.validation.questions).toHaveLength(2);
     expect(out.validation.invalidCount).toBe(0);
-    expect(out.typeShortfall).toEqual({ single: 0, judge: 0, term: 0, short: 0 });
+    expect(out.typeShortfall).toEqual({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
   });
 
   it('补出的不合格题会在最终收口被剔除，并如实报告缺口', async () => {

@@ -64,15 +64,15 @@
               <div v-if="m.q && m.q.tag" class="chat-quiz-share-tag"><Icon name="tag" :size="11" /> {{ m.q.tag }}</div>
               <div v-if="m.q" class="chat-quiz-share-question" v-html="renderMarkdown(m.q.question || '')"></div>
 
-              <!-- 已作答结果（单选/判断） -->
-              <div v-if="m.result && m.result.answered && m.q && (m.q.type === 'single' || m.q.type === 'judge')" class="chat-quiz-result" :class="m.result.correct ? 'correct' : 'wrong'">
-                <div class="chat-quiz-result-head"><Icon :name="m.result.correct ? 'check' : 'x'" :size="13" /> {{ m.result.correct ? '回答正确！' : '回答错误' }}</div>
+              <!-- 已作答结果（单选/判断/不定项） -->
+              <div v-if="m.result && m.result.answered && m.q && (m.q.type === 'single' || m.q.type === 'judge' || m.q.type === 'multi')" class="chat-quiz-result" :class="quizResultState(m)">
+                <div class="chat-quiz-result-head"><Icon :name="quizResultIcon(m)" :size="13" /> {{ quizResultLabel(m) }}</div>
                 <div class="chat-quiz-result-opts">
                   <div v-for="(opt, oi) in (m.q.options || [])" :key="oi" class="chat-quiz-result-opt" :class="resultOptionClass(m, oi)" v-html="resultLabels[oi] + '. ' + renderMarkdown(opt)"></div>
                 </div>
                 <div class="chat-quiz-result-answers">
                   <div class="answer-line">
-                    <span :class="m.result.correct ? 'mark-ok' : 'mark-bad'">{{ m.result.correct ? '✓' : '✗' }}</span>
+                    <span :class="quizResultState(m) === 'correct' ? 'mark-ok' : (quizResultState(m) === 'partial' ? 'mark-partial' : 'mark-bad')">{{ quizResultState(m) === 'correct' ? '✓' : (quizResultState(m) === 'partial' ? '!' : '✗') }}</span>
                     <b>你的答案：</b><span v-html="yourAnswerHtml(m)"></span>
                   </div>
                   <div class="answer-line">
@@ -97,6 +97,20 @@
                 <div v-else-if="m.q && m.q.type === 'judge'" class="chat-quiz-answer-judge">
                   <button class="chat-quiz-option-btn" :disabled="submitting[m.id]" @click="answerOption(m, 0)"><Icon name="check" :size="12" /> 正确</button>
                   <button class="chat-quiz-option-btn" :disabled="submitting[m.id]" @click="answerOption(m, 1)"><Icon name="x" :size="12" /> 错误</button>
+                </div>
+                <div v-else-if="m.q && m.q.type === 'multi' && (m.q.options || []).length > 0" class="chat-quiz-answer-multi">
+                  <div class="chat-quiz-answer-opts">
+                    <button
+                      v-for="(opt, oi) in m.q.options"
+                      :key="oi"
+                      class="chat-quiz-option-btn"
+                      :class="{ selected: isChatMultiSelected(m, oi) }"
+                      :disabled="submitting[m.id]"
+                      @click="toggleChatMulti(m, oi)"
+                      v-html="resultLabels[oi] + '. ' + renderMarkdown(opt)"
+                    ></button>
+                  </div>
+                  <button class="chat-quiz-submit-btn chat-quiz-multi-submit" :disabled="submitting[m.id] || !chatMultiCount(m)" @click="answerMulti(m)">确定</button>
                 </div>
                 <div v-else class="chat-quiz-answer-text">
                   <input v-model="textAnswers[m.id]" type="text" class="chat-quiz-text-input" placeholder="输入答案..." />
@@ -153,9 +167,10 @@ const previewUrl = ref(null)
 const failedImgs = ref({})
 const textAnswers = reactive({})
 const submitting = reactive({})
+const multiDrafts = reactive({})
 
-const resultLabels = ['A', 'B', 'C', 'D', 'E', 'F']
-const typeMap = { single: '单选题', judge: '判断题', term: '名词解释', short: '简答题' }
+const resultLabels = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+const typeMap = { single: '单选题', judge: '判断题', multi: '不定项选择题', term: '名词解释', short: '简答题' }
 
 function quizQuestion(msg) {
   const qd = msg.quiz_data || {}
@@ -300,12 +315,29 @@ function openFile(url) {
   if (url) window.open(resolveMediaUrl(url), '_blank')
 }
 
+function quizResultState(m) {
+  const r = quizResult(m)
+  if (!r) return ''
+  if (r.answerResult) return r.answerResult
+  return r.correct ? 'correct' : 'wrong'
+}
+function quizResultLabel(m) {
+  const s = quizResultState(m)
+  return s === 'partial' ? '部分正确' : (s === 'correct' ? '回答正确！' : '回答错误')
+}
+function quizResultIcon(m) {
+  const s = quizResultState(m)
+  return s === 'correct' ? 'check' : (s === 'partial' ? 'info' : 'x')
+}
+
 function resultOptionClass(m, oi) {
   const r = quizResult(m)
   if (!r) return 'opt-muted'
-  if (r.chosenAnswerIdx === oi && r.correctAnswerIdx === oi) return 'opt-correct'
-  if (r.chosenAnswerIdx === oi) return 'opt-wrong'
-  if (r.correctAnswerIdx === oi) return 'opt-correct'
+  const chosen = Array.isArray(r.chosenAnswerIdx) ? r.chosenAnswerIdx : (r.chosenAnswerIdx >= 0 ? [r.chosenAnswerIdx] : [])
+  const correct = Array.isArray(r.correctAnswerIdx) ? r.correctAnswerIdx : (r.correctAnswerIdx >= 0 ? [r.correctAnswerIdx] : [])
+  if (chosen.includes(oi) && correct.includes(oi)) return 'opt-correct'
+  if (chosen.includes(oi)) return 'opt-wrong'
+  if (correct.includes(oi)) return 'opt-correct'
   return 'opt-muted'
 }
 
@@ -317,13 +349,38 @@ function correctOptLabel(r) {
 }
 function yourAnswerHtml(m) {
   const r = m.result
+  if (Array.isArray(r.chosenAnswerIdx)) return renderMarkdown(r.chosenAnswerText || r.chosenAnswer || '未选择')
   const label = yourOptLabel(r)
   return (label ? label + '. ' : '') + renderMarkdown(r.chosenAnswerText || r.chosenAnswer || '')
 }
 function standardAnswerHtml(m) {
   const r = m.result
+  if (Array.isArray(r.correctAnswerIdx)) return renderMarkdown(r.correctAnswerText || '')
   const label = correctOptLabel(r)
   return (label ? label + '. ' : '') + renderMarkdown(r.correctAnswerText || '')
+}
+
+function isChatMultiSelected(m, oi) {
+  return (multiDrafts[m.id] || []).includes(oi)
+}
+function chatMultiCount(m) {
+  return (multiDrafts[m.id] || []).length
+}
+function toggleChatMulti(m, oi) {
+  if (submitting[m.id]) return
+  const cur = Array.isArray(multiDrafts[m.id]) ? multiDrafts[m.id].slice() : []
+  const pos = cur.indexOf(oi)
+  if (pos >= 0) cur.splice(pos, 1)
+  else cur.push(oi)
+  multiDrafts[m.id] = cur.sort((a, b) => a - b)
+}
+async function answerMulti(m) {
+  if (submitting[m.id]) return
+  const selected = multiDrafts[m.id] || []
+  if (selected.length === 0) return
+  submitting[m.id] = true
+  try { await store.answerSharedQuiz(m.id, selected) }
+  finally { submitting[m.id] = false }
 }
 
 async function answerOption(m, oi) {
@@ -544,6 +601,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', measureView) })
   border-radius: var(--radius-md);
 }
 .chat-quiz-result.correct { background: var(--color-success-light); border: 1px solid var(--color-success); }
+.chat-quiz-result.partial { background: var(--color-warning-light); border: 1px solid var(--color-warning); }
 .chat-quiz-result.wrong { background: var(--color-danger-light); border: 1px solid var(--color-danger); }
 .chat-quiz-result-head { font-size: var(--fs-sm); font-weight: 600; margin-bottom: 8px; display: flex; align-items: center; gap: 5px; }
 .chat-quiz-result-opts { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
@@ -554,6 +612,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', measureView) })
 .chat-quiz-result-answers { font-size: 11px; margin-top: 4px; }
 .answer-line { margin-bottom: 3px; }
 .mark-ok { color: var(--color-success); }
+.mark-partial { color: var(--color-warning); }
 .mark-bad { color: var(--color-danger); }
 .chat-quiz-result-meta { font-size: 10px; color: var(--text-muted); margin-top: 6px; }
 .chat-quiz-result-explain {
@@ -590,7 +649,10 @@ onBeforeUnmount(() => { window.removeEventListener('resize', measureView) })
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 .chat-quiz-option-btn:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--color-primary); }
+.chat-quiz-option-btn.selected { border-color: var(--color-primary); background: var(--color-primary-light); color: var(--color-primary); }
 .chat-quiz-option-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.chat-quiz-answer-multi { display: flex; flex-direction: column; gap: 6px; }
+.chat-quiz-multi-submit { align-self: flex-start; min-width: 80px; }
 .chat-quiz-text-input {
   flex: 1;
   padding: 6px 10px;

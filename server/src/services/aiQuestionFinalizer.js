@@ -14,29 +14,30 @@ const { validateQuestionSet } = require('./aiQuestionValidator');
 const { runAiSelfCheck } = require('./aiSelfCheck');
 const { responseFormatFor } = require('../lib/aiResponseFormat');
 const { buildAiMessages } = require('../lib/aiImages');
-const { DEFAULT_SYSTEM_PROMPT, DEEPSEEK_JSON_HINT } = require('./aiQuestionContext');
+const { DEEPSEEK_JSON_HINT, buildDefaultSystemPrompt } = require('./aiQuestionContext');
+const { QUESTION_TYPE_ORDER, TYPE_LABELS } = require('../lib/aiQuestionSettings');
 
 const TOPUP_MAX_ATTEMPTS = 2;
 
 function hasShortfall(s) {
-  return !!(s && (s.single > 0 || s.judge > 0 || s.term > 0 || s.short > 0));
+  return QUESTION_TYPE_ORDER.some((t) => !!(s && s[t] > 0));
 }
 
 function shortfallLabels(s) {
-  const labels = [['single', '单选题'], ['judge', '判断题'], ['term', '名词解释'], ['short', '简答题']];
-  return labels
-    .filter(([t]) => (s && s[t] > 0))
-    .map(([t, label]) => label + ' ' + s[t] + ' 道');
+  return QUESTION_TYPE_ORDER
+    .filter((t) => (s && s[t] > 0))
+    .map((t) => TYPE_LABELS[t] + ' ' + s[t] + ' 道');
 }
 
 // 缺什么补什么：只要求缺失题型数量，并附已生成题目清单避免重复。
-async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText, questions, typeCounts, shortfall, signal, reasoning, images }) {
+// 补题提示词只描述仍缺的题型，题型不点名已经出够的题，避免模型继续生成旧题型。
+async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText, questions, typeCounts, shortfall, signal, reasoning, images, questionSettings }) {
   const missing = shortfallLabels(shortfall);
   if (missing.length === 0) return { questions, shortfall, attempts: 0 };
 
   if (signal && signal.aborted) return { questions, shortfall, attempts: 0 };
 
-  const totalMissing = (shortfall.single || 0) + (shortfall.judge || 0) + (shortfall.term || 0) + (shortfall.short || 0);
+  const totalMissing = QUESTION_TYPE_ORDER.reduce((sum, t) => sum + (shortfall[t] || 0), 0);
   const opts = {
     temperature: 0.7,
     max_tokens: Math.min(
@@ -53,7 +54,7 @@ async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText
   let remain = { ...shortfall };
   let attempts = 0;
   const usesJsonObject = !!(format && format.type === 'json_object');
-  const systemPrompt = DEFAULT_SYSTEM_PROMPT + (usesJsonObject ? DEEPSEEK_JSON_HINT : '');
+  const systemPrompt = buildDefaultSystemPrompt(shortfall, questionSettings) + (usesJsonObject ? DEEPSEEK_JSON_HINT : '');
   const outputInstruction = usesJsonObject
     ? '只输出符合系统提示的 JSON 对象，不要包含代码块标记或解释。'
     : '只输出纯JSON数组，不要包含代码块标记或解释。';
@@ -84,7 +85,7 @@ async function topUpShortfall({ provider, apiKey, model, modelConfig, sourceText
       if (jsonMatch) cleaned = jsonMatch[0];
       let parsed = [];
       try {
-        parsed = normalizeQuestions(JSON.parse(cleaned));
+        parsed = validateQuestionSet(normalizeQuestions(JSON.parse(cleaned)), questionSettings).questions;
       } catch (e) {
         parsed = [];
       }
@@ -120,15 +121,16 @@ async function finalizeAiQuestions({
   sourceText,
   rawQuestions,
   typeCounts,
+  questionSettings,
   signal, // 可选：外部 AbortSignal（取消任务/断连中止时用于中止补题请求）
   reasoning, // 可选：ChatECNU 思考模式参数（thinking/reasoning_effort）
   images, // 可选：图像输入（data URL / http(s) 链接数组）
 }) {
-  const baseValidation = validateQuestionSet(normalizeQuestions(rawQuestions));
+  const baseValidation = validateQuestionSet(normalizeQuestions(rawQuestions), questionSettings);
   const baseWarnings = baseValidation.warnings.slice();
   let questions = baseValidation.questions;
   const selfCheckResult = { performed: false };
-  const topUpInfo = { performed: false, attempts: 0, remainingShortfall: { single: 0, judge: 0, term: 0, short: 0 } };
+  const topUpInfo = { performed: false, attempts: 0, remainingShortfall: { single: 0, judge: 0, multi: 0, term: 0, short: 0 } };
 
   // 1) 按配额收口；存在缺口且可用补题能力 → 补题合并
   let quota = applyTypeQuota(questions, typeCounts);
@@ -145,6 +147,7 @@ async function finalizeAiQuestions({
       signal,
       reasoning,
       images,
+      questionSettings,
     });
     topUpInfo.performed = true;
     topUpInfo.attempts = topUp.attempts;
@@ -167,6 +170,7 @@ async function finalizeAiQuestions({
         questions,
         reasoning,
         images,
+        questionSettings,
       });
 
       if (result.questions.length > 0) {
@@ -217,6 +221,7 @@ async function finalizeAiQuestions({
       signal,
       reasoning,
       images,
+      questionSettings,
     });
     topUpInfo.performed = true;
     topUpInfo.attempts += topUp2.attempts;
@@ -229,10 +234,10 @@ async function finalizeAiQuestions({
   // 补题/自检后的题目也必须硬校验：去掉不合格题，再按题型配额收口。
   // validation 必须描述最终题目，而不是最初的 baseValidation（否则 validCount
   // 会停在补题前的数字，与实际返回的题目数量不一致）。
-  questions = validateQuestionSet(questions).questions;
+  questions = validateQuestionSet(questions, questionSettings).questions;
   finalQuota = applyTypeQuota(questions, typeCounts);
   questions = finalQuota.questions;
-  const finalValidation = validateQuestionSet(questions);
+  const finalValidation = validateQuestionSet(questions, questionSettings);
 
   if (hasShortfall(finalQuota.shortfall)) {
     baseWarnings.push('题型配额未完全满足，尚缺：' + shortfallLabels(finalQuota.shortfall).join('、'));

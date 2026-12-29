@@ -55,7 +55,7 @@ const text = ref('')
 const error = ref('')
 const mode = ref('append')
 const fileName = ref('')
-const typeMap = { single: '单选', judge: '判断', term: '名词解释', short: '简答' }
+const typeMap = { single: '单选', judge: '判断', multi: '不定项', term: '名词解释', short: '简答' }
 
 watch(() => ui.importOpen, (open) => {
   if (open) { text.value = ''; error.value = ''; mode.value = 'append'; fileName.value = '' }

@@ -24,6 +24,7 @@
           <span class="hs-date"><Icon name="clock" :size="13" /> {{ item.record.date }}</span>
           <span class="hs-stats tabular-nums">
             <span class="hs-ok">答对 {{ item.stats.correct }}</span>
+            <span v-if="item.stats.partial" class="hs-partial">部分 {{ item.stats.partial }}</span>
             <span class="hs-bad">答错 {{ item.stats.wrong }}</span>
             <span v-if="item.stats.subj" class="hs-subj">主观 {{ item.stats.subj }}</span>
             <span class="hs-rate">正确率 {{ item.stats.rate === null ? '—' : item.stats.rate + '%' }}</span>
@@ -35,7 +36,7 @@
             <label class="hs-only-wrong"><input type="checkbox" v-model="wrongFilter[item.record.id]"> 只看错题</label>
             <input v-model="search[item.record.id]" class="hs-search" type="text" placeholder="搜索题目/解析...">
           </div>
-          <div v-for="(q, i) in sessionQuestions(item.record).slice(0, qLimit[item.record.id] || 30)" :key="i" class="hs-q" :class="!isRealAnswer(q) ? 'skipped' : (!isObjType(q.type) ? 'subjective' : (q.isCorrect === true ? 'correct' : 'wrong'))">
+          <div v-for="(q, i) in sessionQuestions(item.record).slice(0, qLimit[item.record.id] || 30)" :key="i" class="hs-q" :class="!isRealAnswer(q) ? 'skipped' : (!isObjType(q.type) ? 'subjective' : resultClass(q))">
             <p class="hs-q-text"><span v-html="renderMarkdown(q.question)"></span></p>
             <p class="hs-q-meta">
               [{{ typeShort[q.type] || q.type }}] {{ q.tag || '' }} · 第{{ questionNumber(item.record, q) }}题
@@ -43,12 +44,22 @@
               <span v-else-if="!isObjType(q.type)" class="hs-q-status hs-q-status-subj">主观已答</span>
             </p>
             <div v-if="isRealAnswer(q) && isObjType(q.type) && Array.isArray(q.options)" class="hs-q-answers">
-              <span v-if="isOptionIndex(q.userAnswer, q.options)" class="hs-q-ans" :class="q.isCorrect === true ? 'ok' : 'bad'">
-                你的答案：{{ answerLetter(q.userAnswer) }}. <span v-html="renderMarkdown(String(q.options[q.userAnswer] ?? ''))"></span>
-              </span>
-              <span v-if="isOptionIndex(q.answer, q.options)" class="hs-q-ans hs-q-ans-correct">
-                标准答案：{{ answerLetter(q.answer) }}. <span v-html="renderMarkdown(String(q.options[q.answer] ?? ''))"></span>
-              </span>
+              <template v-if="q.type === 'multi'">
+                <span class="hs-q-ans" :class="answerClass(q)">
+                  你的答案：<span v-html="renderMarkdown(optionText(q.userAnswer, q.options))"></span>
+                </span>
+                <span class="hs-q-ans hs-q-ans-correct">
+                  标准答案：<span v-html="renderMarkdown(optionText(q.answer, q.options))"></span>
+                </span>
+              </template>
+              <template v-else>
+                <span v-if="isOptionIndex(q.userAnswer, q.options)" class="hs-q-ans" :class="q.isCorrect === true ? 'ok' : 'bad'">
+                  你的答案：{{ answerLetter(q.userAnswer) }}. <span v-html="renderMarkdown(String(q.options[q.userAnswer] ?? ''))"></span>
+                </span>
+                <span v-if="isOptionIndex(q.answer, q.options)" class="hs-q-ans hs-q-ans-correct">
+                  标准答案：{{ answerLetter(q.answer) }}. <span v-html="renderMarkdown(String(q.options[q.answer] ?? ''))"></span>
+                </span>
+              </template>
             </div>
             <div v-else-if="isRealAnswer(q) && !isObjType(q.type)" class="hs-q-answers">
               <span class="hs-q-ans hs-q-ans-user">你的答案：<span class="hs-q-ans-text">{{ q.userAnswer }}</span></span>
@@ -73,7 +84,7 @@ import { computed, reactive } from 'vue'
 import { useDataStore } from '../stores/data'
 import { useSubjectStore } from '../stores/subjects'
 import { useUiStore } from '../stores/ui'
-import { renderMarkdown, isObjType } from '../services/utils'
+import { renderMarkdown, isObjType, normalizeIndexSet, getAnswerResult } from '../services/utils'
 import { recordObjectiveStats } from '../services/subjectStats'
 import Icon from '../components/ui/Icon.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
@@ -82,7 +93,7 @@ const data = useDataStore()
 const subjects = useSubjectStore()
 const ui = useUiStore()
 
-const typeShort = { single: '单选', judge: '判断', term: '名解', short: '简答' }
+const typeShort = { single: '单选', judge: '判断', multi: '不定项', term: '名解', short: '简答' }
 const expanded = reactive(new Set())
 const wrongFilter = reactive({})
 const search = reactive({})
@@ -123,8 +134,25 @@ function isOptionIndex(idx, options) {
   return Number.isInteger(idx) && idx >= 0 && Array.isArray(options) && idx < options.length
 }
 
+// 历史回顾与科目总览使用当前判分设置重算，避免改「少选算部分正确」后两处颜色/计数不一致。
+function resultClass(q) {
+  const r = getAnswerResult(q, q.userAnswer)
+  return r === 'partial' ? 'partial' : (r === 'correct' ? 'correct' : 'wrong')
+}
+
+function answerClass(q) {
+  const r = getAnswerResult(q, q.userAnswer)
+  return r === 'partial' ? 'partial' : (r === 'correct' ? 'ok' : 'bad')
+}
+
 function answerLetter(idx) {
   return String.fromCharCode(65 + idx)
+}
+
+function optionText(answer, options) {
+  const list = normalizeIndexSet(answer)
+  if (list.length === 0) return '未选择'
+  return list.map((idx) => answerLetter(idx) + '. ' + String((options && options[idx]) ?? '')).join('；')
 }
 
 function questionNumber(record, q) {
@@ -179,6 +207,7 @@ function sessionQuestions(record) {
 .hs-date { flex: 1; font-size: var(--fs-sm); color: var(--text-secondary); }
 .hs-stats { font-size: var(--fs-sm); display: inline-flex; gap: 10px; }
 .hs-ok { color: var(--color-success); }
+.hs-partial { color: var(--color-warning); }
 .hs-bad { color: var(--color-danger); }
 .hs-rate { color: var(--text-secondary); }
 .hs-subj { color: var(--text-muted); }
@@ -192,6 +221,7 @@ function sessionQuestions(record) {
 .hs-search:focus { border-color: var(--color-primary); outline: none; }
 .hs-q { padding: var(--space-sm) var(--space-md); background: var(--surface-card); border: 1px solid var(--border-light); border-radius: var(--radius-md); margin-bottom: 6px; }
 .hs-q.correct { border-color: var(--color-success-light); background: var(--color-success-light); }
+.hs-q.partial { border-color: var(--color-warning-light); background: var(--color-warning-light); }
 .hs-q.wrong { border-color: var(--color-danger-light); background: var(--color-danger-light); }
 .hs-q.skipped { border-style: dashed; background: var(--surface-card); }
 .hs-q.subjective { border-color: var(--border-default); background: var(--surface-panel); }
@@ -202,6 +232,7 @@ function sessionQuestions(record) {
 .hs-q-answers { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 6px; font-size: var(--fs-xs); line-height: 1.6; }
 .hs-q-ans { color: var(--text-secondary); overflow-wrap: anywhere; }
 .hs-q-ans.ok, .hs-q-ans-correct { color: var(--color-success); }
+.hs-q-ans.partial { color: var(--color-warning); }
 .hs-q-ans.bad { color: var(--color-danger); }
 .hs-q-ans-text { white-space: pre-wrap; }
 .hs-q-exp { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: 4px; line-height: 1.6; }

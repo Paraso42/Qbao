@@ -49,7 +49,7 @@
               <span class="qb-meta">{{ r.items.length }} 题</span>
             </div>
             <template v-if="openQbRounds.has(r.key)">
-              <div v-for="item in shownQbItems(r)" :key="item.key" class="qb-item" :class="isObjType(item.q.type) ? (item.ci === true ? 'correct' : (item.ci === false ? 'wrong' : '')) : (item.ci === undefined ? '' : 'subjective')" @click="openDetail(item)">
+              <div v-for="item in shownQbItems(r)" :key="item.key" class="qb-item" :class="isObjType(item.q.type) ? (item.result === 'correct' ? 'correct' : (item.result === 'partial' ? 'partial' : (item.result === 'wrong' ? 'wrong' : ''))) : (item.ci === undefined ? '' : 'subjective')" @click="openDetail(item)">
                 <div v-if="qbSelectMode" class="qb-sel-box" :class="{ on: qbSelected.has(item.key) }" @click.stop="qbToggleSelect(item.key)"><Icon :name="qbSelected.has(item.key) ? 'check' : 'square'" :size="13" /></div>
                 <span class="qb-icon" :class="qbIconClass(item)"></span>
                 <div class="qb-text">
@@ -150,12 +150,16 @@
         <h3 class="qd-title">题目详情{{ detail.roundIdx >= 0 ? ' (第' + (detail.roundIdx + 1) + '轮)' : '' }}</h3>
         <p class="qd-q"><strong>[{{ typeNames[detail.q.type] || detail.q.type }}]</strong> <span v-html="renderMarkdown(detail.q.question)"></span></p>
         <div v-if="isObjType(detail.q.type)" class="qd-options">
-          <div v-for="(opt, i) in (detail.q.options || [])" :key="i" class="qd-opt" :class="{ ok: i === detail.q.answer }">
+          <div v-for="(opt, i) in (detail.q.options || [])" :key="i" class="qd-opt" :class="{ ok: correctIndices(detail.q).includes(i) }">
             {{ letter(i) }}. <span v-html="renderMarkdown(opt)"></span>
           </div>
         </div>
-        <div v-if="detail.userAnswer !== undefined" class="qd-ans" :class="isObjType(detail.q.type) ? (detail.ci === true ? 'ok' : (detail.ci === false ? 'bad' : '')) : ''">
-          <template v-if="isObjType(detail.q.type)">
+        <div v-if="detail.userAnswer !== undefined" class="qd-ans" :class="isObjType(detail.q.type) ? (detail.result === 'correct' ? 'ok' : (detail.result === 'partial' ? 'partial' : (detail.result === 'wrong' ? 'bad' : ''))) : ''">
+          <template v-if="detail.q.type === 'multi'">
+            你的答案：<template v-if="detail.userAnswer === -1">未作答</template>
+            <template v-else><span v-html="renderMarkdown(multiAnswerText(detail.userAnswer, detail.q.options))"></span></template>
+          </template>
+          <template v-else-if="isObjType(detail.q.type)">
             你的答案：<template v-if="detail.userAnswer === -1">未作答</template>
             <template v-else>{{ letter(detail.userAnswer) }}. <span v-html="renderMarkdown(String(detail.q.options && detail.q.options[detail.userAnswer] != null ? detail.q.options[detail.userAnswer] : ''))"></span></template>
           </template>
@@ -177,6 +181,7 @@ import { downloadTextFile, exportQuestionsJson } from '../services/importExport'
 import { useQuizStore } from '../stores/quiz'
 import { isObjType, getCi } from '../services/utils'
 import { flattenQbankSelection, applyQbankTag, questionAnswerState } from '../services/questions'
+import { getAnswerResult, correctIndices, normalizeIndexSet } from '../services/utils'
 import { composeSubjExam, getExamSettings } from '../services/exam'
 import { renderMarkdown } from '../services/utils'
 import { chapterQuestionTotal } from '../services/chapterStats'
@@ -212,13 +217,20 @@ function openDetail(item) {
     roundIdx: item.roundIdx,
     qIdx: item.qIdx,
     ci: item.ci,
+    result: item.result,
     userAnswer: item.userAnswer
   }
 }
 function letter(i) { return String.fromCharCode(65 + i) }
+function multiAnswerText(answer, options) {
+  const list = normalizeIndexSet(answer)
+  if (list.length === 0) return '未选择'
+  const opts = options || []
+  return list.map((idx) => letter(idx) + '. ' + String(opts[idx] != null ? opts[idx] : '')).join('；')
+}
 const subj = computed(() => data.getSubj())
-const typeNames = { single: '单选', judge: '判断', term: '名词解释', short: '简答' }
-const typeShort = { single: '单选', judge: '判断', term: '名解', short: '简答' }
+const typeNames = { single: '单选', judge: '判断', multi: '不定项', term: '名词解释', short: '简答' }
+const typeShort = { single: '单选', judge: '判断', multi: '不定项', term: '名解', short: '简答' }
 const examColors = ['#EF4444', '#F59E0B', '#10B981', '#4D6BFE', '#8B5CF6', '#EC4899', '#14B8A6', '#F97316', '#6366F1', '#84CC16']
 
 function rateColor(rate) {
@@ -234,8 +246,9 @@ function shortText(t, n) {
 }
 function qbIconClass(item) {
   if (!isObjType(item.q.type)) return item.ci === undefined ? 'pending' : 'subj'
-  if (item.ci === true) return 'ok'
-  if (item.ci === false) return 'bad'
+  if (item.result === 'correct') return 'ok'
+  if (item.result === 'partial') return 'partial'
+  if (item.result === 'wrong') return 'bad'
   return 'pending'
 }
 
@@ -291,7 +304,7 @@ const qbankGroups = computed(() => {
           const st = questionAnswerState(q, set.userAnswers ? set.userAnswers[qi] : undefined)
           if (qbOnlyWrong.value && st.ci !== false) return
           if (kw && !qbMatch(q, kw)) return
-          items.push({ key: cid + ':r' + (sets.length - 1 - rev) + ':' + qi, q, ci: st.ci, cid, roundIdx: sets.length - 1 - rev, qIdx: qi, userAnswer: st.userAnswer })
+          items.push({ key: cid + ':r' + (sets.length - 1 - rev) + ':' + qi, q, ci: st.ci, result: getAnswerResult(q, st.userAnswer), cid, roundIdx: sets.length - 1 - rev, qIdx: qi, userAnswer: st.userAnswer })
         })
         if (items.length === 0) return
         const si = sets.length - 1 - rev
@@ -303,7 +316,7 @@ const qbankGroups = computed(() => {
         const st = questionAnswerState(q, ch.userAnswers ? ch.userAnswers[qi] : undefined)
         if (qbOnlyWrong.value && st.ci !== false) return
         if (kw && !qbMatch(q, kw)) return
-        items.push({ key: cid + ':legacy:' + qi, q, ci: st.ci, cid, roundIdx: -1, qIdx: qi, userAnswer: st.userAnswer })
+        items.push({ key: cid + ':legacy:' + qi, q, ci: st.ci, result: getAnswerResult(q, st.userAnswer), cid, roundIdx: -1, qIdx: qi, userAnswer: st.userAnswer })
       })
       if (items.length > 0) rounds.push({ key: cid + ':legacy', title: '导入题', items, createdAt: 0 })
     }
@@ -488,13 +501,13 @@ watch(qbMoveTarget, (v) => { if (v) { qbBulkMove() } })
 const examTypes = [
   { key: 'single', label: '单选' },
   { key: 'judge', label: '判断' },
-
+  { key: 'multi', label: '不定项' },
   { key: 'term', label: '名词解释' },
   { key: 'short', label: '简答' }
 ]
 const es = computed(() => (subj.value ? getExamSettings(data.state, subj.value.id) : null))
 const checkedCids = ref([])
-const examTc = ref({ single: 20, judge: 10, term: 5, short: 1 })
+const examTc = ref({ single: 20, judge: 10, multi: 0, term: 5, short: 1 })
 const examErrPct = ref(30)
 const cumSliders = ref([])
 const weights = ref([])
@@ -563,7 +576,7 @@ function onWeightInput(idx) {
   cumSliders.value = newSliders
   weights.value = pcts
 }
-const examTotal = computed(() => examTc.value.single + examTc.value.judge + examTc.value.term + examTc.value.short)
+const examTotal = computed(() => ['single', 'judge', 'multi', 'term', 'short'].reduce((sum, k) => sum + (Number(examTc.value[k]) || 0), 0))
 // 考卷完成判定：全部题目都有作答（含 -1 跳过视为已处理）
 function examAnsweredCount(ex) {
   if (!ex || !ex.userAnswers) return 0
@@ -662,12 +675,14 @@ watch(() => ui.activeScreen, (screen) => {
 }
 .qb-item:hover { border-color: var(--color-primary); background: var(--surface-hover); }
 .qb-item.correct { background: var(--color-success-light); border-color: var(--color-success-light); }
+.qb-item.partial { background: var(--color-warning-light); border-color: var(--color-warning-light); }
 .qb-item.wrong { background: var(--color-danger-light); border-color: var(--color-danger-light); }
 .qb-item.subjective { background: var(--color-primary-light); border-color: var(--color-primary-light); }
 .qb-text { flex: 1; min-width: 0; }
 .qb-q { font-size: var(--fs-sm); line-height: 1.45; display: flex; align-items: center; gap: 6px; }
 .qb-icon { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-faint); display: inline-block; }
 .qb-icon.ok { background: var(--color-success); }
+.qb-icon.partial { background: var(--color-warning); }
 .qb-icon.bad { background: var(--color-danger); }
 .qb-icon.subj { background: var(--color-primary); }
 .qb-icon.pending { background: var(--text-faint); }
@@ -731,6 +746,7 @@ watch(() => ui.activeScreen, (screen) => {
 .qd-opt.ok { background: var(--color-success-light); color: var(--color-success); }
 .qd-ans { font-size: var(--fs-sm); margin-bottom: var(--space-sm); }
 .qd-ans.ok { color: var(--color-success); }
+.qd-ans.partial { color: var(--color-warning); }
 .qd-ans.bad { color: var(--color-danger); }
 .qd-exp { background: var(--color-warning-light); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); font-size: var(--fs-sm); line-height: 1.7; }
 .qd-exp h4 { margin: 0 0 4px; }

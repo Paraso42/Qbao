@@ -12,6 +12,7 @@ import {
 } from '../services/aiApi'
 import { getAiApiKey, setAiApiKey, removeAiApiKey, hasAnyAiApiKey, normalizeAiApiKeyInput } from '../services/aiKeys'
 import { generatePromptText } from '../services/strategy'
+import { buildQuestionSettingsPayload } from '../services/questionSettings'
 import { formatFileSize } from '../services/utils'
 // v3.32 (P2.1)：生成核心与历史统计拆分到独立服务模块，store 只保留编排
 import { collectChapterHistory } from '../services/aiHistory'
@@ -330,7 +331,7 @@ export const useAiStore = defineStore('ai', () => {
       data.saveState()
     }
     const counts = typeCounts || (strategy && strategy.typeCounts) || {}
-    const totalQ = ['single', 'judge', 'term', 'short'].reduce((sum, key) => sum + (Number(counts[key]) || 0), 0)
+    const totalQ = ['single', 'judge', 'multi', 'term', 'short'].reduce((sum, key) => sum + (Number(counts[key]) || 0), 0)
     if (totalQ === 0) { ui.toast('请至少设置一道题目的数量', 'err'); return false }
 
     const materials = (getChapterMaterials(chapterId) || []).slice()
@@ -347,6 +348,7 @@ export const useAiStore = defineStore('ai', () => {
     }
     const bodyBase = {
       typeCounts: { ...counts },
+      questionSettings: buildQuestionSettingsPayload(data.state.settings),
       prompt: envPrompt + taskSnapshot.promptText,
       chapterHistory: collectChapterHistory(data.state, chapterId),
       chapterId,

@@ -3,7 +3,101 @@
 // AI 生成结果归一化与流式 JSON 提取（v3.27）
 // 从 ai.routes.js 中迁出，便于独立测试与后续替换为更严格的解析器。
 
-const VALID_TYPES = ['single', 'judge', 'term', 'short'];
+const VALID_TYPES = ['single', 'judge', 'multi', 'term', 'short'];
+
+function normalizeTypeValue(rawType) {
+  if (!rawType) return null;
+  const t = String(rawType).toLowerCase().replace(/[-_\s]/g, '');
+  if (t === 'single' || t === 'singlechoice' || t === 'choice' || t === '单选' || t === '单选题') return 'single';
+  if (t === 'multi' || t === 'multiple' || t === 'multiplechoice' || t === 'multichoice' ||
+    t === 'multipleselect' || t === 'multiselect' || t === 'multiplechoicequestion' ||
+    t === '多选' || t === '多选题' || t === '不定项' || t === '不定项选择' || t === '不定项选择题' || t === '多项选择') return 'multi';
+  if (t === 'judge' || t === 'truefalse' || t === 'bool' || t === 'boolean' || t === '判断' || t === '判断题') return 'judge';
+  if (t === 'term' || t === 'definition' || t === 'explain' || t === '名词解释') return 'term';
+  if (t === 'short' || t === 'shortanswer' || t === 'essay' || t === '简答' || t === '简答题') return 'short';
+  return null;
+}
+
+// 把多选答案统一为「升序去重整数下标数组」。支持 [0,2]、["A","C"]、"AC"、"A、C"、
+// "0,2" 等模型常见写法；无法解析时返回 null，由校验器拒绝，避免把坏答案悄悄删空。
+function parseIndexTokens(value) {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 0 ? [value] : null;
+  }
+  if (Array.isArray(value)) {
+    const out = [];
+    for (const item of value) {
+      const part = parseIndexTokens(item);
+      if (!part) return null;
+      out.push(...part);
+    }
+    return out.length > 0 ? out : null;
+  }
+  if (typeof value !== 'string') return null;
+  let text = value.trim();
+  if (!text) return null;
+  if (/^\[[\s\S]*\]$/.test(text)) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) return parseIndexTokens(parsed);
+    } catch (_) { return null; }
+  }
+  if (!/^[A-Ha-h0-9().,，、;；|/\\\-\s]+$/.test(text)) return null;
+  const out = [];
+  for (const ch of text) {
+    if (ch >= 'A' && ch <= 'H') out.push(ch.charCodeAt(0) - 65);
+    else if (ch >= 'a' && ch <= 'h') out.push(ch.charCodeAt(0) - 97);
+    else if (ch >= '0' && ch <= '9') out.push(Number(ch));
+  }
+  return out.length > 0 ? out : null;
+}
+
+function normalizeMultiAnswer(answer) {
+  const parsed = parseIndexTokens(answer);
+  if (!parsed) return null;
+  return Array.from(new Set(parsed)).sort((a, b) => a - b);
+}
+
+function normalizeSingleAnswer(answer) {
+  if (Array.isArray(answer)) {
+    if (answer.length !== 1) return answer;
+    const parsed = parseIndexTokens(answer[0]);
+    if (parsed && parsed.length === 1) return parsed[0];
+    return answer;
+  }
+  if (typeof answer === 'string') {
+    const parsed = parseIndexTokens(answer);
+    if (parsed && parsed.length === 1) return parsed[0];
+  }
+  return answer;
+}
+
+function normalizeJudgeAnswer(answer) {
+  if (typeof answer === 'boolean') return answer ? 0 : 1;
+  if (typeof answer === 'string') {
+    const s = answer.trim().toLowerCase();
+    if (s === '对' || s === '√' || s === 'true' || s === '正确') return 0;
+    if (s === '错' || s === '×' || s === 'false' || s === '错误') return 1;
+    if (s === '0' || s === '1') return Number(s);
+  }
+  return answer;
+}
+
+function hasMultipleAnswerTokens(answer) {
+  const parsed = normalizeMultiAnswer(answer);
+  return !!(parsed && parsed.length > 1);
+}
+
+function inferType(q) {
+  if (q.options && q.options.length >= 2) {
+    if (hasMultipleAnswerTokens(q.answer)) return 'multi';
+    return 'single';
+  }
+  const raw = q.answer;
+  if (typeof raw === 'boolean') return 'judge';
+  if (typeof raw === 'string' && ['对', '错', '√', '×', 'true', 'false', '正确', '错误'].indexOf(raw.trim().toLowerCase()) >= 0) return 'judge';
+  return 'short';
+}
 
 function normalizeQuestions(raw) {
   if (!raw) return [];
@@ -45,39 +139,33 @@ function normalizeQuestions(raw) {
     }
     if (!q.options || !Array.isArray(q.options)) q.options = [];
     q.options = q.options.map((opt) => (
-      typeof opt === 'string' ? opt.replace(/^[A-D]:\s*/, '') : opt
+      typeof opt === 'string' ? opt.replace(/^[A-Ha-h][.:：、]\s*/, '') : opt
     ));
 
-    // answer 字母 → 数字下标；对/错/true/false → 判断题下标。
-    if (typeof q.answer === 'string' && q.answer.length === 1) {
-      const code = q.answer.toUpperCase().charCodeAt(0);
-      if (code >= 65 && code <= 90) {
-        q.answer = code - 65;
-      } else if (q.answer === '对' || q.answer === '√' || q.answer.toLowerCase() === 'true') {
-        q.answer = 0;
-        q.type = q.type || 'judge';
-      } else if (q.answer === '错' || q.answer === '×' || q.answer.toLowerCase() === 'false') {
-        q.answer = 1;
-        q.type = q.type || 'judge';
+    // 先归一题型，再按题型解析答案（多选数组必须保持数组）。
+    let type = normalizeTypeValue(q.type);
+    if (!type) {
+      // 未声明或声明非法时，优先从“多个答案”推断多选；再按选项/布尔答案推断。
+      if (q.type) {
+        const guess = inferType(q);
+        type = guess === 'single' && hasMultipleAnswerTokens(q.answer) ? 'multi' : guess;
+      } else {
+        type = inferType(q);
       }
     }
-    if (typeof q.answer === 'boolean') {
-      q.answer = q.answer ? 0 : 1;
-      q.type = q.type || 'judge';
+    // 模型偶尔把多选答成 single/多选数组；若答案明显是多项，提升为 multi 以挽救
+    if (type === 'single' && hasMultipleAnswerTokens(q.answer) && q.options.length >= 3) {
+      type = 'multi';
     }
+    q.type = type;
 
-    // type 变体归一。
-    if (q.type) {
-      const type = String(q.type).toLowerCase().replace(/[-_\s]/g, '');
-      if (type === 'singlechoice' || type === 'multiplechoice' || type === 'choice' || type === 'multichoice') q.type = 'single';
-      else if (type === 'truefalse' || type === 'bool' || type === 'boolean') q.type = 'judge';
-      else if (type === 'term' || type === 'definition' || type === 'explain') q.type = 'term';
-      else if (type === 'short' || type === 'shortanswer' || type === 'essay') q.type = 'short';
-      if (['single', 'judge', 'term', 'short'].indexOf(q.type) === -1) {
-        q.type = q.options && q.options.length >= 2 ? 'single' : 'short';
-      }
-    } else {
-      q.type = q.options && q.options.length >= 2 ? 'single' : 'short';
+    if (q.type === 'multi') {
+      const multi = normalizeMultiAnswer(q.answer);
+      if (multi) q.answer = multi;
+    } else if (q.type === 'single') {
+      q.answer = normalizeSingleAnswer(q.answer);
+    } else if (q.type === 'judge') {
+      q.answer = normalizeJudgeAnswer(q.answer);
     }
 
     if (!q.tag) q.tag = 'default';
@@ -164,20 +252,24 @@ function tryExtractCompletedObjects(text, knownCount) {
 // 按题型配额收口：每道题型最多保留 requested count 道，超出的多余题删除。
 // 若某题型实际产出不足配额，则给出缺少的数量，不强行补足。
 // typeCounts 未提供（undefined/null）时保持原样放行，不做任何裁剪。
-// 返回 { questions, shortfall: { single, judge, term, short } }。
+function emptyShortfall() {
+  const out = {};
+  VALID_TYPES.forEach((t) => { out[t] = 0; });
+  return out;
+}
+
 function applyTypeQuota(questions, typeCounts) {
   const src = Array.isArray(questions) ? questions : [];
   // 未指定配额：不裁剪，原样返回。
   if (!typeCounts || typeof typeCounts !== 'object') {
-    return { questions: src.slice(), shortfall: { single: 0, judge: 0, term: 0, short: 0 } };
+    return { questions: src.slice(), shortfall: emptyShortfall() };
   }
-  const need = {
-    single: Math.max(0, Math.floor(typeCounts.single) || 0),
-    judge: Math.max(0, Math.floor(typeCounts.judge) || 0),
-    term: Math.max(0, Math.floor(typeCounts.term) || 0),
-    short: Math.max(0, Math.floor(typeCounts.short) || 0),
-  };
-  const taken = { single: 0, judge: 0, term: 0, short: 0 };
+  const need = {};
+  const taken = {};
+  VALID_TYPES.forEach((t) => {
+    need[t] = Math.max(0, Math.floor(typeCounts[t]) || 0);
+    taken[t] = 0;
+  });
   const kept = [];
   src.forEach((q) => {
     if (!q || typeof q !== 'object') return;
@@ -187,7 +279,8 @@ function applyTypeQuota(questions, typeCounts) {
       taken[t]++;
     }
   });
-  const shortfall = { single: need.single - taken.single, judge: need.judge - taken.judge, term: need.term - taken.term, short: need.short - taken.short };
+  const shortfall = {};
+  VALID_TYPES.forEach((t) => { shortfall[t] = need[t] - taken[t]; });
   return { questions: kept, shortfall };
 }
 

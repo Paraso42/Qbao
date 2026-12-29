@@ -79,6 +79,7 @@
         <h3>章节掌握度</h3>
         <div class="ov-mlg" title="分段条图例">
           <span><i class="mlg-dot ok"></i>对</span>
+          <span><i class="mlg-dot partial"></i>部分</span>
           <span><i class="mlg-dot bad"></i>错</span>
           <span><i class="mlg-dot skip"></i>跳过</span>
         </div>
@@ -106,13 +107,14 @@
           </div>
           <div class="ch-bar" :class="{ noobj: ch.objTotal === 0 }" :title="barTitle(ch)">
             <i class="seg ok" :style="{ width: pct(ch.correct, ch.objTotal) }"></i>
+            <i class="seg partial" :style="{ width: pct(ch.partial, ch.objTotal) }"></i>
             <i class="seg bad" :style="{ width: pct(ch.wrong, ch.objTotal) }"></i>
             <i class="seg skip" :style="{ width: pct(ch.skipped, ch.objTotal) }"></i>
           </div>
           <div class="ch-right">
             <template v-if="ch.started || ch.hasPendingRound">
               <span class="ch-rate" :class="rateClass(ch.rate)">{{ ch.rate === null ? '—' : ch.rate + '%' }}</span>
-              <span class="ch-cw">对 {{ ch.correct }} · 错 {{ ch.wrong }}</span>
+              <span class="ch-cw">对 {{ ch.correct }}<template v-if="ch.partial"> · 部分 {{ ch.partial }}</template> · 错 {{ ch.wrong }}</span>
             </template>
             <span v-else class="ch-idle-text">未开始</span>
           </div>
@@ -202,6 +204,7 @@ const ringSize = ref((typeof window !== 'undefined' && window.matchMedia && wind
 // 环形图 = 已答客观题构成：绿弧 = 答对份额，视觉上与中心准确率恒等
 const ringSegments = computed(() => [
   { value: ov.value.correct, color: '#22C55E', gradient: ['#22C55E', '#4ADE80'], label: '答对 ' + ov.value.correct },
+  { value: ov.value.partial, color: '#F59E0B', gradient: ['#F59E0B', '#FBBF24'], label: '部分正确 ' + ov.value.partial },
   { value: ov.value.wrong, color: '#EF4444', gradient: ['#EF4444', '#F87171'], label: '答错 ' + ov.value.wrong }
 ])
 
@@ -209,6 +212,7 @@ const legend = computed(() => {
   const mk = (key, name, color, count) => ({ key, name, color, count })
   return [
     mk('ok', '答对', '#22C55E', ov.value.correct),
+    mk('partial', '部分正确', '#F59E0B', ov.value.partial),
     mk('bad', '答错', '#EF4444', ov.value.wrong),
     mk('skip', '跳过', '#ADB2B8', ov.value.skipped),
     mk('none', '未答', 'var(--ov-track)', ov.value.unanswered)
@@ -241,7 +245,7 @@ const AVATAR_GRADS = [
 const avatarGrad = (i) => AVATAR_GRADS[i % AVATAR_GRADS.length]
 
 function barTitle(ch) {
-  const obj = '客观 ' + ch.answeredObj + '/' + ch.objTotal + '（对 ' + ch.correct + ' · 错 ' + ch.wrong + ' · 跳 ' + ch.skipped + ' · 未答 ' + ch.unanswered + '）'
+  const obj = '客观 ' + ch.answeredObj + '/' + ch.objTotal + '（对 ' + ch.correct + ' · 部分 ' + (ch.partial || 0) + ' · 错 ' + ch.wrong + ' · 跳 ' + ch.skipped + ' · 未答 ' + ch.unanswered + '）'
   const sub = ch.subjTotal > 0 ? '｜主观 已答 ' + ch.subjAnswered + '/' + ch.subjTotal : ''
   return obj + sub + '（题量含多轮重复，共 ' + ch.totalQ + ' 题）'
 }
@@ -376,6 +380,7 @@ html.dark-mode .sd-content { --ov-track: #3A3A3C; --ov-grid: #333335; }
 .ov-mlg { display: inline-flex; gap: 10px; font-size: 11px; color: var(--text-muted); margin-left: var(--space-sm); cursor: help; }
 .mlg-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: -1px; }
 .mlg-dot.ok { background: #22C55E; }
+.mlg-dot.partial { background: #F59E0B; }
 .mlg-dot.bad { background: #EF4444; }
 .mlg-dot.skip { background: #ADB2B8; }
 .ov-guide { font-size: 12px; color: var(--text-muted); margin: var(--space-sm) 0 0; }
@@ -445,6 +450,7 @@ html.dark-mode .sd-content { --ov-track: #3A3A3C; --ov-grid: #333335; }
 .seg { height: 100%; transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
 .ch-bar.noobj { background: var(--border-light); }
 .seg.ok { background: linear-gradient(90deg, #22C55E, #4ADE80); }
+.seg.partial { background: linear-gradient(90deg, #F59E0B, #FBBF24); }
 .seg.bad { background: linear-gradient(90deg, #EF4444, #F87171); }
 .seg.skip { background: linear-gradient(90deg, #ADB2B8, #D1D5DB); }
 .ch-right { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex-shrink: 0; }

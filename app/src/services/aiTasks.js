@@ -40,7 +40,7 @@ export function applyStrategyCompliance(task, questions) {
     else sc.unlabeled++
   })
   const st = task.strategySnapshot
-  const totalQ2 = (st ? st.typeCounts.single + st.typeCounts.judge + st.typeCounts.term + st.typeCounts.short : questions.length) || questions.length
+  const totalQ2 = (st ? ['single', 'judge', 'multi', 'term', 'short'].reduce((sum, k) => sum + (Number(st.typeCounts[k]) || 0), 0) : questions.length) || questions.length
   // 与 generatePromptText 同一配额换算（取整 clamp、无标签并入 new）——期望值与提示词一致
   const target = computeStrategyTargets(
     totalQ2,

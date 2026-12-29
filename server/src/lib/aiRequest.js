@@ -127,13 +127,15 @@ function normalizeTypeCounts(raw) {
   const counts = {
     single: clampCount(input.single, 10),
     judge: clampCount(input.judge, 5),
+    multi: clampCount(input.multi, 0),
     term: clampCount(input.term, 2),
     short: clampCount(input.short, 1),
   };
 
-  let total = counts.single + counts.judge + counts.term + counts.short;
-  if (total === 0) counts.single = 1;
-  total = counts.single + counts.judge + counts.term + counts.short;
+  const total = counts.single + counts.judge + counts.multi + counts.term + counts.short;
+  if (total === 0) {
+    throw new ApiError(422, '至少需要设置一种题型的题量（不能全部为 0）');
+  }
 
   return { counts, total };
 }

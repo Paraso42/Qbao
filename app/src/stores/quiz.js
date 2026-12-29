@@ -16,6 +16,7 @@ import {
 } from '../services/questions'
 import { saveQuizHistory } from '../services/history'
 import { checkAchievements } from '../services/achievements'
+import { normalizeIndexSet } from '../services/utils'
 
 let _lastSyncTime = 0
 let _syncPendingTimer = null
@@ -384,15 +385,17 @@ export const useQuizStore = defineStore('quiz', () => {
     }
   }
 
-  function selectOption(idx) {
+  // 一次作答落库（含标签统计）。selectOption 与 confirmMultiAnswer 共用，
+  // 保证不定项在点「确定」之前绝不会被计入已答/标签/积分同步。
+  function commitCurrentAnswer(q, value) {
     const as = activeSet.value
-    if (!as || (as.userAnswers[as.currentIdx] !== undefined && as.userAnswers[as.currentIdx] !== null)) return
-    as.userAnswers[as.currentIdx] = idx
+    if (!as) return
+    as.userAnswers[as.currentIdx] = value
     const ch = data.getCh()
     if (ch && as._isSet) {
       const tagSynced = getTagSyncFlags(as)
       if (!tagSynced[as.currentIdx]) {
-        syncSingleAnswerToTagMeta(data.state, ch.id, as.questions[as.currentIdx], idx)
+        syncSingleAnswerToTagMeta(data.state, ch.id, q, value)
         tagSynced[as.currentIdx] = true
       }
     }
@@ -400,11 +403,22 @@ export const useQuizStore = defineStore('quiz', () => {
     syncAnswerToServer()
   }
 
+  function selectOption(idx) {
+    const as = activeSet.value
+    if (!as || (as.userAnswers[as.currentIdx] !== undefined && as.userAnswers[as.currentIdx] !== null)) return
+    const q = as.questions[as.currentIdx]
+    // 不定项的选择是草稿，必须由 QuizView 的点选/快捷键切换后按「确定」提交。
+    if (q && q.type === 'multi') return
+    commitCurrentAnswer(q, idx)
+    checkAchievements(data.state)
+  }
+
   function submitAnswer(subjectiveText) {
     const as = activeSet.value
     if (!as || !as.questions || !as.questions.length) return
     const q = as.questions[as.currentIdx]
     if (!q || (as.userAnswers[as.currentIdx] !== undefined && as.userAnswers[as.currentIdx] !== null)) return
+    if (q.type === 'multi') { confirmMultiAnswer(subjectiveText); return }
     if (q.type === 'term' || q.type === 'short') {
       const text = String(subjectiveText || '').trim()
       if (!text) { ui.toast('请输入答案', 'err'); return }
@@ -423,6 +437,22 @@ export const useQuizStore = defineStore('quiz', () => {
     data.saveState()
     checkAchievements(data.state)
     syncAnswerToServer()
+  }
+
+  // 不定项：确认提交草稿（升序去重）。空选择不是「少选」，必须至少选一项。
+  function confirmMultiAnswer(selected) {
+    const as = activeSet.value
+    if (!as || !as.questions || !as.questions.length) return false
+    const q = as.questions[as.currentIdx]
+    if (!q || q.type !== 'multi') return false
+    if (as.userAnswers[as.currentIdx] !== undefined && as.userAnswers[as.currentIdx] !== null) return false
+    const chosen = normalizeIndexSet(selected)
+    const max = q.options ? q.options.length : 0
+    if (chosen.length === 0) { ui.toast('请至少选择一个选项', 'err'); return false }
+    if (chosen.some((i) => i >= max)) { ui.toast('选项超出范围', 'err'); return false }
+    commitCurrentAnswer(q, chosen)
+    checkAchievements(data.state)
+    return true
   }
 
   function nextQuestion() {
@@ -445,7 +475,15 @@ export const useQuizStore = defineStore('quiz', () => {
     const as = activeSet.value
     if (!as) return
     const q = as.questions[as.currentIdx]
-    if (!q || (q.type !== 'single' && q.type !== 'judge')) return
+    if (!q) return
+    if (q.type === 'multi') {
+      // 空数组是「我已作答但不会」的明确答案：计入作答、判错；不等同于未作答的 undefined。
+      if (as.userAnswers[as.currentIdx] !== undefined && as.userAnswers[as.currentIdx] !== null) return
+      commitCurrentAnswer(q, [])
+      checkAchievements(data.state)
+      return
+    }
+    if (q.type !== 'single' && q.type !== 'judge') return
     let wrongIdx = -1
     if (q.options && Array.isArray(q.options)) {
       for (let i = 0; i < q.options.length; i++) {
@@ -591,7 +629,7 @@ export const useQuizStore = defineStore('quiz', () => {
     session,
     activeSet, currentQuestion, currentAnswer, hasAnswer, stats,
     openQuiz, closeQuiz,
-    startSession, selectOption, submitAnswer, nextQuestion, goToQuestion,
+    startSession, selectOption, submitAnswer, confirmMultiAnswer, nextQuestion, goToQuestion,
     markDontKnow, resetQuiz, endExam,
     startExam, openExamReport,
     restoreQuizFromServer, syncAnswerToServer, syncAnswerToServerFinal, syncRoundStarted,

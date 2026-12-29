@@ -5,7 +5,7 @@
 // history 仅用于时间维度派生（趋势/近7天/连续学习/较上轮 delta/薄弱标签 除外），
 // 绝不参与任何合计数字 —— 消除旧看板“多源对不上账”的自相矛盾。
 // ============================================================
-import { isObjType, getCi } from './utils'
+import { isObjType, getAnswerResult } from './utils'
 import { chapterQuestionTotal } from './chapterStats'
 
 export const ACCURACY_TARGET = 75 // 客观准确率目标线（趋势参考线 / KPI 洞察）
@@ -14,7 +14,7 @@ export const ACCURACY_TARGET = 75 // 客观准确率目标线（趋势参考线 
 export function buildChapterStats(ch) {
   const out = {
     totalQ: 0, objTotal: 0, subjTotal: 0,
-    answered: 0, answeredObj: 0, correct: 0, wrong: 0,
+    answered: 0, answeredObj: 0, correct: 0, partial: 0, wrong: 0,
     skipped: 0, unanswered: 0, subjAnswered: 0, subjSkipped: 0, subjUnanswered: 0,
     rate: null, started: false,
     roundsTotal: 0, roundsDone: 0, roundsPending: 0, hasPendingRound: false
@@ -55,7 +55,9 @@ function countOne(out, q, ans) {
     if (real) {
       out.answered++
       out.answeredObj++
-      if (getCi(q, ans) === true) out.correct++
+      const result = getAnswerResult(q, ans)
+      if (result === 'correct') out.correct++
+      else if (result === 'partial') out.partial++
       else out.wrong++
     } else if (ans === -1) out.skipped++
     else out.unanswered++
@@ -76,7 +78,7 @@ export function buildSubjectOverview(state, subj) {
   const out = {
     chapterCount: 0, chapters: [],
     totalQ: 0, objTotal: 0, subjTotal: 0,
-    answered: 0, answeredObj: 0, correct: 0, wrong: 0,
+    answered: 0, answeredObj: 0, correct: 0, partial: 0, wrong: 0,
     skipped: 0, unanswered: 0, subjAnswered: 0, subjSkipped: 0, subjUnanswered: 0,
     rate: null,
     roundsTotal: 0, roundsDone: 0, roundsPending: 0, hasPendingRound: false,
@@ -95,6 +97,7 @@ export function buildSubjectOverview(state, subj) {
     out.answered += st.answered
     out.answeredObj += st.answeredObj
     out.correct += st.correct
+    out.partial += st.partial
     out.wrong += st.wrong
     out.skipped += st.skipped
     out.unanswered += st.unanswered
@@ -128,7 +131,7 @@ export function isSubjectRecord(rec, chapterIds) {
 // 历史记录统计：对错仅统计已作答的客观题；主观题单独计数，未答/跳过不冒充答错
 export function recordObjectiveStats(rec) {
   const qs = (rec && rec.questions) || []
-  let correct = 0, wrong = 0, subj = 0, skipped = 0
+  let correct = 0, partial = 0, wrong = 0, subj = 0, skipped = 0
   qs.forEach((q) => {
     if (!q) return
     const ua = q.userAnswer
@@ -138,11 +141,19 @@ export function recordObjectiveStats(rec) {
       return
     }
     if (!real) { skipped++; return }
-    if (q.isCorrect === true) correct++
+    // 新记录带完整 answer，按当前设置重算；极旧/精简记录缺 answer 时退回当时保存的结果。
+    let result
+    if (q.answer === undefined || q.answer === null) {
+      result = q.answerResult === 'partial' ? 'partial' : (q.isCorrect === true ? 'correct' : 'wrong')
+    } else {
+      result = getAnswerResult(q, ua)
+    }
+    if (result === 'partial') partial++
+    else if (result === 'correct') correct++
     else wrong++
   })
-  const answered = correct + wrong
-  return { correct, wrong, subj, skipped, answered, rate: answered > 0 ? Math.round((correct / answered) * 100) : null }
+  const answered = correct + partial + wrong
+  return { correct, partial, wrong, subj, skipped, answered, rate: answered > 0 ? Math.round((correct / answered) * 100) : null }
 }
 
 // 客观题实答准确率（排除 -1 跳过；跳过/未答不参与）

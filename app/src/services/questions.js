@@ -1,5 +1,5 @@
 // 题目工具：id/忽略/统计/标签重分类（自 legacy quiz-engine/ai-workflow 抽取）
-import { isObjType, getCi } from './utils'
+import { isObjType, getCi, getAnswerResult } from './utils'
 import { getChStrategy } from './persistence'
 
 export function simpleHash(str) {
@@ -21,8 +21,8 @@ export function questionAnswerState(q, ans) {
 }
 
 export function calcStats(as) {
-  if (!as || !as.questions) return { total: 0, answered: 0, objCorrect: 0, objTotal: 0, wrongCount: 0, subjCount: 0 }
-  let total = as.questions.length, answered = 0, objCorrect = 0, objTotal = 0, wrongCount = 0, subjCount = 0
+  if (!as || !as.questions) return { total: 0, answered: 0, objCorrect: 0, partialCount: 0, objTotal: 0, wrongCount: 0, subjCount: 0 }
+  let total = as.questions.length, answered = 0, objCorrect = 0, partialCount = 0, objTotal = 0, wrongCount = 0, subjCount = 0
   as.questions.forEach((q, i) => {
     const ans = as.userAnswers && as.userAnswers[i]
     const real = ans !== undefined && ans !== null && ans !== -1
@@ -30,19 +30,20 @@ export function calcStats(as) {
     if (isObjType(q.type)) {
       objTotal++
       if (real) {
-        const ci = getCi(q, ans)
-        if (ci === true) objCorrect++
-        else if (ci === false) wrongCount++
+        const result = getAnswerResult(q, ans)
+        if (result === 'correct') objCorrect++
+        else if (result === 'partial') partialCount++
+        else if (result === 'wrong') wrongCount++
       }
     } else {
       if (real) subjCount++
     }
   })
-  return { total, answered, objCorrect, objTotal, wrongCount, subjCount }
+  return { total, answered, objCorrect, partialCount, objTotal, wrongCount, subjCount }
 }
 
 export function calcChapterStats(state, chapterId) {
-  const result = { total: 0, answered: 0, objCorrect: 0, objTotal: 0, wrongCount: 0, subjCount: 0, completedSets: 0 }
+  const result = { total: 0, answered: 0, objCorrect: 0, partialCount: 0, objTotal: 0, wrongCount: 0, subjCount: 0, completedSets: 0 }
   const ch = state.chapters[chapterId]
   if (!ch || !ch.quizSets) return result
   ch.quizSets.forEach(function (set) {
@@ -51,6 +52,7 @@ export function calcChapterStats(state, chapterId) {
       result.total += stats.total
       result.answered += stats.answered
       result.objCorrect += stats.objCorrect
+      result.partialCount += stats.partialCount
       result.objTotal += stats.objTotal
       result.wrongCount += stats.wrongCount
       result.subjCount += stats.subjCount

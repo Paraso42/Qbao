@@ -15,11 +15,14 @@
         <div class="num-picker">
           <button class="num-btn" type="button" :aria-label="'减少' + t.label + '数量'" @click="step(t.key, -1)">−</button>
           <input v-model.number="strategy.typeCounts[t.key]" class="num-input" type="number" min="0" max="50"
-            :aria-label="t.label + '数量'" @change="changed">
+            :aria-label="t.label + '数量'" @focus="snapshotCounts" @change="changed">
           <button class="num-btn" type="button" :aria-label="'增加' + t.label + '数量'" @click="step(t.key, 1)">+</button>
         </div>
       </div>
     </div>
+
+    <p class="hint">不定项的选项数量、判分方式与允许的正确项形态可在「设置 → 个性化 → 不定项选择题」中调整。</p>
+    <p class="hint hint-warn">至少保留一种题型的题量，不能全部设为 0。</p>
 
     <h4>第二步：出题策略</h4>
     <p class="hint">三比例之和 = 100%（可直接输入百分比，向右自动补偿，末位向左）：</p>
@@ -52,12 +55,15 @@
 <script setup>
 import { computed, ref, onMounted } from 'vue'
 import { useDataStore } from '../../../stores/data'
+import { useUiStore } from '../../../stores/ui'
 import { adjustStrategyPct, applyDualSlider } from '../../../services/strategy'
 import TagsManager from './TagsManager.vue'
 import Icon from '../../ui/Icon.vue'
 
 const props = defineProps({ chapterId: { type: String, required: true } })
 const data = useDataStore()
+const ui = useUiStore()
+const lastValidCounts = ref(null)
 
 const ch = computed(() => data.state.chapters[props.chapterId])
 const strategy = computed(() => (ch.value ? data.getChStrategy(props.chapterId) : { typeCounts: {}, errPct: 0, reviewPct: 0, newPct: 0 }))
@@ -65,6 +71,7 @@ const strategy = computed(() => (ch.value ? data.getChStrategy(props.chapterId) 
 // v3.36：策略卡可折叠 — 手机窄屏默认收起（主操作首屏可达），桌面默认展开
 const collapsed = ref(false)
 onMounted(() => {
+  lastValidCounts.value = { ...strategy.value.typeCounts }
   if (typeof window !== 'undefined' && window.matchMedia) {
     try { collapsed.value = window.matchMedia('(max-width: 768px)').matches } catch (e) { /* 保持展开 */ }
   }
@@ -73,6 +80,7 @@ onMounted(() => {
 const types = [
   { key: 'single', label: '单选' },
   { key: 'judge', label: '判断' },
+  { key: 'multi', label: '不定项' },
   { key: 'term', label: '名词解释' },
   { key: 'short', label: '简答' }
 ]
@@ -85,6 +93,12 @@ const errStyle = computed(() => ({ width: errPct.value + '%' }))
 const reviewStyle = computed(() => ({ width: reviewPct.value + '%', left: errPct.value + '%' }))
 const newStyle = computed(() => ({ width: newPct.value + '%', left: (errPct.value + reviewPct.value) + '%' }))
 
+function totalCounts(tc) {
+  return types.reduce((sum, t) => sum + (Number(tc[t.key]) || 0), 0)
+}
+function snapshotCounts() {
+  lastValidCounts.value = { ...strategy.value.typeCounts }
+}
 function changed() {
   const tc = strategy.value.typeCounts
   for (const t of types) {
@@ -92,12 +106,24 @@ function changed() {
     v = Math.max(0, Math.min(50, v))
     tc[t.key] = v
   }
+  if (totalCounts(tc) <= 0) {
+    if (lastValidCounts.value) Object.assign(tc, lastValidCounts.value)
+    ui.toast('至少保留一种题型的题量，不能全部设为 0', 'err')
+  } else {
+    lastValidCounts.value = { ...tc }
+  }
   data.saveState()
 }
 
 function step(key, delta) {
   const tc = strategy.value.typeCounts
-  tc[key] = Math.max(0, Math.min(50, (tc[key] || 0) + delta))
+  const before = { ...tc }
+  tc[key] = Math.max(0, Math.min(50, (Number(tc[key]) || 0) + delta))
+  if (totalCounts(tc) <= 0) {
+    Object.assign(tc, before)
+    ui.toast('至少保留一种题型的题量，不能全部设为 0', 'err')
+    return
+  }
   data.saveState()
 }
 
@@ -132,6 +158,7 @@ function onPctInput(idx) {
 <style scoped>
 .ch-name { color: var(--text-secondary); font-weight: 500; }
 .hint { color: var(--text-muted); font-size: var(--fs-xs); margin-bottom: 6px; }
+.hint-warn { color: var(--color-warning); }
 .type-counts { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .type-count-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; background: var(--surface-hover); border-radius: var(--radius-md); }
 .type-count-item label { font-size: var(--fs-sm); color: var(--text-secondary); }

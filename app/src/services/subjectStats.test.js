@@ -6,6 +6,7 @@ import {
   weakTags, trendSlope, trendInsight, ACCURACY_TARGET
 } from './subjectStats'
 import { subjectQuestionTotal } from './chapterStats'
+import { setActiveMultiSettings } from './questionSettings'
 
 // —— 夹具 ——
 function q(question, type, answer, opts) {
@@ -23,7 +24,7 @@ const qB = q('判断B', 'judge', 1, ['正确', '错误'])
 const qS = q('名解S', 'term', 1, null)
 const qC = q('单选C', 'single', 1, ['A', 'B'])
 const qD = q('单选D', 'single', 0, ['A', 'B'])
-const withAnswer = (qq, ua, ic) => ({ question: qq.question, type: qq.type, userAnswer: ua, isCorrect: ic })
+const withAnswer = (qq, ua, ic) => ({ question: qq.question, type: qq.type, userAnswer: ua, isCorrect: ic, answer: qq.answer, options: qq.options })
 const rA1 = () => [withAnswer(qA, 0, true), withAnswer(qB, 1, true)]
 const rA2 = () => [withAnswer(qA, 0, true), withAnswer(qB, 0, false)]
 const rSubj = () => [withAnswer(qS, 'text', true)]
@@ -239,8 +240,21 @@ describe('subjectStats 时间维度派生', () => {
       withAnswer(qS, '我的答案', true),
       withAnswer(qA, null, false)
     ] })
-    expect(stats).toEqual({ correct: 1, wrong: 1, subj: 1, skipped: 2, answered: 2, rate: 50 })
-    expect(recordObjectiveStats({ questions: rSubj() })).toEqual({ correct: 0, wrong: 0, subj: 1, skipped: 0, answered: 0, rate: null })
+    expect(stats).toEqual({ correct: 1, partial: 0, wrong: 1, subj: 1, skipped: 2, answered: 2, rate: 50 })
+    expect(recordObjectiveStats({ questions: rSubj() })).toEqual({ correct: 0, partial: 0, wrong: 0, subj: 1, skipped: 0, answered: 0, rate: null })
+  })
+
+  it('recordObjectiveStats：不定项按当前判分设置重算，不被旧的 answerResult 锁死', () => {
+    const qm = { type: 'multi', question: '多选', answer: [0, 1], options: ['a', 'b', 'c'] }
+    const r = { questions: [{ ...withAnswer(qm, [0], false), answerResult: 'wrong' }] }
+    try {
+      setActiveMultiSettings({ partialCredit: true })
+      expect(recordObjectiveStats(r)).toMatchObject({ correct: 0, partial: 1, wrong: 0, rate: 0 })
+      setActiveMultiSettings({ partialCredit: false })
+      expect(recordObjectiveStats(r)).toMatchObject({ correct: 0, partial: 0, wrong: 1, rate: 0 })
+    } finally {
+      setActiveMultiSettings({})
+    }
   })
 
   it('lastRoundDelta：最后两条客观记录之差；不足两条 → null', () => {

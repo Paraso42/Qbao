@@ -83,7 +83,7 @@ const imageInput = ref(null)
 const fileInput = ref(null)
 const inputEl = ref(null)
 
-const typeIcon = { single: 'radio', judge: 'scale', term: 'book', short: 'edit' }
+const typeIcon = { single: 'radio', judge: 'scale', multi: 'list', term: 'book', short: 'edit' }
 
 // v3.37.7 聊天媒体加固：本地先拦一道，别把注定被拒的字节传上去。
 // 口径与服务端 server/src/config/files.js 保持一致（CHAT_MAX_FILE_BYTES /

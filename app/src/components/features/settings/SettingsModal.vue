@@ -55,8 +55,33 @@
               <h4>答题</h4>
               <div class="settings-row">
                 <label>键盘快捷键</label>
-                <span class="row-desc">1–4 / A–D 选择、方向键切题、回车提交答案</span>
+                <span class="row-desc">1–4 / A–D 选择；不定项用 1–8 / A–H 多选、回车确认；方向键切题、回车提交</span>
                 <Toggle v-model="keyboardShortcuts" @change="saveSettings" />
+              </div>
+            </div>
+            <div class="settings-section">
+              <h4>不定项选择题</h4>
+              <div class="settings-row">
+                <label>选项数量</label>
+                <select class="select multi-count-select" v-model.number="multiOptionCount" aria-label="不定项选择题选项数量" @change="saveSettings">
+                  <option v-for="n in 6" :key="n" :value="n + 2">{{ n + 2 }} 个选项</option>
+                </select>
+                <span class="row-desc">默认 4 个，可选 3–8 个；只影响之后 AI 生成的不定项题。</span>
+              </div>
+              <div class="settings-row">
+                <label>少选算部分正确</label>
+                <span class="row-desc">关闭时少选、多选都算错；开启后少选且不选错标记为黄色「部分正确」。</span>
+                <Toggle v-model="multiPartialCredit" @change="saveSettings" />
+              </div>
+              <div class="settings-row">
+                <label>允许只有 1 个正确项</label>
+                <span class="row-desc">关闭后 AI 生成的不定项至少要有 2 个正确项。</span>
+                <Toggle v-model="multiAllowSingleCorrect" @change="saveSettings" />
+              </div>
+              <div class="settings-row">
+                <label>允许全部选项正确</label>
+                <span class="row-desc">关闭后 AI 生成的不定项至少要保留 1 个错误项。</span>
+                <Toggle v-model="multiAllowAllCorrect" @change="saveSettings" />
               </div>
             </div>
             <div class="settings-section">
@@ -349,6 +374,7 @@ import { useDataStore } from '../../../stores/data'
 import { IS_DESKTOP, desktopBridge, API_BASE } from '../../../core/env'
 import { fetchDesktopManifest, fetchDesktopStats, fetchAppsManifest, fetchAppsStats, appsDownloadUrl, parseReleases, formatSize, formatDate } from '../../../services/desktopRelease'
 import { applyFontSizes, getQuizOptionFontSize } from '../../../core/fontSizes'
+import { DEFAULT_MULTI_SETTINGS, normalizeMultiSettings } from '../../../services/questionSettings'
 import Modal from '../../ui/Modal.vue'
 import Icon from '../../ui/Icon.vue'
 import Toggle from '../../ui/Toggle.vue'
@@ -376,6 +402,28 @@ const keyboardShortcuts = computed({
   get: () => settings.value.keyboardShortcuts !== false,
   set: (v) => { settings.value.keyboardShortcuts = v }
 })
+function ensureMultiChoice() {
+  if (!settings.value.multiChoice || typeof settings.value.multiChoice !== 'object') {
+    settings.value.multiChoice = { ...DEFAULT_MULTI_SETTINGS }
+  }
+  return settings.value.multiChoice
+}
+const multiOptionCount = computed({
+  get: () => normalizeMultiSettings(settings.value.multiChoice).optionCount,
+  set: (v) => { ensureMultiChoice().optionCount = Math.max(3, Math.min(8, Number(v) || 4)) }
+})
+const multiPartialCredit = computed({
+  get: () => normalizeMultiSettings(settings.value.multiChoice).partialCredit,
+  set: (v) => { ensureMultiChoice().partialCredit = !!v }
+})
+const multiAllowSingleCorrect = computed({
+  get: () => normalizeMultiSettings(settings.value.multiChoice).allowSingleCorrect,
+  set: (v) => { ensureMultiChoice().allowSingleCorrect = !!v }
+})
+const multiAllowAllCorrect = computed({
+  get: () => normalizeMultiSettings(settings.value.multiChoice).allowAllCorrect,
+  set: (v) => { ensureMultiChoice().allowAllCorrect = !!v }
+})
 function onFont(key, e) {
   settings.value[key] = parseInt(e.target.value) || 17
   applyFontSizes(settings.value)
@@ -385,9 +433,9 @@ function saveSettings() {
   applyFontSizes(settings.value)
 }
 async function resetDefaults() {
-  const ok = await ui.openConfirm('恢复默认设置', '字体大小、外观与提醒将恢复为默认值，AI 配置不受影响。确定继续？', '恢复')
+  const ok = await ui.openConfirm('恢复默认设置', '字体大小、外观、提醒与不定项设置将恢复为默认值，AI 配置不受影响。确定继续？', '恢复')
   if (!ok) return
-  data.state.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true }
+  data.state.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true, multiChoice: { ...DEFAULT_MULTI_SETTINGS } }
   saveSettings()
   ui.toast('已恢复默认设置', 'ok')
 }
@@ -819,6 +867,7 @@ onMounted(() => { bindUpdateStatus(); bindRollbackProgress(); applyFontSizes(set
 .settings-val { font-size: var(--fs-base); font-weight: 600; min-width: 44px; color: var(--color-primary); text-align: right; }
 .row-desc { flex: 1; font-size: var(--fs-sm); color: var(--text-secondary); }
 .sm-select { width: auto; min-width: 164px; margin-left: auto; }
+.multi-count-select { width: auto; min-width: 100px; flex-shrink: 0; }
 .row-desc em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }
 .row-val { color: var(--text-secondary); font-size: var(--fs-base); }
 .row-val.break { word-break: break-all; }

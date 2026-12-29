@@ -206,7 +206,7 @@ const genBlockReason = computed(() => {
   if (!user.isOnline) return '请先登录'
   if (hasUnfinishedSet.value) return '本章节还有未做完的题目，请先完成本轮答题'
   const tc = (strategy.value && strategy.value.typeCounts) ? strategy.value.typeCounts : null
-  if (!tc || ((tc.single || 0) + (tc.judge || 0) + (tc.term || 0) + (tc.short || 0)) <= 0) return '请先在下方「出题策略」中设置各题型数量'
+  if (!tc || ((tc.single || 0) + (tc.judge || 0) + (tc.multi || 0) + (tc.term || 0) + (tc.short || 0)) <= 0) return '请先在下方「出题策略」中设置各题型数量'
   return ''
 })
 const primaryAction = computed(() => derivePrimaryAction({
@@ -274,7 +274,7 @@ const canGenerate = computed(() => {
   if (hasUnfinishedSet.value) return false
   const tc = (strategy.value && strategy.value.typeCounts) ? strategy.value.typeCounts : null
   if (!tc) return false
-  return ((tc.single || 0) + (tc.judge || 0) + (tc.term || 0) + (tc.short || 0)) > 0
+  return ((tc.single || 0) + (tc.judge || 0) + (tc.multi || 0) + (tc.term || 0) + (tc.short || 0)) > 0
 })
 // AI 出题配额提示（points 接口数据；仅提示，服务端为准）
 let quotaLoaded = false

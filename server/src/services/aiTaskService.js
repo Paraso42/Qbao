@@ -134,6 +134,7 @@ async function createAiTask(userId, { providerName, model, apiKey, body }) {
     prompt: body.prompt,
     imageUrls,
     typeCounts: body.typeCounts,
+    questionSettings: body.questionSettings,
     responseFormat: responseFormatFor({
       provider: target.provider,
       providerName: target.provider.name,
@@ -295,6 +296,7 @@ async function runTaskGeneration(task, secret, signal) {
     prompt: body.prompt,
     imageUrls,
     typeCounts: body.typeCounts,
+    questionSettings: body.questionSettings,
     responseFormat: responseFormatFor({
       provider: target.provider,
       providerName: target.provider.name,
@@ -335,6 +337,7 @@ async function runTaskGeneration(task, secret, signal) {
     sourceText: context.userText,
     rawQuestions: generation.questions,
     typeCounts: context.counts,
+    questionSettings: context.questionSettings,
     reasoning: reasoningOpts,
     images: imageUrls,
   });

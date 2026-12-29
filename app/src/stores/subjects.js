@@ -103,7 +103,7 @@ export const useSubjectStore = defineStore('subjects', () => {
     clearTombstone('deletedChapterIds', id)
     data.state.chapters[id] = {
       id, name: finalName, questions: [], userAnswers: [], currentIdx: 0, createdAt: Date.now(),
-      strategy: { errPct: 20, reviewPct: 50, newPct: 30, typeCounts: { single: 5, judge: 5, term: 3, short: 2 }, weakTags: [] }
+      strategy: { errPct: 20, reviewPct: 50, newPct: 30, typeCounts: { single: 5, judge: 5, multi: 0, term: 3, short: 2 }, weakTags: [] }
     }
     s.chapterIds.push(id)
     data.state.currentChapterId = id

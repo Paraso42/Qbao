@@ -28,6 +28,7 @@ vi.mock('../services/chatApi', () => ({
 import { useChatStore } from './chat'
 import { useUiStore } from './ui'
 import * as chatApi from '../services/chatApi'
+import { setActiveMultiSettings } from '../services/questionSettings'
 
 function makeLocalStorageStub(seed = {}) {
   const map = new Map(Object.entries(seed))
@@ -170,6 +171,28 @@ describe('chat store 核心流转 (P1.4)', () => {
     const qd2 = chatApi.updateQuizMessage.mock.calls[1][1]
     expect(qd2._result.correct).toBe(false)
     expect(qd2._result.chosenAnswer).toBe('错误')
+  })
+
+  it('answerSharedQuiz：不定项精确命中/少选部分正确/多选错误', async () => {
+    setActiveMultiSettings({ optionCount: 4, partialCredit: true, allowSingleCorrect: true, allowAllCorrect: true })
+    const { chat } = setup()
+    const quizData = { questions: [{ question: '多选', type: 'multi', options: ['a', 'b', 'c', 'd'], answer: [0, 2] }] }
+    chat.messages = [{ id: 'm1', quiz_data: quizData }]
+    chat.openRoomId = 'r1'
+    await chat.answerSharedQuiz('m1', [2, 0])
+    let r = chatApi.updateQuizMessage.mock.calls[0][1]._result
+    expect(r).toMatchObject({ correct: true, answerResult: 'correct', chosenAnswer: 'A、C', chosenAnswerIdx: [0, 2] })
+    expect(r.correctAnswerIdx).toEqual([0, 2])
+
+    chat.messages = [{ id: 'm2', quiz_data: quizData }]
+    await chat.answerSharedQuiz('m2', [0])
+    r = chatApi.updateQuizMessage.mock.calls[1][1]._result
+    expect(r).toMatchObject({ correct: false, answerResult: 'partial' })
+
+    chat.messages = [{ id: 'm3', quiz_data: quizData }]
+    await chat.answerSharedQuiz('m3', [0, 1])
+    r = chatApi.updateQuizMessage.mock.calls[2][1]._result
+    expect(r).toMatchObject({ correct: false, answerResult: 'wrong' })
   })
 
   it('answerSharedQuizText：主观题作答视为正确并落库', async () => {

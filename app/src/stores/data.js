@@ -3,13 +3,16 @@
 import { defineStore } from 'pinia'
 import { reactive } from 'vue'
 import * as persistence from '../services/persistence'
+import { setActiveMultiSettings } from '../services/questionSettings'
 
 let syncHook = null
 
 export const useDataStore = defineStore('data', () => {
   const state = reactive(persistence.migrateState(persistence.loadState()))
+  setActiveMultiSettings(state.settings && state.settings.multiChoice)
 
   function saveState() {
+    setActiveMultiSettings(state.settings && state.settings.multiChoice)
     persistence.saveState(state)
     if (typeof syncHook === 'function') syncHook()
   }
@@ -20,6 +23,7 @@ export const useDataStore = defineStore('data', () => {
   function replaceState(merged) {
     Object.keys(state).forEach((k) => { delete state[k] })
     Object.assign(state, merged)
+    setActiveMultiSettings(state.settings && state.settings.multiChoice)
   }
 
   // —— 访问器（同 legacy state.js） ——

@@ -5,9 +5,11 @@
 // 题型合法、客观题选项数量、answer 下标、题干长度、tag 必填。
 // 不满足硬校验的题目会被移入 warnings，不进入题库。
 
-const VALID_TYPES = ['single', 'judge', 'term', 'short'];
+const { getMultiSettings } = require('../lib/aiQuestionSettings');
 
-function validateQuestion(question, index) {
+const VALID_TYPES = ['single', 'judge', 'multi', 'term', 'short'];
+
+function validateQuestion(question, index, questionSettings) {
   const errors = [];
   if (!question || typeof question !== 'object') {
     return ['第 ' + (index + 1) + ' 题不是对象'];
@@ -38,15 +40,32 @@ function validateQuestion(question, index) {
     }
   }
 
+  if (question.type === 'multi') {
+    const opts = getMultiSettings(questionSettings);
+    if (!Array.isArray(question.options) || question.options.length !== opts.optionCount) {
+      errors.push('不定项选择题必须恰好 ' + opts.optionCount + ' 个选项');
+    } else if (!Array.isArray(question.answer) || question.answer.length === 0) {
+      errors.push('不定项选择题 answer 必须是非空数组');
+    } else {
+      const outOfRange = question.answer.some((idx) => !Number.isInteger(idx) || idx < 0 || idx >= question.options.length);
+      const sortedUnique = question.answer.every((idx, i) => i === 0 || idx > question.answer[i - 1]);
+      if (outOfRange) errors.push('不定项选择题 answer 包含越界或非整数下标');
+      else if (!sortedUnique) errors.push('不定项选择题 answer 必须升序且不重复');
+      const count = question.answer.length;
+      if (count === 1 && !opts.allowSingleCorrect) errors.push('当前设置不允许不定项选择题只有一个正确项');
+      if (count === question.options.length && !opts.allowAllCorrect) errors.push('当前设置不允许不定项选择题所有选项都正确');
+    }
+  }
+
   return errors;
 }
 
-function validateQuestionSet(questions) {
+function validateQuestionSet(questions, questionSettings) {
   const valid = [];
   const warnings = [];
 
   (Array.isArray(questions) ? questions : []).forEach((question, index) => {
-    const errors = validateQuestion(question, index);
+    const errors = validateQuestion(question, index, questionSettings);
     if (errors.length > 0) {
       warnings.push({
         index,

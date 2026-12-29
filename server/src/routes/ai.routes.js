@@ -27,6 +27,7 @@ const { AiQueueError } = require('../lib/aiConcurrencyGate');
 const { upstreamStatus, upstreamMessage, upstreamClientStatus } = require('../lib/aiErrors');
 const pointsService = require('../services/pointsService');
 const aiQuestionParser = require('../services/aiQuestionParser');
+const { QUESTION_TYPE_ORDER } = require('../lib/aiQuestionSettings');
 // 文档解析统一走共享实现：文件池/题目队列都在用，避免这里再复制一份导致
 // PPTX（slideN.xml vs slideshowN.xml）等格式支持漂移（R2-5）。
 const { extractText } = require('../lib/extractText');
@@ -287,7 +288,7 @@ module.exports = function (app) {
       const reasoningOpts = resolveReasoningOptions(req.body.reasoning, target);
       const imageUrls = Array.isArray(req.body.imageUrls) ? req.body.imageUrls : [];
       assertImagesSupported(target, imageUrls);
-      const { textContent, typeCounts, prompt, chapterHistory, chapterId, selfCheck } = req.body;
+      const { textContent, typeCounts, questionSettings, prompt, chapterHistory, chapterId, selfCheck } = req.body;
       const useStream = parsed.useStream;
 
       // T6：积分配额改为「成功计费」——生成成功出口（本文件各 'ok' 路径）统一调用
@@ -329,6 +330,7 @@ module.exports = function (app) {
         prompt,
         imageUrls,
         typeCounts,
+        questionSettings,
         responseFormat,
       });
       const safeTc = context.counts;
@@ -428,7 +430,7 @@ module.exports = function (app) {
           try {
             const finalized = await finalizeAiQuestions({
               selfCheck, provider, apiKey, model, modelConfig: target.modelConfig,
-              sourceText: userText, rawQuestions: accumulatedQuestions, typeCounts: safeTc,
+              sourceText: userText, rawQuestions: accumulatedQuestions, typeCounts: safeTc, questionSettings: context.questionSettings,
               reasoning: reasoningOpts, images: imageUrls,
             });
             await writeFinalStreamResult({ res, userId: req.userId, model, finalized, poolFilesStatus, quotaAt });
@@ -456,7 +458,7 @@ module.exports = function (app) {
           const questions = normalizeQuestions(JSON.parse(repairJson(finalClean)));
           const finalizedFinal = await finalizeAiQuestions({
             selfCheck, provider, apiKey, model, modelConfig: target.modelConfig,
-            sourceText: userText, rawQuestions: questions, typeCounts: safeTc,
+            sourceText: userText, rawQuestions: questions, typeCounts: safeTc, questionSettings: context.questionSettings,
             reasoning: reasoningOpts, images: imageUrls,
           });
           const typeDist3 = {};
@@ -476,7 +478,7 @@ module.exports = function (app) {
           if (repaired.length > 0) {
             const finalizedRepaired = await finalizeAiQuestions({
               selfCheck, provider, apiKey, model, modelConfig: target.modelConfig,
-              sourceText: userText, rawQuestions: repaired, typeCounts: safeTc,
+              sourceText: userText, rawQuestions: repaired, typeCounts: safeTc, questionSettings: context.questionSettings,
               reasoning: reasoningOpts, images: imageUrls,
             });
             await writeFinalStreamResult({ res, userId: req.userId, model, finalized: finalizedRepaired, poolFilesStatus, quotaAt });
@@ -492,7 +494,7 @@ module.exports = function (app) {
         if (extracted && extracted.length > 0) {
           const finalizedFallback = await finalizeAiQuestions({
             selfCheck, provider, apiKey, model, modelConfig: target.modelConfig,
-            sourceText: userText, rawQuestions: extracted, typeCounts: safeTc,
+            sourceText: userText, rawQuestions: extracted, typeCounts: safeTc, questionSettings: context.questionSettings,
             reasoning: reasoningOpts, images: imageUrls,
           });
           console.log('[stream] fallback extract: model=' + model + ', questions=' + finalizedFallback.questions.length);
@@ -510,7 +512,7 @@ module.exports = function (app) {
         if (retried && retried.length > 0) {
           const finalizedRetry = await finalizeAiQuestions({
             selfCheck, provider, apiKey, model, modelConfig: target.modelConfig,
-            sourceText: userText, rawQuestions: retried, typeCounts: safeTc,
+            sourceText: userText, rawQuestions: retried, typeCounts: safeTc, questionSettings: context.questionSettings,
             reasoning: reasoningOpts, images: imageUrls,
           });
           console.log('[stream] json retry ok: model=' + model + ', questions=' + finalizedRetry.questions.length);
@@ -530,7 +532,7 @@ module.exports = function (app) {
         });
         const finalized = await finalizeAiQuestions({
           selfCheck, provider, apiKey, model, modelConfig: target.modelConfig,
-          sourceText: userText, rawQuestions: generation.questions, typeCounts: safeTc,
+          sourceText: userText, rawQuestions: generation.questions, typeCounts: safeTc, questionSettings: context.questionSettings,
           reasoning: reasoningOpts, images: imageUrls,
         });
         if (finalized.questions.length === 0) {
@@ -653,21 +655,16 @@ function countTypes(questions) {
 
 // Helper: 每种题型的配额是否都已满足（用于流式提前终止判断）
 function typeQuotaSatisfied(questions, safeTc) {
-  const need = {
-    single: (safeTc && safeTc.single) || 0,
-    judge: (safeTc && safeTc.judge) || 0,
-    term: (safeTc && safeTc.term) || 0,
-    short: (safeTc && safeTc.short) || 0,
-  };
-  const have = { single: 0, judge: 0, term: 0, short: 0 };
+  const need = {};
+  const have = {};
+  QUESTION_TYPE_ORDER.forEach((t) => {
+    need[t] = (safeTc && safeTc[t]) || 0;
+    have[t] = 0;
+  });
   (questions || []).forEach((q) => {
     if (q && q.type && have[q.type] !== undefined) have[q.type]++;
   });
-  if (need.single > 0 && have.single < need.single) return false;
-  if (need.judge > 0 && have.judge < need.judge) return false;
-  if (need.term > 0 && have.term < need.term) return false;
-  if (need.short > 0 && have.short < need.short) return false;
-  return true;
+  return QUESTION_TYPE_ORDER.every((t) => need[t] === 0 || have[t] >= need[t]);
 }
 
 // 流式出口唯一收口：0 题不记成功、不计费；只有真正返回题目的路径才记审计并扣费。

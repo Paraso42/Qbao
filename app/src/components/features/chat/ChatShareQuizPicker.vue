@@ -47,8 +47,8 @@ const flat = ref([])
 const drill = reactive({ level: 'subject', subjectId: null, chapterId: null, quizSetIdx: null })
 const filter = ref('')
 
-const typeMap = { single: '单选题', judge: '判断题', term: '名词解释', short: '简答题' }
-const typeIcon = { single: 'radio', judge: 'scale', term: 'book', short: 'edit' }
+const typeMap = { single: '单选题', judge: '判断题', multi: '不定项选择题', term: '名词解释', short: '简答题' }
+const typeIcon = { single: 'radio', judge: 'scale', multi: 'list', term: 'book', short: 'edit' }
 const levelLabels = { subject: '选择科目', chapter: '选择章节', quizset: '选择轮次', question: '选择题目' }
 
 // 构建科目→章节→轮次→题目 下钻树 + 扁平搜索列表（语义同 legacy chatShowShareQuiz）

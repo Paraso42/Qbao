@@ -1,6 +1,7 @@
 // 通用工具（自 legacy utils.js + state.js 抽取，语义不变）
 import { ref } from 'vue'
 import { API_BASE } from '../core/env'
+import { getActiveMultiSettings, normalizeMultiSettings } from './questionSettings'
 
 // KaTeX 是外部脚本，首次访问时不阻塞应用启动；它异步就绪后递增此版本号。
 // renderMarkdown 在渲染期间读取它，让已经挂载的公式视图自动重算一次，
@@ -11,7 +12,71 @@ export function notifyKatexReady() {
   katexReadyRevision.value += 1
 }
 
-export function isObjType(t) { return t === 'single' || t === 'judge' }
+export function isObjType(t) { return t === 'single' || t === 'judge' || t === 'multi' }
+
+// 多选/不定项的答案集合：升序去重，兼容旧数据里的字符串（"A,C" 等）与数组。
+export function normalizeIndexSet(answer) {
+  if (typeof answer === 'string') {
+    const text = answer.trim()
+    if (!text) return []
+    if (!/^[A-Ha-h0-9().,，、;；|/\\\-\s]+$/.test(text)) return []
+    const out = []
+    for (const ch of text) {
+      if (ch >= 'A' && ch <= 'H') out.push(ch.charCodeAt(0) - 65)
+      else if (ch >= 'a' && ch <= 'h') out.push(ch.charCodeAt(0) - 97)
+      else if (ch >= '0' && ch <= '9') out.push(Number(ch))
+    }
+    return Array.from(new Set(out)).sort((a, b) => a - b)
+  }
+  if (!Array.isArray(answer)) return []
+  const nums = []
+  answer.forEach((v) => {
+    if (typeof v === 'number') {
+      if (Number.isInteger(v) && v >= 0) nums.push(v)
+    } else if (typeof v === 'string') {
+      // 数组元素也可能是 "A" / "C" / "A,C"：逐个按同一套规则解析，避免丢失字母答案。
+      nums.push(...normalizeIndexSet(v))
+    }
+  })
+  return Array.from(new Set(nums)).sort((a, b) => a - b)
+}
+
+export function correctIndices(q) {
+  if (!q) return []
+  if (q.type === 'multi') return normalizeIndexSet(q.answer)
+  if (q.type === 'single' || q.type === 'judge') {
+    return Number.isInteger(q.answer) && q.answer >= 0 ? [q.answer] : []
+  }
+  return []
+}
+
+export function indexLetters(indices, sep = '、') {
+  return normalizeIndexSet(indices).map((i) => String.fromCharCode(65 + i)).join(sep)
+}
+
+// 三态判定：correct（绿）/ partial（黄）/ wrong（红）。未作答返回 null。
+// 不定项默认「少选/多选都错」；开启 partialCredit 后，非空且未选错但漏选的答案记 partial。
+export function getAnswerResult(q, answer, multiSettings) {
+  if (!q) return 'wrong'
+  if (q.type === 'term' || q.type === 'short') {
+    if (answer === undefined || answer === null || answer === -1) return null
+    return 'correct'
+  }
+  if (answer === undefined || answer === null || answer === -1) return null
+  if (q.type === 'single' || q.type === 'judge') return answer === q.answer ? 'correct' : 'wrong'
+  if (q.type === 'multi') {
+    const correct = correctIndices(q)
+    const chosen = normalizeIndexSet(answer)
+    if (correct.length === 0 || chosen.length === 0) return 'wrong'
+    const same = chosen.length === correct.length && chosen.every((i) => correct.includes(i))
+    if (same) return 'correct'
+    const settings = multiSettings ? normalizeMultiSettings(multiSettings) : getActiveMultiSettings()
+    const noWrong = chosen.every((i) => correct.includes(i))
+    if (settings.partialCredit && noWrong && chosen.length < correct.length) return 'partial'
+    return 'wrong'
+  }
+  return null
+}
 
 // 将服务端返回的相对媒体 URL（avatars/…、/avatars/…、uploads/…、/uploads/…）
 // 解析为可访问的绝对 URL：网页版取当前 origin，桌面版取 API_BASE origin。
@@ -97,7 +162,10 @@ export function getCi(q, answer) {
   if (!q) return false
   if (answer === -1) return false // 未作答判为错误
   if (q.type === 'term' || q.type === 'short') return true
-  if (q.type === 'single' || q.type === 'judge') return answer === q.answer
+  if (q.type === 'single' || q.type === 'judge' || q.type === 'multi') {
+    // 兼容旧调用：部分正确不等于完全正确，这里只返回 true（完美命中）。
+    return getAnswerResult(q, answer) === 'correct'
+  }
   return null
 }
 

@@ -418,10 +418,12 @@ export function getChStrategy(state, cid) {
   if (!ch) return null
   if (!ch.strategy) ch.strategy = {}
   const s = ch.strategy
-  if (!s.typeCounts || typeof s.typeCounts !== 'object') s.typeCounts = { single: 5, judge: 5, term: 3, short: 2 }
+  if (!s.typeCounts || typeof s.typeCounts !== 'object') s.typeCounts = { single: 5, judge: 5, multi: 0, term: 3, short: 2 }
   ;['single', 'judge', 'term', 'short'].forEach(function (k) {
     if (typeof s.typeCounts[k] !== 'number') s.typeCounts[k] = 5
   })
+  // 不定项是新题型：旧章节缺少该键时必须保持 0，不能沿用上面其它题型的默认 5。
+  if (typeof s.typeCounts.multi !== 'number') s.typeCounts.multi = 0
   if (typeof s.errPct !== 'number') s.errPct = 20
   if (typeof s.reviewPct !== 'number') s.reviewPct = 50
   if (typeof s.newPct !== 'number') s.newPct = 30
@@ -571,7 +573,7 @@ export function migrateState(s) {
     const ch = s.chapters[cid]
     if (!ch.strategy) ch.strategy = {
       errPct: 20, reviewPct: 50, newPct: 30,
-      typeCounts: { single: 5, judge: 5, term: 3, short: 2 },
+      typeCounts: { single: 5, judge: 5, multi: 0, term: 3, short: 2 },
       errorTags: [], reviewTags: [], newTopicTags: [], tagMeta: {}
     }
     if (!ch.quizSets && ch.questions && ch.questions.length > 0) {
@@ -622,6 +624,17 @@ export function migrateState(s) {
   if (typeof s.settings.darkMode !== 'boolean') s.settings.darkMode = false
   if (typeof s.settings.showNoticeBar !== 'boolean') s.settings.showNoticeBar = true
   if (typeof s.settings.keyboardShortcuts !== 'boolean') s.settings.keyboardShortcuts = true
+  // 不定项个性化设置：选项数 3~8，默认 4；默认全对才得分，允许单选/全选。
+  const mc = (s.settings.multiChoice && typeof s.settings.multiChoice === 'object') ? s.settings.multiChoice : {}
+  const optionCount = Number.isInteger(mc.optionCount)
+    ? Math.max(3, Math.min(8, mc.optionCount))
+    : 4
+  s.settings.multiChoice = {
+    optionCount,
+    partialCredit: typeof mc.partialCredit === 'boolean' ? mc.partialCredit : false,
+    allowSingleCorrect: typeof mc.allowSingleCorrect === 'boolean' ? mc.allowSingleCorrect : true,
+    allowAllCorrect: typeof mc.allowAllCorrect === 'boolean' ? mc.allowAllCorrect : true
+  }
 
   if (!s.generatedExams) s.generatedExams = {}
   if (!s.aiConfig) s.aiConfig = {}

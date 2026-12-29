@@ -27,6 +27,17 @@ describe('AI 题目解析服务', () => {
     expect(result[0].answer).toBe(2);
   });
 
+  it('不定项：识别题型别名、答案数组/字母串，并把答案明显多选的 single 提升为 multi', () => {
+    const result = normalizeQuestions([
+      { type: '不定项选择题', question: '不定项一', options: ['a', 'b', 'c', 'd'], answer: ['A', 'C'], tag: 't' },
+      { type: 'multi', question: '不定项二', options: ['a', 'b', 'c', 'd'], answer: 'B,D', tag: 't' },
+      { type: 'single', question: '被提升的单选题', options: ['a', 'b', 'c'], answer: [0, 2], tag: 't' },
+    ]);
+
+    expect(result.map((q) => q.type)).toEqual(['multi', 'multi', 'multi']);
+    expect(result.map((q) => q.answer)).toEqual([[0, 2], [1, 3], [0, 2]]);
+  })
+
   it('repairJson 修复缺失冒号', () => {
     expect(repairJson('{"question" "你好"}')).toBe('{"question": "你好"}');
   });
@@ -51,8 +62,19 @@ describe('AI 题目解析服务', () => {
 
     expect(dist).toEqual({ single: 5, judge: 5, term: 3, short: 2 });
     expect(result.questions).toHaveLength(15);
-    expect(result.shortfall).toEqual({ single: 0, judge: 0, term: 0, short: 0 });
+    expect(result.shortfall).toEqual({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
   });
+
+  it('applyTypeQuota 按 multi 配额保留，并支持 5 种题型的缺口', () => {
+    const raw = [
+      { type: 'multi', question: '多选一', options: ['a', 'b', 'c', 'd'], answer: [0, 2], tag: 't', strategy: 'new' },
+      { type: 'multi', question: '多选二', options: ['a', 'b', 'c', 'd'], answer: [1, 3], tag: 't', strategy: 'new' },
+      { type: 'single', question: '单选一', options: ['a', 'b', 'c', 'd'], answer: 0, tag: 't', strategy: 'new' },
+    ];
+    const result = applyTypeQuota(raw, { single: 1, judge: 0, multi: 1, term: 0, short: 0 });
+    expect(result.questions.map((q) => q.type)).toEqual(['multi', 'single']);
+    expect(result.shortfall).toEqual({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
+  })
 
   it('applyTypeQuota 未指定配额时原样放行', () => {
     const raw = [{ type: 'single', question: 'q', options: ['a', 'b'], answer: 0, tag: 't', strategy: 'new' }];
@@ -63,6 +85,6 @@ describe('AI 题目解析服务', () => {
   it('applyTypeQuota 某题型产出不足时给出 shortfall', () => {
     const raw = [{ type: 'single', question: 'q', options: ['a', 'b'], answer: 0, tag: 't', strategy: 'new' }];
     const result = applyTypeQuota(raw, { single: 5, judge: 5, term: 3, short: 2 });
-    expect(result.shortfall).toEqual({ single: 4, judge: 5, term: 3, short: 2 });
+    expect(result.shortfall).toEqual({ single: 4, judge: 5, multi: 0, term: 3, short: 2 });
   });
 });

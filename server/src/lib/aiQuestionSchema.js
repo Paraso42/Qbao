@@ -8,10 +8,16 @@ const aiQuestionSchema = {
   items: {
     type: 'object',
     properties: {
-      type: { type: 'string', enum: ['single', 'judge', 'term', 'short'] },
+      type: { type: 'string', enum: ['single', 'judge', 'multi', 'term', 'short'] },
       question: { type: 'string' },
       options: { type: 'array', items: { type: 'string' } },
-      answer: { type: 'integer' },
+      // 单选/判断用整数；不定项用整数数组。anyOf 是 OpenAI 兼容结构化输出较通用的写法。
+      answer: {
+        anyOf: [
+          { type: 'integer' },
+          { type: 'array', items: { type: 'integer' }, minItems: 1 }
+        ]
+      },
       tag: { type: 'string' },
       strategy: { type: 'string', enum: ['error', 'review', 'new'] },
       explanation: { type: 'string' }

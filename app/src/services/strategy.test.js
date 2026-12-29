@@ -85,6 +85,29 @@ describe('generatePromptText 提示词 (round4.2)', () => {
     expect(text).not.toContain('(error)：') // errPct60% 因无标签被并入（不出现 error 行）
   })
 
+  it('不定项题量为 0 时整段提示词摘除；题量 > 0 时按设置生成', () => {
+    const zero = generatePromptText(stateWith(), 'c1')
+    expect(zero).not.toContain('不定项')
+    expect(zero).not.toContain('(multi)')
+    expect(zero).not.toContain('[0,2]')
+
+    const state = stateWith({ typeCounts: { single: 0, judge: 0, multi: 3, term: 0, short: 0 } })
+    state.settings = { multiChoice: { optionCount: 6, partialCredit: true, allowSingleCorrect: false, allowAllCorrect: false } }
+    const text = generatePromptText(state, 'c1')
+    expect(text).toContain('3 道不定项选择题')
+    expect(text).toContain('options 必须恰好 6 个选项')
+    expect(text).toContain('正确项数量为 2~5 个')
+    expect(text).not.toContain('单选题(single)')
+    expect(text).not.toContain('判断题(judge)')
+    expect(text).not.toContain('名词解释(term)')
+    expect(text).not.toContain('简答题(short)')
+  })
+
+  it('所有题型均为 0 时不生成提示词', () => {
+    const state = stateWith({ typeCounts: { single: 0, judge: 0, multi: 0, term: 0, short: 0 } })
+    expect(generatePromptText(state, 'c1')).toBe('')
+  })
+
   it('有错题/复习标签：按比例分配且提示词含标签清单', () => {
     const state = stateWith({ errorTags: ['牛顿定律'], reviewTags: ['电场'], tagMeta: { '牛顿定律': { totalQ: 4, correct: 1 }, '电场': { totalQ: 2, correct: 2 } } })
     const text = generatePromptText(stateWith({ errorTags: ['牛顿定律'], reviewTags: ['电场'], tagMeta: { '牛顿定律': { totalQ: 4, correct: 1 }, '电场': { totalQ: 2, correct: 2 } } }), 'c1')

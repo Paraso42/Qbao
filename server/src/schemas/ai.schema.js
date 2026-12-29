@@ -27,12 +27,30 @@ const aiHeadersSchema = z.object({
 const typeCountsSchema = z.object({
   single: z.number({ invalid_type_error: 'single 必须是数字' }).int().min(0).max(50).optional(),
   judge: z.number({ invalid_type_error: 'judge 必须是数字' }).int().min(0).max(50).optional(),
+  multi: z.number({ invalid_type_error: 'multi 必须是数字' }).int().min(0).max(50).optional(),
   term: z.number({ invalid_type_error: 'term 必须是数字' }).int().min(0).max(50).optional(),
   short: z.number({ invalid_type_error: 'short 必须是数字' }).int().min(0).max(50).optional(),
 }).refine((value) => {
-  const total = ['single', 'judge', 'term', 'short'].reduce((sum, key) => sum + (value[key] || 0), 0);
+  const total = ['single', 'judge', 'multi', 'term', 'short'].reduce((sum, key) => sum + (value[key] || 0), 0);
   return total <= 200;
-}, { message: '单次生成题目总数不能超过 200 道' });
+}, { message: '单次生成题目总数不能超过 200 道' })
+  .refine((value) => {
+    const total = ['single', 'judge', 'multi', 'term', 'short'].reduce((sum, key) => sum + (value[key] || 0), 0);
+    return total > 0;
+  }, { message: '至少需要设置一种题型的题量（不能全部为 0）' });
+
+// 不定项选择题的生成/判定个性化设置。partialCredit 只作用于客户端判分，
+// 其余字段约束 AI 生成：选项数 3~8、是否允许只有一个正确项、是否允许全部正确。
+const multiQuestionSettingsSchema = z.object({
+  optionCount: z.number({ invalid_type_error: '不定项选项数量必须是数字' }).int().min(3).max(8).optional(),
+  partialCredit: z.boolean({ invalid_type_error: 'partialCredit 必须是布尔值' }).optional(),
+  allowSingleCorrect: z.boolean({ invalid_type_error: 'allowSingleCorrect 必须是布尔值' }).optional(),
+  allowAllCorrect: z.boolean({ invalid_type_error: 'allowAllCorrect 必须是布尔值' }).optional(),
+});
+
+const questionSettingsSchema = z.object({
+  multi: multiQuestionSettingsSchema.optional(),
+}).optional();
 
 // ChatECNU 思考模式：关闭时不发送任何思考参数；开启后按模型支持的强度档位发送。
 // 具体档位由 providers/catalog.js 校验（ecnu-max: low/high/max，
@@ -139,6 +157,7 @@ const aiGenerateBodySchema = z.object({
     .default(''),
   imageUrls: aiImageUrlsSchema,
   typeCounts: typeCountsSchema.optional(),
+  questionSettings: questionSettingsSchema,
   prompt: z.string({ invalid_type_error: 'prompt 必须是字符串' })
     .max(20000, 'prompt 过长')
     .optional(),

@@ -102,6 +102,63 @@ describe('quiz store 核心流转 (P1.4)', () => {
     expect(saved.chapters.c1).toBeTruthy()
   })
 
+  it('不定项：点选只是草稿，必须确定后才记为已答；确认按升序去重', () => {
+    const state = seedState()
+    const multi = q('多选题', 'multi', [0, 2], { options: ['a', 'b', 'c', 'd'] })
+    multi.answer = [0, 2]
+    state.chapters.c1.questions = [multi]
+    state.chapters.c1.quizSets[0].questions = [multi]
+    state.chapters.c1.quizSets[0].userAnswers = [undefined]
+    state.chapters.c1.userAnswers = [undefined]
+    state.settings.multiChoice = { optionCount: 4, partialCredit: true, allowSingleCorrect: true, allowAllCorrect: true }
+    const { data, quiz } = setup(state)
+    quiz.startSession()
+
+    quiz.selectOption(1)
+    expect(quiz.currentAnswer).toBe(undefined)
+    expect(quiz.hasAnswer).toBe(false)
+
+    expect(quiz.confirmMultiAnswer([2, 0, 2])).toBe(true)
+    expect(data.getActiveSet().userAnswers[0]).toEqual([0, 2])
+    expect(quiz.hasAnswer).toBe(true)
+    expect(quiz.stats.objCorrect).toBe(1)
+    expect(quiz.stats.partialCount).toBe(0)
+  })
+
+  it('不定项：少选在开启部分正确时计 partial，空选拒绝，我不会记为空数组', () => {
+    const state = seedState()
+    const multi = q('多选题', 'multi', [0, 2], { options: ['a', 'b', 'c', 'd'] })
+    multi.answer = [0, 2]
+    multi.tag = 'x'
+    state.chapters.c1.questions = [multi]
+    state.chapters.c1.quizSets[0].questions = [multi]
+    state.chapters.c1.quizSets[0].userAnswers = [undefined]
+    state.chapters.c1.userAnswers = [undefined]
+    state.settings.multiChoice = { optionCount: 4, partialCredit: true, allowSingleCorrect: true, allowAllCorrect: true }
+    const { data, quiz } = setup(state)
+    quiz.startSession()
+
+    expect(quiz.confirmMultiAnswer([])).toBe(false)
+    expect(quiz.confirmMultiAnswer([0])).toBe(true)
+    expect(quiz.stats.partialCount).toBe(1)
+    expect(quiz.stats.objCorrect).toBe(0)
+
+    // 新一轮用「我不会」提交空数组：算已答、判错
+    const st2 = seedState()
+    st2.chapters.c1.questions = [multi]
+    st2.chapters.c1.quizSets[0].questions = [multi]
+    st2.chapters.c1.quizSets[0].userAnswers = [undefined]
+    st2.settings.multiChoice = { optionCount: 4, partialCredit: true, allowSingleCorrect: true, allowAllCorrect: true }
+    setActivePinia(createPinia())
+    const { data: data2, quiz: quiz2 } = setup(st2)
+    quiz2.startSession()
+    quiz2.markDontKnow()
+    expect(data2.getActiveSet().userAnswers[0]).toEqual([])
+    expect(quiz2.hasAnswer).toBe(true)
+    expect(quiz2.stats.answered).toBe(1)
+    expect(quiz2.stats.wrongCount).toBe(1)
+  })
+
   it('答完题并结束本轮：标签统计每道题只计一次（避免 wrapper 丢失同步标记）', () => {
     const { data, quiz } = setup(seedState())
     quiz.startSession()

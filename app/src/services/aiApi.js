@@ -137,11 +137,12 @@ function aiHeaders({ apiKey, provider, model, stream }) {
   return h
 }
 
-export function buildAiGenerateBody({ textContent, imageUrls, typeCounts, prompt, chapterHistory, chapterId, selfCheck, reasoning, aiOverride }) {
+export function buildAiGenerateBody({ textContent, imageUrls, typeCounts, questionSettings, prompt, chapterHistory, chapterId, selfCheck, reasoning, aiOverride }) {
   return JSON.stringify({
     textContent,
     imageUrls: Array.isArray(imageUrls) ? imageUrls : [],
-    typeCounts: typeCounts || { single: 10, judge: 5, term: 2, short: 1 },
+    typeCounts: typeCounts || { single: 10, judge: 5, multi: 0, term: 2, short: 1 },
+    ...(questionSettings ? { questionSettings } : {}),
     prompt,
     selfCheck: selfCheck === true,
     chapterHistory: chapterHistory || {

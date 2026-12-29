@@ -9,7 +9,8 @@ import { useUserStore } from './user'
 import { useUiStore } from './ui'
 import { fetchWithAuth } from '../services/api'
 import * as chatApi from '../services/chatApi'
-import { resolveMediaUrl } from '../services/utils'
+import { resolveMediaUrl, normalizeIndexSet, correctIndices } from '../services/utils'
+import { getActiveMultiSettings } from '../services/questionSettings'
 
 const POLL_INTERVAL = 15000
 
@@ -512,39 +513,63 @@ export const useChatStore = defineStore('chat', () => {
     const question = (quizData.questions || [])[0]
     if (!question) return
 
-    const labels = ['A', 'B', 'C', 'D', 'E', 'F']
-    const rawAnswer = (question.answer !== undefined && question.answer !== null && question.answer !== '') ? question.answer : ''
+    const labels = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+    const isMulti = question.type === 'multi'
     let correctIdx = -1
-    if (rawAnswer !== '') {
-      correctIdx = labels.indexOf(String(rawAnswer).toUpperCase())
-      if (correctIdx === -1) {
-        const n = Number(rawAnswer)
-        if (!isNaN(n) && n >= 0 && n < labels.length) correctIdx = n
-      }
-    }
-
+    let correctAnswerIdx = correctIdx
+    let correctAnswerText = ''
     let chosenAnswer = ''
+    let chosenAnswerIdx = optionIndex
+    let chosenAnswerText = ''
     let correct = false
-    if (question.type === 'single') {
-      chosenAnswer = labels[optionIndex] || String(optionIndex)
-      correct = (optionIndex === correctIdx)
-    } else if (question.type === 'judge') {
-      chosenAnswer = optionIndex === 0 ? '正确' : '错误'
-      correct = (optionIndex === correctIdx)
-    }
+    let answerResult = 'wrong'
 
-    const correctAnswerIdx = correctIdx
-    const correctAnswerText = question.options && correctAnswerIdx >= 0
-      ? question.options[correctAnswerIdx]
-      : (question.type === 'judge' ? (correctAnswerIdx === 0 ? '正确' : '错误') : String(question.answer || ''))
-    const chosenAnswerIdx = optionIndex
-    const chosenAnswerText = question.options ? question.options[optionIndex] : chosenAnswer
+    if (isMulti) {
+      const chosen = normalizeIndexSet(optionIndex)
+      const correctSet = correctIndices(question)
+      chosenAnswerIdx = chosen
+      correctAnswerIdx = correctSet
+      chosenAnswer = chosen.map((i) => labels[i] || String(i)).join('、')
+      const correctLetters = correctSet.map((i) => labels[i] || String(i)).join('、')
+      correctAnswerText = correctSet.map((i) => labels[i] + '. ' + String((question.options || [])[i] ?? '')).join('；')
+      chosenAnswerText = chosen.map((i) => labels[i] + '. ' + String((question.options || [])[i] ?? '')).join('；')
+      const exact = chosen.length > 0 && chosen.length === correctSet.length && chosen.every((i) => correctSet.includes(i))
+      const noWrong = chosen.length > 0 && chosen.every((i) => correctSet.includes(i))
+      const partial = !exact && noWrong && chosen.length < correctSet.length && getActiveMultiSettings().partialCredit
+      correct = exact
+      answerResult = exact ? 'correct' : (partial ? 'partial' : 'wrong')
+      if (chosen.length === 0) chosenAnswer = '未选择'
+      if (correctSet.length === 0) correctAnswerText = correctLetters
+    } else {
+      const rawAnswer = (question.answer !== undefined && question.answer !== null && question.answer !== '') ? question.answer : ''
+      if (rawAnswer !== '') {
+        correctIdx = labels.indexOf(String(rawAnswer).toUpperCase())
+        if (correctIdx === -1) {
+          const n = Number(rawAnswer)
+          if (!isNaN(n) && n >= 0 && n < labels.length) correctIdx = n
+        }
+      }
+      correctAnswerIdx = correctIdx
+      if (question.type === 'single') {
+        chosenAnswer = labels[optionIndex] || String(optionIndex)
+        correct = (optionIndex === correctIdx)
+      } else if (question.type === 'judge') {
+        chosenAnswer = optionIndex === 0 ? '正确' : '错误'
+        correct = (optionIndex === correctIdx)
+      }
+      answerResult = correct ? 'correct' : 'wrong'
+      correctAnswerText = question.options && correctAnswerIdx >= 0
+        ? question.options[correctAnswerIdx]
+        : (question.type === 'judge' ? (correctAnswerIdx === 0 ? '正确' : '错误') : String(question.answer || ''))
+      chosenAnswerText = question.options ? question.options[optionIndex] : chosenAnswer
+    }
 
     const newQuizData = {
       ...quizData,
       _result: {
         answered: true,
         correct,
+        answerResult,
         chosenAnswer,
         chosenAnswerIdx,
         chosenAnswerText,
@@ -557,13 +582,17 @@ export const useChatStore = defineStore('chat', () => {
     const ok = await updateQuizMessage(msgId, newQuizData)
     if (!ok) {
       // 兜底：端点不存在时发系统消息（语义同 legacy）
-      const labels2 = ['A', 'B', 'C', 'D', 'E', 'F']
-      const fbCorrect = correctAnswerIdx >= 0 ? labels2[correctAnswerIdx] : ''
-      const fbYour = chosenAnswerIdx >= 0 ? labels2[chosenAnswerIdx] : ''
-      const resultText = (correct ? '回答正确！' : '回答错误') +
+      const fbCorrect = Array.isArray(correctAnswerIdx)
+        ? correctAnswerIdx.map((i) => labels[i] || i).join('、')
+        : (correctAnswerIdx >= 0 ? labels[correctAnswerIdx] : '')
+      const fbYour = Array.isArray(chosenAnswerIdx)
+        ? chosenAnswerIdx.map((i) => labels[i] || i).join('、')
+        : (chosenAnswerIdx >= 0 ? labels[chosenAnswerIdx] : '')
+      const head = answerResult === 'partial' ? '部分正确' : (correct ? '回答正确！' : '回答错误')
+      const resultText = head +
         '\n作答人：' + ((user.user && (user.user.displayName || user.user.username)) || '') +
-        '\n你的答案：' + fbYour + '. ' + (chosenAnswerText || '') +
-        '\n标准答案：' + fbCorrect + '. ' + (correctAnswerText || '')
+        '\n你的答案：' + (Array.isArray(chosenAnswerIdx) ? (chosenAnswerText || fbYour) : (fbYour + '. ' + (chosenAnswerText || ''))) +
+        '\n标准答案：' + (Array.isArray(correctAnswerIdx) ? (correctAnswerText || fbCorrect) : (fbCorrect + '. ' + (correctAnswerText || '')))
       try { await chatApi.sendMessage(openRoomId.value, { content: resultText, msg_type: 'text' }) } catch (e2) { /* ignore */ }
     }
   }

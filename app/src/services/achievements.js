@@ -28,7 +28,7 @@ export function computeGlobalStats(state) {
   let totalAnswered = 0, totalCorrect = 0, totalWrong = 0
   let totalRounds = state.history ? state.history.length : 0
   let maxStreak = 0, hasPerfectSession = false
-  const typeDist = { single: 0, judge: 0, term: 0, short: 0 }
+  const typeDist = { single: 0, judge: 0, multi: 0, term: 0, short: 0 }
   ;(state.history || []).forEach((r) => {
     if (!r.questions) return
     let streak = 0
@@ -42,7 +42,7 @@ export function computeGlobalStats(state) {
         }
       }
     })
-    if (r.total >= 10 && r.wrong === 0) hasPerfectSession = true
+    if (r.total >= 10 && r.wrong === 0 && (r.partial || 0) === 0) hasPerfectSession = true
   })
   const totalChapters = Object.values(state.chapters).filter((ch) => ch.questions && ch.questions.length > 0).length
   return { totalAnswered, totalCorrect, totalWrong, totalRounds, maxStreak, hasPerfectSession, totalSubjects: Object.keys(state.subjects).length, totalChapters, typeDist }
