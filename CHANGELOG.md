@@ -19,6 +19,13 @@
 - app **449** 例 / 45 文件、server **474** 例 / 71 文件、desktop **34** 例、scripts **6** 例全绿；app/server lint 0 error；`vite build` 成功（`dist/index.html` 844,337 B，内容清单 `7be7a5cf…`，shell 3.42.0）。
 - **本次包含服务端 API 与数据库迁移 026，需要安装 3.42.0 桌面安装包**；网页端随静态产物生效，旧桌面壳不能只靠内容更新获得完整版本。
 
+### 发布记录（2026-12-30）
+- 用户确认按 v3.42.0 完整发布。`main` 提交 `9eafaff` 与 annotated tag `v3.42.0` 已推送；CI（52575149801）、Release（52575161983）、Pages（52575148247）均成功，GitHub Release 为 latest，非 prerelease。
+- beta 与生产已部署 3.42.0：本地、beta、生产源站 `index.html` 同为 SHA-256 `23fd6776…`（844,337 B），内容清单 `7be7a5cf…` / 67 文件、shell 3.42.0；双环境只读冒烟均 4/4；生产迁移 026 已应用，待执行 0。
+- 桌面稳定渠道执行 `add --force --prune --keep 3`：现为 [已撤回]3.44.0、3.42.0、3.41.0（3.40.1 已剪枝）；`/latest` 与 stable feed 均为 3.42.0，3.44.0 下载仍为 410。GitHub Release 三资产：exe 85,496,881 B / `2acb3a8f…`，blockmap 90,446 B / `1797154d…`，latest.yml 339 B / `d5485ebb…`；公网完整下载 85,496,881 B，SHA-256 `2acb3a8f…`，与官方 digest 一致。
+- 本轮部署前未另生成独立生产库快照；发布后已补当前生产库、server 代码与 downloads 备份到 `/root/qbao-backups/20261230-v3420/`，并归档 v3.41.0 server 源码与旧 app `app.bak_20261230_012656`。内测测试账号与题包数据暂留，未清理。
+- Android 壳无原生变化，功能随主站网页生效，无需重建 APK。
+
 ## v3.41.0（正式版 · questionbox.cn）
 
 ### 不定项选择题
