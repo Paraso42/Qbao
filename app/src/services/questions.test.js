@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calcStats, getQuestionId, simpleHash, reclassifyTagsByRound, rebuildChapterAnswersFromSets, flattenQbankSelection, applyQbankTag, questionAnswerState } from './questions'
+import { calcStats, getQuestionId, simpleHash, reclassifyTagsByRound, rebuildChapterAnswersFromSets, flattenQbankSelection, applyQbankTag, questionAnswerState, qbankRoundKeys, qbankGroupKeys, selectionState, toggleSelectionKeys } from './questions'
 
 describe('questions', () => {
   it('calcStats 统计客观/主观/错误', () => {
@@ -132,6 +132,23 @@ describe('题库批量操作', () => {
     const items = flattenQbankSelection(groups, new Set(['b', 'c', 'missing']))
     expect(items.map((it) => it.key)).toEqual(['b', 'c'])
     expect(flattenQbankSelection(null, new Set(['a']))).toEqual([])
+  })
+
+  it('整轮/整章可以一次加入或取消，部分已选时点击补齐该范围', () => {
+    const round = { items: [{ key: 'a' }, { key: 'b' }] }
+    const group = { rounds: [round, { items: [{ key: 'c' }] }] }
+    expect(qbankRoundKeys(round)).toEqual(['a', 'b'])
+    expect(qbankGroupKeys(group)).toEqual(['a', 'b', 'c'])
+    expect(qbankRoundKeys(null)).toEqual([])
+
+    const selected = new Set(['a'])
+    expect(selectionState(['a', 'b'], selected)).toEqual({ count: 1, total: 2, all: false, partial: true })
+    toggleSelectionKeys(selected, ['a', 'b'])
+    expect(Array.from(selected)).toEqual(['a', 'b'])
+    expect(selectionState(['a', 'b'], selected).all).toBe(true)
+    toggleSelectionKeys(selected, ['a', 'b'])
+    expect(selected.size).toBe(0)
+    expect(selectionState([], selected)).toEqual({ count: 0, total: 0, all: false, partial: false })
   })
 
   it('applyQbankTag 定位选中轮次并同步同签名的题库副本，不误伤其他题', () => {

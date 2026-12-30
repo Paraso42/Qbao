@@ -18,17 +18,17 @@
         <label class="qb-check"><input type="checkbox" v-model="qbOnlyWrong"> 仅显示错题</label>
         <div class="qb-search"><Icon name="search" :size="14" /><input v-model="qbKeyword" class="qb-input" type="text" placeholder="搜索题目/标签..."></div>
         <template v-if="qbSelectMode">
-          <span class="qb-sel-count">已选 {{ qbSelected.size }} 题</span>
+          <span class="qb-sel-count">已选 {{ qbSelectedItems.length }} 题</span>
           <select v-model="qbMoveTarget" class="select" style="max-width: 180px">
             <option value="">移动到章节…</option>
             <option v-for="m in qbMoveChapters" :key="m.cid" :value="m.cid">{{ m.name }}</option>
           </select>
-          <button class="btn btn-secondary btn-small" :title="qbSelected.size > 1 ? '打包分享所选题目' : '分享所选题目'" @click="qbBulkShare"><Icon name="share" :size="12" /> 分享</button>
+          <button class="btn btn-primary btn-small" :title="qbSelectedItems.length > 1 ? '打包分享所选题目' : '分享所选题目'" @click="qbBulkShare"><Icon name="share" :size="12" /> 分享</button>
           <button class="btn btn-secondary btn-small" @click="qbBulkTag"><Icon name="tag" :size="12" /> 设标签</button>
           <button class="btn btn-danger btn-small" @click="qbBulkDelete"><Icon name="trash" :size="12" /> 删除</button>
-          <button class="btn btn-ghost btn-small" @click="qbExitSelect">退出</button>
+          <button class="btn btn-ghost btn-small" @click="qbExitSelect">取消</button>
         </template>
-        <button v-else class="btn btn-ghost btn-small" @click="qbEnterSelect"><Icon name="check" :size="13" /> 批量</button>
+        <button v-else class="btn btn-primary btn-small" title="选择题目并分享" @click="qbEnterSelect"><Icon name="share" :size="13" /> 分享</button>
         <div class="qb-tool-actions">
           <button class="btn btn-secondary btn-small" @click="ui.openImport()"><Icon name="upload" :size="13" /> 导入</button>
           <button class="btn btn-secondary btn-small" @click="exportChapter"><Icon name="download" :size="13" /> 导出</button>
@@ -39,6 +39,10 @@
           <span class="qb-caret"><Icon name="chevron-down" :size="13" :class="{ rotated: !openQbGroups.has(group.cid) }" /></span>
           {{ group.chName }}
           <span v-if="data.state.currentChapterId === group.cid" class="qb-current">当前</span>
+          <label v-if="qbSelectMode" class="qb-scope-btn" :title="qbGroupSelectionState(group).count + ' / ' + qbGroupSelectionState(group).total + ' 题已选'" @click.stop>
+            <input type="checkbox" :checked="qbGroupSelectionState(group).all" :indeterminate.prop="qbGroupSelectionState(group).partial" @change="qbToggleGroupSelection(group)">
+            全选本章
+          </label>
           <span class="qb-meta">{{ group.total }} 题 · {{ group.rounds.length }} 轮出题</span>
         </h4>
         <template v-if="openQbGroups.has(group.cid)">
@@ -47,6 +51,10 @@
             <div class="qb-round-head" role="button" @click="toggleQbRound(r.key)">
               <span class="qb-caret"><Icon name="chevron-down" :size="12" :class="{ rotated: !openQbRounds.has(r.key) }" /></span>
               <span class="qb-round-title">{{ r.title }}</span>
+              <label v-if="qbSelectMode" class="qb-scope-btn" :title="qbRoundSelectionState(r).count + ' / ' + qbRoundSelectionState(r).total + ' 题已选'" @click.stop>
+                <input type="checkbox" :checked="qbRoundSelectionState(r).all" :indeterminate.prop="qbRoundSelectionState(r).partial" @change="qbToggleRoundSelection(r)">
+                全选本轮
+              </label>
               <span class="qb-meta">{{ r.items.length }} 题</span>
             </div>
             <template v-if="openQbRounds.has(r.key)">
@@ -182,7 +190,7 @@ import { downloadTextFile, exportQuestionsJson } from '../services/importExport'
 import { useQuizStore } from '../stores/quiz'
 import { useUserStore } from '../stores/user'
 import { isObjType, getCi } from '../services/utils'
-import { flattenQbankSelection, applyQbankTag, questionAnswerState } from '../services/questions'
+import { flattenQbankSelection, applyQbankTag, questionAnswerState, qbankGroupKeys, qbankRoundKeys, selectionState, toggleSelectionKeys } from '../services/questions'
 import { getAnswerResult, correctIndices, normalizeIndexSet } from '../services/utils'
 import { composeSubjExam, getExamSettings } from '../services/exam'
 import { renderMarkdown } from '../services/utils'
@@ -364,9 +372,19 @@ const qbMoveTarget = ref('')
 function qbEnterSelect() { qbSelectMode.value = true; qbSelected.clear() }
 function qbExitSelect() { qbSelectMode.value = false; qbSelected.clear(); qbMoveTarget.value = '' }
 function qbToggleSelect(key) { if (qbSelected.has(key)) qbSelected.delete(key); else qbSelected.add(key) }
+function qbGroupSelectionState(group) { return selectionState(qbankGroupKeys(group), qbSelected) }
+function qbRoundSelectionState(round) { return selectionState(qbankRoundKeys(round), qbSelected) }
+function qbToggleGroupSelection(group) { toggleSelectionKeys(qbSelected, qbankGroupKeys(group)) }
+function qbToggleRoundSelection(round) { toggleSelectionKeys(qbSelected, qbankRoundKeys(round)) }
 
 // 选中项还原为 qbankGroups 中的条目（含 q/章节引用）
 const qbSelectedItems = computed(() => flattenQbankSelection(qbankGroups.value, qbSelected))
+// 搜索/筛选或数据刷新后，丢掉不再可见的旧勾选，选中数始终对应用户当前看到的题。
+watch(qbankGroups, (groups) => {
+  if (!qbSelectMode.value) return
+  const valid = new Set(groups.flatMap((g) => qbankGroupKeys(g)))
+  Array.from(qbSelected).forEach((key) => { if (!valid.has(key)) qbSelected.delete(key) })
+})
 function qbBulkShare() {
   const items = qbSelectedItems.value
   if (!items.length) { ui.toast('请先勾选题目', 'err'); return }
@@ -786,6 +804,9 @@ watch(() => ui.activeScreen, (screen) => {
 .qb-tool-actions { display: flex; gap: var(--space-sm); margin-left: auto; }
 .markdown-body { word-break: break-word; }
 .qb-sel-count { font-size: var(--fs-xs); color: var(--color-primary); }
+.qb-scope-btn { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 3px 8px; border: 1px solid var(--border-light); border-radius: 999px; background: var(--surface-card); color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.qb-scope-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
+.qb-scope-btn input { width: 14px; height: 14px; margin: 0; accent-color: var(--color-primary); cursor: pointer; }
 .qb-sel-box { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--border-default); border-radius: 4px; color: var(--text-muted); flex-shrink: 0; }
 .qb-sel-box.on { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
 </style>

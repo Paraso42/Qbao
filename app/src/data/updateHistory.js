@@ -3,6 +3,21 @@
 // app 版本并把 type 设为 content，桌面壳版本保持不变。
 export const UPDATE_HISTORY = [
   {
+    version: '3.43.1',
+    date: '2026-12-30',
+    type: 'content',
+    title: '分享题目更好找了：按整轮、整章或答题历史选择',
+    sections: [
+      {
+        title: '选好要分享的题目',
+        items: [
+          '题库右上角的「批量」改为「分享」；进入后可以直接勾选一整轮、一整章，或单独勾几道题。',
+          '答题历史新增「分享题目」和每轮的「分享本轮」：可整轮分享，也可展开后逐题勾选。'
+        ]
+      }
+    ]
+  },
+  {
     version: '3.43.0',
     date: '2026-12-30',
     type: 'installer',

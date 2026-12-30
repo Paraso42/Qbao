@@ -204,6 +204,36 @@ export function flattenQbankSelection(groups, selectedKeys) {
   return Array.from(selectedKeys || []).map((k) => byKey.get(k)).filter(Boolean)
 }
 
+// 分享范围选择：整轮/整章都以题库条目的 key 为准；部分已选时再次点击会补齐，全部已选时清空该范围。
+export function qbankRoundKeys(round) {
+  if (!round || !Array.isArray(round.items)) return []
+  return round.items.map((it) => it && it.key).filter(Boolean)
+}
+
+export function qbankGroupKeys(group) {
+  if (!group || !Array.isArray(group.rounds)) return []
+  return group.rounds.flatMap(qbankRoundKeys)
+}
+
+export function selectionState(keys, selectedKeys) {
+  const unique = Array.from(new Set((keys || []).filter(Boolean)))
+  const count = unique.reduce((n, k) => n + (selectedKeys && selectedKeys.has(k) ? 1 : 0), 0)
+  return {
+    count,
+    total: unique.length,
+    all: unique.length > 0 && count === unique.length,
+    partial: count > 0 && count < unique.length
+  }
+}
+
+export function toggleSelectionKeys(selectedKeys, keys) {
+  const unique = Array.from(new Set((keys || []).filter(Boolean)))
+  if (unique.length === 0) return false
+  const all = unique.every((k) => selectedKeys.has(k))
+  unique.forEach((k) => { if (all) selectedKeys.delete(k); else selectedKeys.add(k) })
+  return !all
+}
+
 // 题库设标签：按选中条目定位到具体轮次/旧题库条目，并同步该章节内
 // 同题干、同题型、同答案的题库副本，避免题库显示与聚合题库脱节。
 export function applyQbankTag(state, item, tag) {
