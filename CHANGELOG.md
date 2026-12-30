@@ -8,7 +8,7 @@
 ### 质量与发布形态
 - app **455** 例 / 46 文件通过（新增 1 例范围选择单测）；app lint 0 error；`vite build` 成功（`dist/index.html` 863,860 B，SHA-256 `0b58cf6f…`，内容清单 3.43.1 / 67 文件、shell 3.43.0）；`desktop/test/content-update.test.js` 11/11。
 - **仅改 `app/` 的界面内容更新**：界面版本升至 3.43.1，`desktopShellVersion` 保持 3.43.0；不重新构建安装包、不推 tag/Release，不涉及 server 或数据库。3.43.0 桌面壳通过内容更新机制获取。
-- **内测**：2026-12-30 已部署 beta，本地 / beta `index.html` 与 content-manifest 哈希逐字节一致；Playwright 已验题库与历史整章/整轮/逐题选择及分享弹窗。等待用户验收后再上生产。
+- **上线验证**：2026-12-30 已部署 beta，用户测试通过后部署生产。本地、beta、生产 `index.html` 同为 SHA-256 `0b58cf6f…`（863,860 B），content-manifest 同为 `ab88210d…` / 67 文件；Playwright 已验题库与历史整章/整轮/逐题选择及分享弹窗，生产只读冒烟 4/4 通过。
 
 ## v3.43.0（正式版 · questionbox.cn）
 
