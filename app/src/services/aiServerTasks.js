@@ -42,6 +42,8 @@ export function createServerTaskController({ user, ui, data }) {
   let initialRefreshDone = false
   // 本次运行中已经弹过 toast 的失败任务，避免每 8 秒轮询重复打扰。
   const notifiedFailures = new Set()
+  // 完成提醒同样只弹一次；首次加载的既有完成任务只入表，不再提醒。
+  const notifiedCompletions = new Set()
 
   function seenSet() {
     const key = failureStorageKey(user)
@@ -86,13 +88,11 @@ export function createServerTaskController({ user, ui, data }) {
     unreadFailureIds.value = []
   }
 
-  function syncFailureAlerts() {
-    const failed = (serverTasks.value || []).filter((task) => task && task.status === 'failed')
-    // 任务列表已经打开时，用户能直接看到失败区，视为已读。
-    if (queueDialogOpen.value) {
-      acknowledgeFailedTasks()
-      return
-    }
+  function syncTaskAlerts() {
+    const tasks = serverTasks.value || []
+    // 任务列表打开时，失败原因已在列表中，视为已读；新失败不重复弹 toast。
+    if (queueDialogOpen.value) acknowledgeFailedTasks()
+    const failed = tasks.filter((task) => task && task.status === 'failed')
     const seen = seenSet()
     const unread = failed.filter((task) => {
       const id = taskId(task)
@@ -101,19 +101,34 @@ export function createServerTaskController({ user, ui, data }) {
     unreadFailureIds.value = unread.map(taskId)
 
     const fresh = unread.filter((task) => !notifiedFailures.has(taskId(task)))
-    if (fresh.length === 0) return
     for (const task of fresh) notifiedFailures.add(taskId(task))
     // 首次加载只保留红色入口，不在用户刚打开应用时弹出一串历史失败；
     // 当前页面的章节失败提示仍会展示。
-    if (!initialRefreshDone) return
-
-    const newest = fresh[0]
-    const reason = newest.error || '服务端未提供具体原因'
-    if (fresh.length === 1) {
-      ui.toast('出题失败：' + chapterName(newest) + ' · ' + reason, 'err', 12000)
-    } else {
-      ui.toast('有 ' + fresh.length + ' 个出题任务失败，最近：' + chapterName(newest) + ' · ' + reason, 'err', 12000)
+    if (initialRefreshDone && !queueDialogOpen.value && fresh.length > 0) {
+      const newest = fresh[0]
+      const reason = newest.error || '服务端未提供具体原因'
+      if (fresh.length === 1) {
+        ui.toast('出题失败：' + chapterName(newest) + ' · ' + reason, 'err', 12000)
+      } else {
+        ui.toast('有 ' + fresh.length + ' 个出题任务失败，最近：' + chapterName(newest) + ' · ' + reason, 'err', 12000)
+      }
     }
+
+    const freshCompleted = tasks.filter((task) => task && task.status === 'completed' && taskId(task) && !notifiedCompletions.has(taskId(task)))
+    for (const task of tasks) {
+      if (task && task.status === 'completed' && taskId(task)) notifiedCompletions.add(taskId(task))
+    }
+    if (initialRefreshDone && !queueDialogOpen.value && freshCompleted.length > 0) {
+      const newest = freshCompleted[0]
+      const count = (newest.result && newest.result.questionCount) || 0
+      const tail = count ? ' · 生成 ' + count + ' 题' : ''
+      if (freshCompleted.length === 1) {
+        ui.toast('出题完成：' + chapterName(newest) + tail, 'ok', 8000)
+      } else {
+        ui.toast('有 ' + freshCompleted.length + ' 个出题任务完成，最近：' + chapterName(newest) + tail, 'ok', 8000)
+      }
+    }
+
   }
 
   async function refreshServerTasks() {
@@ -121,7 +136,7 @@ export function createServerTaskController({ user, ui, data }) {
     serverTasksLoading.value = true
     try {
       serverTasks.value = await listAiServerTasks(50)
-      syncFailureAlerts()
+      syncTaskAlerts()
       initialRefreshDone = true
       if (hasActiveServerTasks()) startServerTaskPolling()
       else if (!queueDialogOpen.value) stopServerTaskPolling()
@@ -169,7 +184,6 @@ export function createServerTaskController({ user, ui, data }) {
 
   function openQueueDialog() {
     queueDialogOpen.value = true
-    acknowledgeFailedTasks()
     startServerTaskPolling()
     return refreshServerTasks()
   }

@@ -85,6 +85,15 @@ describe('aiServerTasks 服务端任务控制器', () => {
     expect(ui.toast).not.toHaveBeenCalled()
   })
 
+  it('首次加载已有的完成历史不弹提醒', async () => {
+    listAiServerTasks.mockResolvedValue([
+      { id: 'st_done_old', chapterId: 'c1', status: 'completed', resultRoundId: 'r_1', result: { questionCount: 5 } },
+    ])
+    await ctl.refreshServerTasks()
+    await ctl.refreshServerTasks()
+    expect(ui.toast).not.toHaveBeenCalled()
+  })
+
   it('任务由进行中变为失败时弹出明显提示并保留未读入口', async () => {
     listAiServerTasks.mockResolvedValue([{ id: 'st1', chapterId: 'c1', status: 'running' }])
     await ctl.refreshServerTasks()
@@ -105,6 +114,25 @@ describe('aiServerTasks 服务端任务控制器', () => {
       12000
     )
     expect(ui.toast.mock.calls[0][0]).toContain('ChatECNU 服务暂时不可用（HTTP 503）')
+  })
+
+  it('任务由进行中变为完成时只提醒一次', async () => {
+    listAiServerTasks.mockResolvedValue([{ id: 'st1', chapterId: 'c1', status: 'running' }])
+    await ctl.refreshServerTasks()
+    expect(ui.toast).not.toHaveBeenCalled()
+
+    listAiServerTasks.mockResolvedValue([{
+      id: 'st1',
+      chapterId: 'c1',
+      status: 'completed',
+      resultRoundId: 'r_1',
+      result: { questionCount: 5 },
+    }])
+    await ctl.pollServerTasksOnce()
+    expect(ui.toast).toHaveBeenCalledWith('出题完成：「干细胞」 · 生成 5 题', 'ok', 8000)
+
+    await ctl.refreshServerTasks()
+    expect(ui.toast).toHaveBeenCalledTimes(1)
   })
 
   it('打开任务列表即视为已读，清除未读入口并持久化到账号本地存储', async () => {

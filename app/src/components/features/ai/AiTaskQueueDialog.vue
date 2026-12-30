@@ -3,23 +3,6 @@
   <Modal :open="ai.queueDialogOpen" wide @close="ai.closeQueueDialog">
     <h3 class="tq-title">出题任务</h3>
 
-    <template v-if="failedTasks.length > 0">
-      <div class="tq-server-head">
-        <h4 class="tq-section tq-fail-heading"><Icon name="warning" :size="14" /> 失败（{{ failedTasks.length }}）</h4>
-      </div>
-      <div class="tq-list tq-fail-list">
-        <div v-for="st in failedTasks" :key="st.id" class="task-item task-item-failed">
-          <span class="task-fail-icon" aria-hidden="true"><Icon name="warning" :size="16" /></span>
-          <div class="task-main">
-            <div class="task-title">{{ chapterName(st) }}</div>
-            <div class="task-error">{{ st.error || '服务端未提供具体原因' }}</div>
-          </div>
-          <span class="pill pill-fail">失败</span>
-          <button class="btn btn-secondary btn-small" :disabled="!chapterExists(st)" @click="openChapter(st)">查看章节</button>
-        </div>
-      </div>
-    </template>
-
     <div class="tq-server-head">
       <h4 class="tq-section">进行中</h4>
       <button class="btn btn-ghost btn-small" :disabled="ai.serverTasksLoading" @click="ai.refreshServerTasks">刷新</button>
@@ -50,6 +33,21 @@
           </div>
           <span class="pill" :class="'pill-' + pillType(st.status)">{{ statusText(st.status) }}</span>
           <button v-if="canOpenRound(st)" class="btn btn-secondary btn-small" @click="openRound(st)">进入本轮</button>
+        </div>
+      </div>
+    </details>
+
+    <details v-if="failedTasks.length > 0" class="tq-history tq-failure">
+      <summary><span class="tq-fail-heading"><Icon name="warning" :size="14" /> 失败任务（{{ failedTasks.length }}）</span></summary>
+      <div class="tq-list tq-fail-list">
+        <div v-for="st in failedTasks" :key="st.id" class="task-item task-item-failed">
+          <span class="task-fail-icon" aria-hidden="true"><Icon name="warning" :size="16" /></span>
+          <div class="task-main">
+            <div class="task-title">{{ chapterName(st) }}</div>
+            <div class="task-error">{{ st.error || '服务端未提供具体原因' }}</div>
+          </div>
+          <span class="pill pill-fail">失败</span>
+          <button class="btn btn-secondary btn-small" :disabled="!chapterExists(st)" @click="openChapter(st)">查看章节</button>
         </div>
       </div>
     </details>
