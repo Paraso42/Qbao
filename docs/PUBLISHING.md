@@ -126,9 +126,10 @@ node scripts/publish-installer.js retract --channel stable --version 3.35.0 --re
 ## 7. 测试版（beta）构建
 
 ```bash
-# 不改任何跟踪文件；版本号由构建时覆盖（产物：Qbao-Setup-X.Y.Z-beta.N.exe + latest-beta.yml + blockmap）
+# 不改任何跟踪文件；版本号由构建时覆盖（产物：Qbao-Setup-X.Y.Z-beta.N.exe + blockmap，
+# electron-builder 可能把更新元数据命名为 latest-beta.yml 或 beta.yml，以实际输出为准）
 npx electron-builder --win nsis --publish never --config.extraMetadata.version=3.35.0-beta.1
-# 暂存目录内把 latest-beta.yml 改名为 latest.yml 后入库（beta 渠道目录固定使用 latest.yml）
+# 暂存目录内把该 yml 复制/改名为 latest.yml 后入库（beta 渠道目录固定使用 latest.yml）
 node scripts/publish-installer.js add --dir <stage> --channel beta [--prune]
 ```
 - 测试者订阅方式：desktop/config.local.json 或用户设置写入 `updateChannel: beta`。
@@ -187,27 +188,47 @@ node scripts/publish-mobile.js retract --platform android --version 1.0.0 --reas
 > 分发入口：网页端设置页「桌面端」已升级为「**下载中心**」（Windows/Android/iOS 三端卡片，
 > 按访问设备 UA 自动高亮「本机」）；落地页 /dl 同构（?platform=android|ios，UA 自动跳转）。
 
-## 9. 桌面内容更新（免安装，v3.39 起）
+## 9. 桌面内容更新（免安装，v3.39 起；v3.43 起带独立版本号并手动应用）
 
 适用于只改 `app/` 前端、且不依赖新桌面壳能力的小更新（文案、样式、交互、纯前端逻辑）。
-**不改 server / desktop 代码、不 bump 三端版本、不构建安装包、不推 tag、不走 Release。**
+**不改 server / desktop 代码、不构建安装包、不推 tag、不走 Release。**
+
+v3.43 起，纯界面更新也递增用户可见的版本号，但只 bump `app/package.json` 的 `version`：
+`version` 是界面内容版本（如 3.43.1、3.43.2…），`desktopShellVersion` 是桌面壳兼容基准
+（如 3.43.0，只有重新出安装包时才调整）。`app/package-lock.json` 根版本同步更新；
+不需要改 server/desktop 的版本。
 
 ```powershell
-# 1) 本地验证
+# 1) 更新 app/package.json 的 version（例如从 3.43.0 → 3.43.1；desktopShellVersion 保持 3.43.0），
+#    同步 app/package-lock.json 根版本，并在 app/src/data/updateHistory.js 顶部新增同版本记录
+# 2) 本地验证
 cd app; npm test; npm run lint; npm run build
-# dist/content-manifest.json 自动生成，shellVersion 必须等于已安装桌面壳版本（3.39.x 之类）
+# dist/content-manifest.json 自动生成 version / shellVersion / title / releasedAt / changes
 cd ..; node --test desktop/test/content-update.test.js
 
-# 2) 验收后发布到目标环境（beta / prod）
+# 3) 验收后发布到目标环境（beta / prod）
 ./scripts/stage.ps1 -Env beta -Mode app
 ./scripts/stage.ps1 -Env prod -Mode app
 ```
 
 - 静态产物中的 `content-manifest.json` 必须与 `index.html` 一起发布；桌面端从 API 根推导静态根
-  （`https://host/api/v1` → `https://host/`），在启动后及每 6 小时拉取。
+  （`https://host/api/v1` → `https://host/`），在启动后及每 6 小时检查清单。
 - 下载内容先写 userData 临时目录，逐文件校验大小/SHA-256、入口 CSP、壳版本后原子写入；
-  当前会话继续用旧内容，**下次启动生效**。失败或离线时回退安装包内嵌前端。
+  **下载并校验成功后立即刷新当前窗口生效，不重启 Electron**；失败、离线或服务器切换时保留/
+  回退当前可用内容（最终回退安装包内嵌前端）。安装包内嵌清单参与“已是最新”比较。
+- 后台自动检查只提示可用，不自动下载。用户可在「设置 → 桌面端 → 软件更新」点「检查更新」
+  （同时检查安装包与界面内容）或「检查内容」；发现内容更新后显示说明，可选择「下载并应用」
+  或「暂不」。「暂不」只停止该版本的后台提醒，设置里的可更新入口和下载按钮仍然保留。
+- 判断是否更新以界面 `version` 为准，只有严格高于当前内容版本才会提示；同版本或旧版本
+  （例如 CDN/服务器回滚到旧清单）不会触发更新或降级。每次纯界面发布都必须递增 patch。
+- 「下载并应用」固定用户刚确认的 `contentVersion`。如果服务器在检查后、下载前又换了包，
+  下载会被拒绝并自动重新检查，展示新版本说明让用户重新确认。
+- 每个可见版本都要在 `app/src/data/updateHistory.js` 顶部记录标题、日期、类型（`installer` /
+  `content`）和分组说明；设置里的「更新记录」读取同一份数据，安装包清单的 `title` 与
+  `changes` 也由同版本记录生成。
 - 发布后用 `curl` 确认清单为 `application/json` 且 `shellVersion` 匹配当前安装包，并在 Windows
-  桌面端验证“重启后界面变化、无需安装”。服务器只提供清单而没有内容文件时不会激活。
+  桌面端验证“检查 → 下载并应用 → 界面刷新且版本号变化，无需重装、无需重启客户端”。
+  服务器只提供清单而没有内容文件时不会激活。
 - 必须走安装包的情况：改 `server/`（API/数据库/计费）、改 `desktop/` 壳或 preload/IPC、前端
-  需要新的桌面能力。首次具备本能力的 v3.39.0 仍需安装包。
+  需要新的桌面能力。v3.43.0 首次引入“带版本号、手动下载并应用”的桌面能力，因此该版本需要
+  完整安装包；此后的同一桌面壳版本内，纯前端更新都可直接使用本流程。

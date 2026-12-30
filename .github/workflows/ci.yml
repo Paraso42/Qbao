@@ -104,7 +104,8 @@ jobs:
             const crypto = require('crypto');
             const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
             const mf = JSON.parse(fs.readFileSync('dist/content-manifest.json', 'utf8'));
-            if (mf.schemaVersion !== 1 || mf.shellVersion !== pkg.version) { console.error('内容更新清单版本不匹配'); process.exit(1); }
+            const shellVersion = pkg.desktopShellVersion || pkg.version;
+            if (mf.schemaVersion !== 1 || mf.shellVersion !== shellVersion || mf.version !== pkg.version) { console.error('内容更新清单版本不匹配'); process.exit(1); }
             const entry = (mf.files || []).find((f) => f.path === 'index.html');
             if (!entry) { console.error('内容更新清单缺少 index.html'); process.exit(1); }
             const actual = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');

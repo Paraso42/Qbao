@@ -98,7 +98,7 @@ function createHarness(options = {}) {
       apiBase: options.apiBase !== undefined ? options.apiBase : 'https://qbao.example.com/api/v1',
       updateChannel: options.updateChannel || 'stable',
       serverLabel: '测试服务器',
-    });
+    }, options.afterCheck ? { afterCheck: options.afterCheck } : undefined);
   } catch (e) {
     Module._load = originalLoad;
     global.setTimeout = realSetTimeout;
@@ -236,6 +236,27 @@ test('强制更新下载完成只弹一次“更新已就绪”，随后调用�
     assert.equal(h.state.quitCalls, 1);
     assert.deepEqual(h.state.dialogs.map((d) => d.title), ['需要更新才能继续使用', '更新已就绪']);
     assert.equal(h.state.sent.filter((x) => x.payload && x.payload.state === 'downloaded').length, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('手动检查更新即使安装包更新源不可用，也继续检查界面内容并返回结果', async () => {
+  const calls = [];
+  const h = createHarness({
+    apiBase: '',
+    afterCheck: async (arg) => {
+      calls.push(arg);
+      return { ok: true, hasUpdate: true, version: '3.43.1' };
+    },
+  });
+  try {
+    const r = await h.checkUpdates();
+    assert.match(r.error, /未配置更新源/);
+    assert.equal(r.hasUpdate, false);
+    assert.deepEqual(calls, [{ manual: true }]);
+    assert.equal(r.content.version, '3.43.1');
+    assert.equal(h.state.downloadCalls, 0, '界面内容只做检查，绝不在这里自动下载');
   } finally {
     h.cleanup();
   }

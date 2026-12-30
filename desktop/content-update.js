@@ -2,9 +2,10 @@
 
 // Qbao 桌面端“内容更新”（不依赖 Electron，可在 node:test 中单测）
 //
-// 目标：前端界面类小改动不需要重新安装桌面端。桌面应用启动时从用户配置的服务器
-// 获取 content-manifest.json，校验文件清单与每个文件的 SHA-256 后下载到 userData，
-// 下次启动直接加载新内容；服务器不可达或校验失败时继续使用安装包内嵌版本。
+// 目标：前端界面类小改动不需要重新安装桌面端。桌面应用从用户配置的服务器获取
+// content-manifest.json，校验文件清单与每个文件的 SHA-256 后下载到 userData。
+// 是否下载由用户决定；下载校验完成后由主进程立即切换并刷新界面，无需重启客户端。
+// 服务器不可达或校验失败时继续使用当前内容。
 //
 // 安全边界：
 //   - 只接受 HTTPS 来源（本机开发地址除外）；清单与文件都来自同一服务器。
@@ -17,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { extractCsp } = require('./appProtocol');
+const { compareVersions } = require('./updater-util');
 
 const MANIFEST_NAME = 'content-manifest.json';
 const STATE_NAME = 'state.json';
@@ -27,8 +29,10 @@ const MAX_TOTAL_BYTES = 48 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 512 * 1024;
 const FETCH_TIMEOUT_MS = 15000;
 const CONTENT_VERSION_RE = /^[0-9a-f]{16,64}$/;
+const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 const DIR_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MAX_CHANGES = 40;
 
 function normalizeApiBase(apiBase) {
   return String(apiBase || '').trim().replace(/\/+$/, '');
@@ -86,6 +90,20 @@ function baseVersion(v) {
   return String(v || '').split('-')[0];
 }
 
+// 界面版本号是内容新旧的权威依据：只接受比当前更高的界面版本，避免服务器或 CDN
+// 暂时回滚到旧清单时把用户已经用上的新界面降级。旧状态没有 version 时退回内容哈希比较。
+function compareContentVersion(manifest, currentContent) {
+  if (!currentContent) return 1;
+  if (!currentContent.version) {
+    return currentContent.contentVersion === manifest.contentVersion ? 0 : 1;
+  }
+  try {
+    return compareVersions(manifest.version, currentContent.version);
+  } catch (_) {
+    return currentContent.contentVersion === manifest.contentVersion ? 0 : 1;
+  }
+}
+
 function validateManifest(manifest, shellVersion) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return { ok: false, error: '清单格式非法' };
   if (manifest.schemaVersion !== 1) return { ok: false, error: '清单版本不受支持' };
@@ -95,6 +113,23 @@ function validateManifest(manifest, shellVersion) {
   }
   if (typeof manifest.contentVersion !== 'string' || !CONTENT_VERSION_RE.test(manifest.contentVersion)) {
     return { ok: false, error: '内容版本号非法' };
+  }
+  // 用户可见的界面版本（如 3.43.1）与桌面壳兼容版本（manifest.shellVersion）分开。
+  // 纯前端内容更新只递增 version；桌面壳不变，因此不会因前端版本升级而被旧壳拒绝。
+  if (typeof manifest.version !== 'string' || !RELEASE_VERSION_RE.test(manifest.version)) {
+    return { ok: false, error: '界面版本号非法' };
+  }
+  if (manifest.title !== undefined && (typeof manifest.title !== 'string' || manifest.title.length > 200)) {
+    return { ok: false, error: '更新标题非法' };
+  }
+  if (manifest.releasedAt !== undefined && (typeof manifest.releasedAt !== 'string' || manifest.releasedAt.length > 40)) {
+    return { ok: false, error: '发布日期非法' };
+  }
+  if (manifest.changes !== undefined) {
+    if (!Array.isArray(manifest.changes) || manifest.changes.length > MAX_CHANGES) return { ok: false, error: '更新说明格式非法' };
+    for (const line of manifest.changes) {
+      if (typeof line !== 'string' || !line.trim() || line.length > 500) return { ok: false, error: '更新说明格式非法' };
+    }
   }
   if (!Array.isArray(manifest.files) || manifest.files.length === 0 || manifest.files.length > MAX_FILES) {
     return { ok: false, error: '文件清单数量非法' };
@@ -156,7 +191,26 @@ function readActiveContent({ userData, apiBase, shellVersion }) {
   if (state.contentBase !== contentBaseFor(apiBase)) return null;
   const dir = path.join(contentRoot(userData), state.dir);
   if (!fs.existsSync(path.join(dir, 'index.html')) || !fs.existsSync(path.join(dir, COMPLETE_NAME))) return null;
-  return { dir, contentVersion: state.contentVersion, contentBase: state.contentBase, shellVersion: state.shellVersion };
+  return {
+    dir,
+    contentVersion: state.contentVersion,
+    contentBase: state.contentBase,
+    shellVersion: state.shellVersion,
+    version: typeof state.version === 'string' ? state.version : '',
+  };
+}
+
+// 安装包内嵌的前端同样带有自动生成的 content-manifest.json。比对更新时要把内嵌
+// 内容也算作当前内容，否则全新安装后会把同一份内容再下载一次。
+function readEmbeddedContent({ dir, shellVersion }) {
+  const manifest = parseJsonFile(path.join(dir, MANIFEST_NAME));
+  if (!manifest || !validateManifest(manifest, shellVersion).ok) return null;
+  return {
+    dir,
+    contentVersion: manifest.contentVersion,
+    shellVersion: manifest.shellVersion,
+    version: manifest.version,
+  };
 }
 
 function writeState(userData, state) {
@@ -250,34 +304,92 @@ function withVersion(url, version) {
   return u.toString();
 }
 
-// 下载并激活一个新内容版本。不会删除/替换当前运行中的内容；新内容在下次启动生效。
-async function checkContentUpdate({
-  userData, apiBase, shellVersion, fetchImpl, timeoutMs = FETCH_TIMEOUT_MS, log = () => {},
-}) {
+function manifestSummary(manifest) {
+  return {
+    version: manifest.version,
+    contentVersion: manifest.contentVersion,
+    title: typeof manifest.title === 'string' ? manifest.title : '',
+    releasedAt: typeof manifest.releasedAt === 'string' ? manifest.releasedAt : '',
+    changes: Array.isArray(manifest.changes) ? manifest.changes.slice() : [],
+    fileCount: manifest.files.length,
+    downloadBytes: manifest.files.reduce((sum, file) => sum + file.size, 0),
+  };
+}
+
+async function fetchValidatedManifest({ apiBase, shellVersion, fetchImpl, timeoutMs }) {
   const base = contentBaseFor(apiBase);
-  if (!base) return { ok: false, updated: false, error: '服务器地址不支持内容更新' };
-  const current = readActiveContent({ userData, apiBase, shellVersion });
+  if (!base) return { ok: false, error: '服务器地址不支持内容更新' };
   const manifestUrl = withVersion(new URL(MANIFEST_NAME, base).toString(), String(Date.now()));
   let manifestBuf;
   try {
     manifestBuf = await fetchBuffer(manifestUrl, { fetchImpl, timeoutMs, maxBytes: MAX_MANIFEST_BYTES });
   } catch (e) {
-    return { ok: false, updated: false, error: '获取内容清单失败：' + (e && e.message ? e.message : '网络错误') };
+    return { ok: false, error: '获取内容清单失败：' + (e && e.message ? e.message : '网络错误') };
   }
   let manifest;
   try { manifest = JSON.parse(manifestBuf.toString('utf8')); } catch (_) {
-    return { ok: false, updated: false, error: '内容清单不是有效 JSON' };
+    return { ok: false, error: '内容清单不是有效 JSON' };
   }
   const validated = validateManifest(manifest, shellVersion);
-  if (!validated.ok) return { ok: false, updated: false, error: validated.error };
-  if (current && current.contentVersion === manifest.contentVersion) {
-    return { ok: true, updated: false, contentVersion: manifest.contentVersion, dir: current.dir };
+  if (!validated.ok) return { ok: false, error: validated.error };
+  return { ok: true, base, manifest };
+}
+
+// 只检查，不下载。调用方（主进程）负责让用户选择下载或暂不。
+async function checkContentUpdate({
+  userData, apiBase, shellVersion, current, fetchImpl, timeoutMs = FETCH_TIMEOUT_MS,
+}) {
+  const checked = await fetchValidatedManifest({ apiBase, shellVersion, fetchImpl, timeoutMs });
+  if (!checked.ok) return { ok: false, hasUpdate: false, error: checked.error };
+  const manifest = checked.manifest;
+  const currentContent = current === undefined
+    ? readActiveContent({ userData: userData || '', apiBase, shellVersion })
+    : current;
+  const hasUpdate = compareContentVersion(manifest, currentContent) > 0;
+  return Object.assign(
+    { ok: true, hasUpdate, currentVersion: (currentContent && currentContent.version) || '' },
+    manifestSummary(manifest)
+  );
+}
+
+// 下载、逐文件校验并激活一个内容版本。调用方在收到成功结果后立即把当前窗口刷新到
+// activeContentDir，因此不再需要重启客户端。下载失败不会改变正在使用的内容。
+async function downloadContentUpdate({
+  userData, apiBase, shellVersion, current, fetchImpl, timeoutMs = FETCH_TIMEOUT_MS,
+  onProgress, log = () => {}, expectedContentVersion,
+}) {
+  const checked = await fetchValidatedManifest({ apiBase, shellVersion, fetchImpl, timeoutMs });
+  if (!checked.ok) return { ok: false, updated: false, error: checked.error };
+  const { base, manifest } = checked;
+  // 用户确认的是某一个具体内容清单。检查后服务器若又发布了新版本，不能用用户尚未
+  // 看过说明的包偷偷替换，必须重新检查并让用户再次确认。
+  if (expectedContentVersion && expectedContentVersion !== manifest.contentVersion) {
+    return { ok: false, updated: false, code: 'CONTENT_CHANGED', error: '界面内容更新已变化，请重新检查并确认新的版本' };
+  }
+  const currentContent = current === undefined
+    ? readActiveContent({ userData, apiBase, shellVersion })
+    : current;
+  const versionOrder = compareContentVersion(manifest, currentContent);
+  if (versionOrder <= 0) {
+    return Object.assign(
+      {
+        ok: true,
+        updated: false,
+        dir: currentContent ? currentContent.dir : '',
+        message: versionOrder < 0 ? '服务器上的界面内容版本较旧，已保留当前版本' : '当前已是最新界面内容',
+      },
+      manifestSummary(manifest)
+    );
   }
 
   const root = contentRoot(userData);
   fs.mkdirSync(root, { recursive: true });
   const tmp = fs.mkdtempSync(path.join(root, '.tmp-'));
   try {
+    let doneFiles = 0;
+    let doneBytes = 0;
+    const totalBytes = manifest.files.reduce((sum, file) => sum + file.size, 0);
+    if (typeof onProgress === 'function') onProgress({ percent: 0, doneFiles: 0, totalFiles: manifest.files.length, doneBytes: 0, totalBytes });
     await mapLimit(manifest.files, 4, async (file) => {
       const url = withVersion(new URL(file.path, base).toString(), manifest.contentVersion);
       const buf = await fetchBuffer(url, {
@@ -289,6 +401,17 @@ async function checkContentUpdate({
       if (!target) throw new Error('文件路径越界：' + file.path);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, buf);
+      doneFiles += 1;
+      doneBytes += buf.length;
+      if (typeof onProgress === 'function') {
+        onProgress({
+          percent: totalBytes > 0 ? Math.min(100, Math.round(doneBytes * 100 / totalBytes)) : 0,
+          doneFiles,
+          totalFiles: manifest.files.length,
+          doneBytes,
+          totalBytes,
+        });
+      }
     });
     let entry;
     try { entry = fs.readFileSync(path.join(tmp, 'index.html'), 'utf8'); } catch (_) { entry = ''; }
@@ -302,13 +425,16 @@ async function checkContentUpdate({
       contentBase: base,
       shellVersion: String(shellVersion || ''),
       contentVersion: manifest.contentVersion,
+      version: manifest.version,
+      releaseTitle: typeof manifest.title === 'string' ? manifest.title : '',
+      releasedAt: typeof manifest.releasedAt === 'string' ? manifest.releasedAt : '',
       dir: dirName,
       files: manifest.files.length,
       activatedAt: new Date().toISOString(),
     };
     writeState(userData, state);
-    log('内容更新已下载，将在下次启动生效：' + manifest.contentVersion.slice(0, 16) + '（' + manifest.files.length + ' 个文件）');
-    return { ok: true, updated: true, contentVersion: manifest.contentVersion, dir };
+    log('内容更新已下载并激活：v' + manifest.version + '（' + manifest.files.length + ' 个文件）');
+    return Object.assign({ ok: true, updated: true, dir }, manifestSummary(manifest));
   } catch (e) {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* 忽略清理失败 */ }
     return { ok: false, updated: false, error: '下载内容更新失败：' + (e && e.message ? e.message : '未知错误') };
@@ -326,7 +452,10 @@ module.exports = {
   validateManifest,
   readState,
   readActiveContent,
+  readEmbeddedContent,
   pruneContentCache,
   checkContentUpdate,
+  downloadContentUpdate,
+  manifestSummary,
   sha256,
 };

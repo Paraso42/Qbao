@@ -326,11 +326,21 @@ function configureRuntime(runtimeCfg) {
   autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl, channel: 'latest' });
 }
 
-function setupUpdater(getWindow, runtimeCfg) {
+function setupUpdater(getWindow, runtimeCfg, options = {}) {
   getWindowFn = getWindow;
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   configureRuntime(runtimeCfg);
+  const afterCheck = typeof options.afterCheck === 'function' ? options.afterCheck : null;
+  const runAfterCheck = async (manual) => {
+    if (!afterCheck) return null;
+    try {
+      return await afterCheck({ manual });
+    } catch (e) {
+      console.warn('[updater] 附带检查失败:', e && e.message);
+      return { ok: false, error: e && e.message ? e.message : '检查失败' };
+    }
+  };
 
   // 即使当前未配置服务器，也要注册 IPC 与定时器：
   // 否则首次安装的用户在应用内填完服务器后，本会话内「检查更新」会无处理器可用，
@@ -340,18 +350,28 @@ function setupUpdater(getWindow, runtimeCfg) {
 
   // 启动延迟检查 + 每 6h 定时（受自动检查开关控制；未配置时静默跳过）
   const maybeCheck = () => {
-    if (!disabled && readAutoCheck()) checkAndPrompt().catch((e) => console.warn('[updater] 检查失败:', e.message));
+    if (!disabled && readAutoCheck()) {
+      checkAndPrompt()
+        .catch((e) => console.warn('[updater] 检查失败:', e.message))
+        .finally(() => { runAfterCheck(false); });
+    }
   };
   setTimeout(maybeCheck, 8000);
   setInterval(maybeCheck, 6 * 60 * 60 * 1000);
 
   ipcMain.handle('qbao:check-updates', async () => {
+    let result;
     try {
-      return await checkAndPrompt();
+      result = await checkAndPrompt();
     } catch (e) {
       console.error('[updater] error:', e.message);
-      return { hasUpdate: false, error: e.message };
+      result = { hasUpdate: false, error: e.message };
     }
+    // 手动“检查更新”也必须检查界面内容更新；内容侧只返回是否可用与更新说明，
+    // 由设置面板让用户选择下载或暂不，不在这里擅自下载。
+    const content = await runAfterCheck(true);
+    if (content) result.content = content;
+    return result;
   });
 
   ipcMain.handle('qbao:quit-and-install', () => { autoUpdater.quitAndInstall(false, true); return true; });

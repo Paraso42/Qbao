@@ -4,6 +4,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { UPDATE_HISTORY, releaseNotesFor } from './src/data/updateHistory.js'
 
 // 生产 CSP 在构建结束后按最终内联脚本内容计算哈希，不放 script-src
 // 'unsafe-inline'。开发模式为了 Vite HMR 放宽，仅用于本机开发服务器。
@@ -94,8 +95,8 @@ function qbaoBootShellPlugin() {
 }
 
 // 桌面端“内容更新”清单：记录当前前端构建的全部文件、大小与 SHA-256。
-// 清单随 app/dist 一起发布；桌面端只在 shellVersion（桌面壳版本）一致时应用，
-// 从而允许同一桌面版本内只更新界面内容，而无需重新安装。
+// 清单随 app/dist 一起发布；shellVersion 是兼容的桌面壳版本，version 是用户可见的
+// 界面版本（纯前端内容更新会单独递增，例如 3.43.1）。桌面端只在 shellVersion 一致时应用。
 function qbaoContentManifestPlugin() {
   let root = ''
   let outDir = ''
@@ -130,14 +131,20 @@ function qbaoContentManifestPlugin() {
       files.sort((a, b) => a.path.localeCompare(b.path))
       if (files.length === 0 || files.length > 400) throw new Error('内容更新清单文件数量异常：' + files.length)
       const seed = files.map((f) => f.path + '\0' + f.size + '\0' + f.sha256).join('\n')
+      const notes = releaseNotesFor(pkg.version)
+      const history = UPDATE_HISTORY.find((entry) => entry.version === pkg.version)
       const manifest = {
         schemaVersion: 1,
-        shellVersion: pkg.version,
+        shellVersion: pkg.desktopShellVersion || pkg.version,
+        version: pkg.version,
+        title: notes.title,
+        releasedAt: (history && history.date) || '',
+        changes: notes.changes,
         contentVersion: crypto.createHash('sha256').update(seed).digest('hex'),
         files
       }
       fs.writeFileSync(path.join(outDir, 'content-manifest.json'), JSON.stringify(manifest, null, 2))
-      console.log('[qbao-content-manifest] ' + manifest.contentVersion.slice(0, 16) + ' · ' + files.length + ' 个文件 · shell ' + manifest.shellVersion)
+      console.log('[qbao-content-manifest] v' + manifest.version + ' · ' + manifest.contentVersion.slice(0, 16) + ' · ' + files.length + ' 个文件 · shell ' + manifest.shellVersion)
     }
   }
 }

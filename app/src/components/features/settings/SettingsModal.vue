@@ -113,7 +113,8 @@
           <div v-if="isDesktop" class="card">
             <div class="settings-section">
               <h4>应用信息</h4>
-              <div class="settings-row"><label>当前版本</label><span class="row-val">v{{ desktopInfo.version || '?' }}</span></div>
+              <div class="settings-row"><label>界面版本</label><span class="row-val">v{{ appVersion || '?' }}</span></div>
+              <div class="settings-row"><label>桌面客户端</label><span class="row-val">v{{ desktopInfo.version || '?' }}</span></div>
               <div class="settings-row"><label>服务器地址</label><span class="row-val break">{{ desktopInfo.apiBase || '未配置' }}</span></div>
               <div class="settings-row">
                 <label>开机自启</label>
@@ -130,19 +131,20 @@
               </div>
               <div class="settings-row">
                 <label>服务器设置</label>
-                <button class="btn btn-secondary btn-small" @click="showServerSetup">修改服务器地址</button>
+                <button class="btn btn-secondary btn-small" :disabled="contentInfo.downloading" @click="showServerSetup">修改服务器地址</button>
               </div>
             </div>
             <div class="settings-section">
               <h4>软件更新</h4>
               <div class="settings-row">
                 <label>自动检查</label>
-                <span class="row-desc">启动后每 6 小时自动检查新版本</span>
+                <span class="row-desc">启动后每 6 小时自动检查桌面安装包与界面内容</span>
                 <Toggle :model-value="desktopInfo.autoCheck !== false" @change="setAutoCheck" />
               </div>
               <div class="settings-row">
                 <label>界面内容</label>
-                <span class="row-desc">自动获取更新，无需安装；重启应用后生效</span>
+                <span class="row-desc">当前 v{{ appVersion || '?' }} · 无需安装，下载并应用后自动刷新界面</span>
+                <button class="btn btn-secondary btn-small" :disabled="updateChecking || contentInfo.checking || contentInfo.downloading" @click="checkContentOnly">检查内容</button>
               </div>
               <div class="settings-row">
                 <label>更新渠道</label>
@@ -158,9 +160,59 @@
                 <span class="upd-percent">{{ updatePercent || 0 }}%</span>
               </div>
               <div class="ai-actions">
-                <button class="btn btn-primary btn-small" :disabled="updateChecking" @click="checkUpdates">检查更新</button>
+                <button class="btn btn-primary btn-small" :disabled="updateChecking || contentInfo.checking || contentInfo.downloading" @click="checkUpdates">检查更新</button>
               </div>
-              <p class="ai-help-note">普通版本更新始终由你确认；仅当服务器不再兼容旧版（安全/数据迁移等）时才出现强制更新提示。</p>
+              <div v-if="contentInfo.available" class="cu-panel">
+                <div class="cu-head">
+                  <div class="cu-head-main">
+                    <span class="ver-badge b-latest">可更新</span>
+                    <strong>界面内容 v{{ contentInfo.available.version }}</strong>
+                  </div>
+                  <span class="cu-meta">{{ contentAvailableMeta }}</span>
+                </div>
+                <div v-if="contentInfo.available.title" class="cu-title">{{ contentInfo.available.title }}</div>
+                <ul v-if="contentInfo.available.changes && contentInfo.available.changes.length" class="cu-notes">
+                  <li v-for="(line, i) in contentInfo.available.changes" :key="i">{{ line }}</li>
+                </ul>
+                <div class="cu-actions">
+                  <button class="btn btn-primary btn-small" :disabled="contentInfo.downloading || contentInfo.checking" @click="downloadContentUpdate">{{ contentInfo.downloading ? '正在下载…' : '下载并应用' }}</button>
+                  <button class="btn btn-secondary btn-small" :disabled="contentInfo.downloading || contentSkippedCurrent" @click="skipContentUpdate">{{ contentSkippedCurrent ? '已暂不' : '暂不' }}</button>
+                </div>
+                <p v-if="contentSkippedCurrent" class="cu-skip-note">已暂不 v{{ contentInfo.available.version }}；此版本不会再次自动提醒，但仍可随时在这里下载。</p>
+                <p v-else class="cu-skip-note">下载校验完成后会自动刷新界面，无需重启客户端。</p>
+              </div>
+              <div v-if="contentInfo.downloading" class="upd-track-wrap">
+                <div class="upd-track"><div class="upd-progress-bar" :style="{ width: (contentInfo.progress || 0) + '%' }"></div></div>
+                <span class="upd-percent">{{ contentInfo.progress || 0 }}%</span>
+              </div>
+              <div v-if="contentInfo.checking" class="ai-status ai-status-info">正在检查界面内容更新…</div>
+              <div v-if="contentInfo.error" class="ai-status ai-status-err">{{ contentInfo.error }}</div>
+              <div v-if="contentAppliedVersion" class="ai-status ai-status-ok">界面内容 v{{ contentAppliedVersion }} 已应用，正在刷新界面…</div>
+              <p class="ai-help-note">「检查更新」会同时检查桌面安装包和界面内容；普通更新始终由你确认。只有服务器不再兼容旧版（安全/数据迁移等）时才出现强制更新提示。</p>
+            </div>
+            <div class="settings-section">
+              <details class="sm-history">
+                <summary>更新记录</summary>
+                <p class="col-hint">这里按版本记录每次桌面安装包更新和界面内容更新。</p>
+                <div class="uh-list">
+                  <details v-for="(entry, idx) in updateHistory" :key="entry.version + '-' + entry.type + '-' + entry.date" class="uh-entry" :open="idx === 0">
+                    <summary class="uh-summary">
+                      <span class="dl-ver">v{{ entry.version }}</span>
+                      <span class="ver-badge" :class="entry.type === 'installer' ? 'b-installed' : 'b-latest'">{{ updateTypeLabel[entry.type] || '更新' }}</span>
+                      <span class="uh-entry-title">{{ entry.title }}</span>
+                      <span class="uh-date">{{ entry.date }}</span>
+                    </summary>
+                    <div class="uh-body">
+                      <div v-for="section in entry.sections" :key="section.title" class="uh-section">
+                        <div class="uh-section-title">{{ section.title }}</div>
+                        <ul>
+                          <li v-for="(item, i) in section.items" :key="i">{{ item }}</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </details>
+                </div>
+              </details>
             </div>
             <div class="settings-section">
               <details class="sm-history">
@@ -375,6 +427,8 @@ import { IS_DESKTOP, desktopBridge, API_BASE } from '../../../core/env'
 import { fetchDesktopManifest, fetchDesktopStats, fetchAppsManifest, fetchAppsStats, appsDownloadUrl, parseReleases, formatSize, formatDate } from '../../../services/desktopRelease'
 import { applyFontSizes, getQuizOptionFontSize } from '../../../core/fontSizes'
 import { DEFAULT_MULTI_SETTINGS, normalizeMultiSettings } from '../../../services/questionSettings'
+import { UPDATE_HISTORY, UPDATE_TYPE_LABEL } from '../../../data/updateHistory'
+import pkg from '../../../../package.json'
 import Modal from '../../ui/Modal.vue'
 import Icon from '../../ui/Icon.vue'
 import Toggle from '../../ui/Toggle.vue'
@@ -383,6 +437,9 @@ import AiConfigSection from './AiConfigSection.vue'
 const ui = useUiStore()
 const data = useDataStore()
 const aiCfgRef = ref(null)
+const appVersion = pkg.version || ''
+const updateHistory = UPDATE_HISTORY
+const updateTypeLabel = UPDATE_TYPE_LABEL
 
 const settings = computed(() => data.state.settings)
 const quizOptionFontSize = computed(() => getQuizOptionFontSize(settings.value.quizFontSize))
@@ -445,9 +502,35 @@ const isDesktop = ref(IS_DESKTOP)
 const desktopInfo = ref({ version: '', apiBase: '', serverLabel: '', autoStart: false, autoCheck: true, closeAction: 'ask' })
 const updateInfo = ref({ feedUrl: '', channel: 'stable', autoCheck: true })
 const updateState = ref('idle')
-const updateMessage = ref('启动应用后会自动检查更新；有新版本时会提示下载。')
+const updateMessage = ref('启动应用后会自动检查更新；有新版本时会提示，是否下载由你决定。')
 const updateChecking = ref(false)
 const updatePercent = ref(0)
+const emptyContentInfo = () => ({
+  currentVersion: '',
+  currentContentVersion: '',
+  available: null,
+  checking: false,
+  downloading: false,
+  progress: 0,
+  error: '',
+  lastCheckAt: null,
+  skippedVersion: ''
+})
+const contentInfo = ref(emptyContentInfo())
+const contentAppliedVersion = ref('')
+const contentSkippedCurrent = computed(() => {
+  const a = contentInfo.value.available
+  return !!(a && contentInfo.value.skippedVersion === a.version)
+})
+const contentAvailableMeta = computed(() => {
+  const a = contentInfo.value.available
+  if (!a) return ''
+  const parts = []
+  if (a.downloadBytes) parts.push(formatSize(a.downloadBytes))
+  if (a.fileCount) parts.push(a.fileCount + ' 个文件')
+  if (a.releasedAt) parts.push(a.releasedAt)
+  return parts.join(' · ')
+})
 
 // 下载中心（网页环境，多端分发）：windows/android/ios 各自独立状态，UA 自动推荐当前设备
 const dlTabs = [
@@ -675,6 +758,97 @@ function loadDesktopInfo() {
   if (d && typeof d.getUpdateInfo === 'function') {
     d.getUpdateInfo().then((u) => { updateInfo.value = Object.assign({ feedUrl: '', channel: 'stable', autoCheck: true }, u || {}) }).catch(() => {})
   }
+  refreshContentInfo()
+}
+
+async function refreshContentInfo() {
+  const d = desktopBridge()
+  if (!d || typeof d.getContentInfo !== 'function') return
+  try {
+    const info = await d.getContentInfo()
+    if (info) contentInfo.value = Object.assign(emptyContentInfo(), info)
+  } catch (e) { /* 保留现有状态；下一次检查时会重试 */ }
+}
+
+function bindContentStatus() {
+  const d = desktopBridge()
+  if (!d || typeof d.onContentStatus !== 'function') return
+  d.onContentStatus((s) => {
+    if (!s) return
+    contentInfo.value = Object.assign({}, contentInfo.value, s)
+  })
+}
+
+async function checkContentOnly() {
+  const d = desktopBridge()
+  if (!d || typeof d.checkContentUpdate !== 'function') {
+    ui.toast('当前环境不支持界面内容更新', 'err')
+    return
+  }
+  contentAppliedVersion.value = ''
+  contentInfo.value = Object.assign({}, contentInfo.value, { checking: true, error: '' })
+  try {
+    const r = await d.checkContentUpdate()
+    await refreshContentInfo()
+    if (!r || r.ok === false || r.error) {
+      ui.toast('检查界面内容失败: ' + ((r && r.error) || '未知错误'), 'err')
+    } else if (!r.hasUpdate) {
+      ui.toast('界面内容已是最新', 'ok')
+    }
+  } catch (e) {
+    contentInfo.value.checking = false
+    contentInfo.value.error = (e && e.message) || '检查界面内容失败'
+    ui.toast('检查界面内容失败: ' + contentInfo.value.error, 'err')
+  }
+}
+
+async function downloadContentUpdate() {
+  const d = desktopBridge()
+  if (!d || typeof d.downloadContentUpdate !== 'function') {
+    ui.toast('当前环境不支持下载界面内容更新', 'err')
+    return
+  }
+  const available = contentInfo.value.available
+  const target = (available && available.version) || ''
+  contentAppliedVersion.value = ''
+  try {
+    const r = await d.downloadContentUpdate(available && available.contentVersion)
+    await refreshContentInfo()
+    if (r && r.ok) {
+      if (r.updated === false) {
+        ui.toast(r.message || '界面内容已是最新', 'ok')
+      } else {
+        const version = r.version || target
+        contentAppliedVersion.value = version
+        ui.toast('界面内容 v' + version + ' 已应用', 'ok')
+      }
+    } else {
+      ui.toast('下载界面内容失败: ' + ((r && r.error) || '未知错误'), 'err')
+    }
+  } catch (e) {
+    ui.toast('下载界面内容失败: ' + ((e && e.message) || '未知错误'), 'err')
+  }
+}
+
+async function skipContentUpdate() {
+  const d = desktopBridge()
+  const a = contentInfo.value.available
+  if (!a) return
+  if (!d || typeof d.skipContentUpdate !== 'function') {
+    ui.toast('当前环境不支持暂不内容更新', 'err')
+    return
+  }
+  try {
+    const r = await d.skipContentUpdate(a.version)
+    if (r && r.ok !== false) {
+      contentInfo.value.skippedVersion = a.version
+      ui.toast('已暂不 v' + a.version + '，可随时在设置中下载', 'ok')
+    } else {
+      ui.toast('设置失败: ' + ((r && r.error) || '未知错误'), 'err')
+    }
+  } catch (e) {
+    ui.toast('设置失败: ' + ((e && e.message) || '未知错误'), 'err')
+  }
 }
 function setAutoCheck(v) {
   const d = desktopBridge()
@@ -708,7 +882,7 @@ function setCloseAction(e) {
     }
   }).catch((err) => ui.toast('设置失败: ' + ((err && err.message) || '未知错误'), 'err'))
 }
-function checkUpdates() {
+async function checkUpdates() {
   const d = desktopBridge()
   if (!d || typeof d.checkForUpdates !== 'function') {
     updateState.value = 'err'
@@ -718,17 +892,23 @@ function checkUpdates() {
   updateChecking.value = true
   updateState.value = 'info'
   updateMessage.value = '正在检查更新…'
-  d.checkForUpdates().then((r) => {
-    updateChecking.value = false
+  try {
+    const r = await d.checkForUpdates()
+    await refreshContentInfo()
     if (!r) return
     if (r.error) { updateState.value = 'err'; updateMessage.value = r.error; return }
     if (r.retracted && !r.hasUpdate) { updateState.value = 'err'; updateMessage.value = '当前版本已被撤回，请前往下载中心重装其他版本'; return }
-    if (!r.hasUpdate) { updateState.value = 'ok'; updateMessage.value = '已是最新版本' }
-  }).catch((e) => {
-    updateChecking.value = false
+    if (!r.hasUpdate) {
+      const a = contentInfo.value.available
+      if (a) { updateState.value = 'info'; updateMessage.value = '发现界面内容更新 v' + a.version + '，请选择下载并应用或暂不' }
+      else { updateState.value = 'ok'; updateMessage.value = '已是最新版本' }
+    }
+  } catch (e) {
     updateState.value = 'err'
     updateMessage.value = (e && e.message) || '检查失败'
-  })
+  } finally {
+    updateChecking.value = false
+  }
 }
 // P0.5: 服务器地址改为应用内输入框（ui.openPrompt）+ toast 反馈，替代原生 prompt/alert
 function showServerSetup() {
@@ -793,7 +973,7 @@ watch(() => ui.settingsTab, (tab) => {
   if (tab === 'desktop') { if (isDesktop.value) { loadDesktopInfo(); loadDesktopVersions() } else loadDlCenter() }
 })
 
-onMounted(() => { bindUpdateStatus(); bindRollbackProgress(); applyFontSizes(settings.value) })
+onMounted(() => { bindUpdateStatus(); bindRollbackProgress(); bindContentStatus(); applyFontSizes(settings.value) })
 </script>
 
 <style scoped>
@@ -913,6 +1093,26 @@ onMounted(() => { bindUpdateStatus(); bindRollbackProgress(); applyFontSizes(set
 .b-stopped { background: #ffebe9; color: #cf222e; }
 .b-retracted { background: #f6f8fa; color: #57606a; text-decoration: line-through; }
 .b-old { background: #f0f2f5; color: #57606a; }
+.cu-panel { margin-top: 10px; padding: 12px; border: 1px solid var(--border-default); border-left: 3px solid var(--color-primary); border-radius: var(--radius-md); background: var(--surface-hover); }
+.cu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.cu-head-main { display: flex; align-items: center; gap: 8px; }
+.cu-meta { color: var(--text-muted); font-size: var(--fs-xs); }
+.cu-title { margin-top: 8px; color: var(--text-primary); font-size: var(--fs-sm); font-weight: 600; }
+.cu-notes { margin: 6px 0 0 18px; padding: 0; color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.65; }
+.cu-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: 10px; }
+.cu-skip-note { margin-top: 6px; color: var(--text-muted); font-size: var(--fs-xs); }
+.uh-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.uh-entry { border: 1px solid var(--border-light); border-radius: var(--radius-md); }
+.uh-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; cursor: pointer; list-style: none; padding: 9px 12px; font-size: var(--fs-sm); }
+.uh-summary::-webkit-details-marker { display: none; }
+.uh-summary::before { content: '▸'; color: var(--text-muted); transition: transform var(--transition-fast); }
+.uh-entry[open] > .uh-summary::before { transform: rotate(90deg); }
+.uh-entry-title { flex: 1; min-width: 120px; color: var(--text-primary); font-weight: 600; }
+.uh-date { color: var(--text-muted); font-size: var(--fs-xs); white-space: nowrap; }
+.uh-body { border-top: 1px solid var(--border-light); padding: 10px 14px 12px; }
+.uh-section + .uh-section { margin-top: 10px; }
+.uh-section-title { margin-bottom: 4px; font-size: var(--fs-sm); font-weight: 600; }
+.uh-body ul { margin: 0; padding-left: 18px; color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.7; }
 .upd-track-wrap { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .upd-track { flex: 1; background: var(--surface-hover); border-radius: 4px; height: 8px; overflow: hidden; }
 .upd-progress-bar { height: 100%; background: var(--color-primary); transition: width 0.3s; }

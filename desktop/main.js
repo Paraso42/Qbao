@@ -19,8 +19,17 @@ protocol.registerSchemesAsPrivileged([{
 let mainWindow = null;
 let recreatingWindow = false; // save-server 重建窗口期间阻止 window-all-closed 退出应用
 let activeContentDir = ''; // 当前 qbao-app:// 加载的目录：下载的内容更新或安装包内嵌前端
-let contentCheckStarted = false;
 let contentChecking = false;
+let contentDownloading = false;
+let contentAvailable = null;
+let contentLastCheckAt = null;
+let contentLastError = '';
+let contentProgress = 0;
+let contentNotifiedVersion = '';
+let contentCheckPromise = null;
+let contentCheckContext = '';
+let contentDownloadPromise = null;
+let contentReloadScheduled = false;
 let trayManager = null;
 let isQuitting = false;
 let closePromptOpen = false;
@@ -162,30 +171,210 @@ function syncActiveContentDir() {
   contentUpdate.pruneContentCache({ userData, keepDir: active ? active.dir : '' });
 }
 
-async function runContentCheck() {
-  if (contentChecking || !app.isPackaged) return;
-  const runtime = loadRuntimeConfig();
-  if (!runtime.apiBase) return;
-  contentChecking = true;
+function getCurrentContent(runtime = loadRuntimeConfig()) {
+  const active = contentUpdate.readActiveContent({
+    userData: app.getPath('userData'),
+    apiBase: runtime.apiBase,
+    shellVersion: app.getVersion(),
+  });
+  return active || contentUpdate.readEmbeddedContent({ dir: embeddedAppDir(), shellVersion: app.getVersion() });
+}
+
+function readSkippedContentVersion() {
+  const v = readUserSettings().contentSkippedVersion;
+  return typeof v === 'string' ? v : '';
+}
+
+function contentSnapshot() {
+  const current = getCurrentContent();
+  return {
+    ok: true,
+    currentVersion: (current && current.version) || '',
+    currentContentVersion: (current && current.contentVersion) || '',
+    available: contentAvailable,
+    checking: contentChecking,
+    downloading: contentDownloading,
+    progress: contentProgress,
+    error: contentLastError,
+    lastCheckAt: contentLastCheckAt,
+    skippedVersion: readSkippedContentVersion(),
+  };
+}
+
+function broadcastContentState(extra) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('qbao:content-status', Object.assign(contentSnapshot(), extra || {}));
+}
+
+function notifyContentAvailable(info) {
+  if (!info || !info.version) return;
+  if (info.version === contentNotifiedVersion || info.version === readSkippedContentVersion()) return;
+  contentNotifiedVersion = info.version;
   try {
-    const r = await contentUpdate.checkContentUpdate({
-      userData: app.getPath('userData'),
-      apiBase: runtime.apiBase,
-      shellVersion: app.getVersion(),
-      log: (msg) => console.log('[content] ' + msg),
+    if (!Notification.isSupported()) return;
+    const notice = new Notification({
+      title: 'Qbao 界面内容更新',
+      body: 'v' + info.version + ' 可下载。打开「设置 → 桌面端 → 软件更新」选择下载并应用，无需重启客户端。',
+      silent: false,
     });
-    if (!r.ok) console.warn('[content] ' + (r.error || '内容更新检查失败'));
-  } finally {
-    contentChecking = false;
+    notice.on('click', () => showMainWindow());
+    notice.show();
+  } catch (e) {
+    console.warn('[content] 更新通知失败:', e.message);
   }
 }
 
-// 启动后延迟检查，之后每 6 小时一次；下载成功的内容在下次启动生效，不打断当前答题。
-function startContentChecks() {
-  if (contentCheckStarted) return;
-  contentCheckStarted = true;
-  setTimeout(() => { runContentCheck(); }, 5000);
-  setInterval(() => { runContentCheck(); }, 6 * 3600 * 1000);
+// 只检查并把可用的内容更新交给界面。是否下载由用户决定，不自动安装。
+async function checkForContentUpdate({ manual = true } = {}) {
+  if (!app.isPackaged) return { ok: false, hasUpdate: false, error: '仅安装版支持界面内容更新' };
+  if (contentDownloading || contentReloadScheduled) return { ok: false, hasUpdate: false, error: '正在应用界面内容更新，请稍候' };
+  const runtime = loadRuntimeConfig();
+  if (!runtime.apiBase) {
+    contentLastError = '未配置服务器地址，无法检查界面内容更新';
+    broadcastContentState();
+    return { ok: false, hasUpdate: false, error: contentLastError };
+  }
+  if (contentCheckPromise && contentCheckContext === runtime.apiBase) return contentCheckPromise;
+  contentChecking = true;
+  contentLastError = '';
+  broadcastContentState();
+  let checkPromise = null;
+  checkPromise = (async () => {
+    try {
+      const current = getCurrentContent(runtime);
+      const r = await contentUpdate.checkContentUpdate({
+        userData: app.getPath('userData'),
+        apiBase: runtime.apiBase,
+        shellVersion: app.getVersion(),
+        current,
+      });
+      // 检查途中用户换了服务器：旧服务器的结果不能显示到新服务器上。
+      if (loadRuntimeConfig().apiBase !== runtime.apiBase) {
+        return { ok: false, hasUpdate: false, error: '服务器已切换，请重新检查更新' };
+      }
+      if (!r.ok) {
+        contentLastError = r.error || '检查界面内容更新失败';
+        console.warn('[content] ' + contentLastError);
+        return { ok: false, hasUpdate: false, error: contentLastError };
+      }
+      contentLastCheckAt = new Date().toISOString();
+      if (r.hasUpdate) {
+        contentAvailable = {
+          version: r.version,
+          contentVersion: r.contentVersion,
+          title: r.title || '',
+          releasedAt: r.releasedAt || '',
+          changes: r.changes || [],
+          fileCount: r.fileCount || 0,
+          downloadBytes: r.downloadBytes || 0,
+        };
+        if (!manual) notifyContentAvailable(contentAvailable);
+      } else {
+        contentAvailable = null;
+        contentNotifiedVersion = '';
+      }
+      return r;
+    } catch (e) {
+      if (loadRuntimeConfig().apiBase !== runtime.apiBase) {
+        return { ok: false, hasUpdate: false, error: '服务器已切换，请重新检查更新' };
+      }
+      contentLastError = (e && e.message) || '检查界面内容更新失败';
+      return { ok: false, hasUpdate: false, error: contentLastError };
+    } finally {
+      if (contentCheckPromise === checkPromise) {
+        contentChecking = false;
+        contentCheckPromise = null;
+        contentCheckContext = '';
+        broadcastContentState();
+      }
+    }
+  })();
+  contentCheckPromise = checkPromise;
+  contentCheckContext = runtime.apiBase;
+  return contentCheckPromise;
+}
+
+// 下载 → 逐文件校验 → 原子切换目录 → 刷新当前窗口。主进程不重启。
+async function downloadContentUpdate(expectedContentVersion) {
+  if (!app.isPackaged) return { ok: false, error: '仅安装版支持界面内容更新' };
+  if (contentDownloadPromise) return contentDownloadPromise;
+  const runtime = loadRuntimeConfig();
+  if (!runtime.apiBase) return { ok: false, error: '未配置服务器地址，无法下载内容更新' };
+  if (!contentAvailable) return { ok: false, error: '当前没有已确认的界面内容更新，请先检查更新' };
+  // 固定用户刚在设置里看到的那个内容清单；服务器中途换包时要求重新确认。
+  const expected = typeof expectedContentVersion === 'string' && expectedContentVersion
+    ? expectedContentVersion
+    : contentAvailable.contentVersion;
+  if (expected !== contentAvailable.contentVersion) {
+    return { ok: false, error: '界面内容更新状态已变化，请重新检查更新' };
+  }
+  contentDownloading = true;
+  contentProgress = 0;
+  contentLastError = '';
+  broadcastContentState({ state: 'downloading' });
+  let recheckAfterDownload = false;
+  contentDownloadPromise = (async () => {
+    try {
+      const current = getCurrentContent(runtime);
+      const r = await contentUpdate.downloadContentUpdate({
+        userData: app.getPath('userData'),
+        apiBase: runtime.apiBase,
+        shellVersion: app.getVersion(),
+        current,
+        expectedContentVersion: expected,
+        onProgress: (p) => {
+          contentProgress = Math.max(0, Math.min(100, Number(p && p.percent) || 0));
+          broadcastContentState({ state: 'progress' });
+        },
+      });
+      if (!r.ok) {
+        contentLastError = r.error || '下载界面内容更新失败';
+        if (r.code === 'CONTENT_CHANGED') {
+          // 展示的是旧说明，不能继续拿旧卡片去下载新包；清掉后由下面的自动复查
+          // 重新给出新版本与说明，让用户重新选择。
+          contentAvailable = null;
+          recheckAfterDownload = true;
+        }
+        return r;
+      }
+      if (loadRuntimeConfig().apiBase !== runtime.apiBase) {
+        return { ok: false, updated: false, error: '服务器已切换，内容更新未应用' };
+      }
+      contentLastCheckAt = new Date().toISOString();
+      if (!r.updated) {
+        contentAvailable = null;
+        contentProgress = 0;
+        return Object.assign({}, r, { message: r.message || '当前已是最新界面内容' });
+      }
+      contentAvailable = null;
+      contentProgress = 100;
+      contentLastError = '';
+      activeContentDir = r.dir;
+      contentReloadScheduled = true;
+      broadcastContentState({ state: 'applied', appliedVersion: r.version });
+      // 先让 IPC 回包交给渲染进程展示完成状态，再刷新当前窗口；新界面来自新目录，
+      // Electron 主进程和窗口都不会重启。
+      setTimeout(() => {
+        contentReloadScheduled = false;
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reloadIgnoringCache();
+      }, 600);
+      console.log('[content] 界面内容已激活 v' + r.version + '（' + r.fileCount + ' 个文件）');
+      return r;
+    } catch (e) {
+      contentLastError = (e && e.message) || '下载界面内容更新失败';
+      return { ok: false, error: contentLastError };
+    } finally {
+      contentDownloading = false;
+      contentDownloadPromise = null;
+      broadcastContentState();
+      if (recheckAfterDownload) {
+        checkForContentUpdate({ manual: true }).catch((e) => {
+          console.warn('[content] 重新检查失败:', e && e.message);
+        });
+      }
+    }
+  })();
+  return contentDownloadPromise;
 }
 
 function createWindow() {
@@ -283,9 +472,11 @@ if (!gotLock) {
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowedPermissions.has(permission));
     createWindow();
     setupTray();
-    // v3.35：更新源跟随用户配置的服务器（generic feed），运行时注入 runtime 供 updater 使用
-    setupUpdater(() => mainWindow, runtime);
-    startContentChecks();
+    // v3.35：更新源跟随用户配置的服务器（generic feed），运行时注入 runtime 供 updater 使用。
+    // v3.43：安装包更新检查结束后接着检查界面内容更新；是否下载由用户在设置中选择。
+    setupUpdater(() => mainWindow, runtime, {
+      afterCheck: ({ manual }) => checkForContentUpdate({ manual }),
+    });
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) { syncActiveContentDir(); createWindow(); }
       showMainWindow();
@@ -300,7 +491,24 @@ if (!gotLock) {
 
 // 系统级 IPC
 ipcMain.handle('qbao:get-version', () => app.getVersion());
+// v3.43：界面内容更新的检查 / 下载应用 / 暂不；与安装包更新分开，下载后刷新窗口即可生效。
+ipcMain.handle('qbao:get-content-info', () => contentSnapshot());
+ipcMain.handle('qbao:check-content-update', () => checkForContentUpdate({ manual: true }));
+ipcMain.handle('qbao:download-content-update', async (_e, expectedContentVersion) => downloadContentUpdate(expectedContentVersion));
+ipcMain.handle('qbao:skip-content-update', (_e, version) => {
+  if (typeof version !== 'string' || !version || version.length > 80) return { ok: false, error: '版本号无效' };
+  try {
+    writeUserSettings({ contentSkippedVersion: version });
+    broadcastContentState();
+    return { ok: true, skippedVersion: version };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
 ipcMain.handle('qbao:save-server', async (_e, url, label) => {
+  if (contentDownloading || contentReloadScheduled) {
+    return { ok: false, error: '正在下载或应用界面内容更新，请稍候再切换服务器' };
+  }
   // 只替换服务器字段，保留同一 settings.json 里的 autoCheck / updateChannel 等设置
   const merged = updaterUtil.mergeServerSettings(readUserSettings(), url, label);
   if (!merged.ok) return { ok: false, error: merged.error };
@@ -309,6 +517,11 @@ ipcMain.handle('qbao:save-server', async (_e, url, label) => {
   } catch (e) { return { ok: false, error: e.message }; }
   // 更新器只在启动时初始化一次；本会话内切换服务器后必须立即重绑更新源与渠道
   configureUpdaterRuntime(loadRuntimeConfig());
+  // 服务器换了，上一个服务器发现的内容更新不再适用。
+  contentAvailable = null;
+  contentLastError = '';
+  contentLastCheckAt = null;
+  contentNotifiedVersion = '';
   recreatingWindow = true;
   const win = BrowserWindow.getAllWindows()[0];
   if (win) win.destroy();
@@ -317,7 +530,7 @@ ipcMain.handle('qbao:save-server', async (_e, url, label) => {
       // 切服务器后重新解析该服务器对应的内容缓存，不能用旧服务器的界面内容。
       syncActiveContentDir();
       createWindow();
-      runContentCheck();
+      checkForContentUpdate({ manual: false });
     }
   }, 300);
   return { ok: true };
