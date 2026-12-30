@@ -1,4 +1,4 @@
-## v3.43.0（内测候选 · 2026-12-30）
+## v3.43.0（正式版 · questionbox.cn）
 
 ### 界面内容更新版本化
 - **独立界面版本**：`app/package.json` 的 `version` 改作界面内容版本，纯界面改动递增 patch（如 3.43.1），不再只靠内容哈希判断新旧；`desktopShellVersion` 单独记录桌面壳兼容基准 3.43.0，只有重新出安装包时才调整。
@@ -20,8 +20,13 @@
 - app **454** 例 / 46 文件、server **474** 例 / 71 文件、desktop **38** 例、scripts **6** 例全绿；app/server lint 0 error；`vite build` 成功（`dist/index.html` 857,003 B，SHA-256 `f72cbc29…`，内容清单 `8e037f1f…` / 67 文件、shell 3.43.0）。
 - **本次改动桌面主进程、preload、IPC 与更新器接线，必须发布 3.43.0 完整安装包**；3.42.0 无法只靠内容更新获得新版界面。此后的纯界面内容更新才可安装一次 3.43.0 后，按 `docs/PUBLISHING.md` §9 独立递增版本并手动应用。
 - **内测环境**：2026-12-30 已部署 beta 前端，`index.html` SHA-256 `f72cbc29…`（857,003 B）与本地一致，内容清单 `8e037f1f…`；beta 只读冒烟 4/4 通过。
-- **内测安装包**：`Qbao-Setup-3.43.0-beta.1.exe` 已入 beta 渠道（85,506,190 B，SHA-256 `f755b2a9…`），公网完整下载与官方 digest 一致，安装包内嵌界面 3.43.0 / 清单 `8e037f1f…`。stable 仍为 3.42.0。
-- 状态：自动测试与界面 mock 冒烟完成，已准备 beta 前端和安装包待真实安装验收；尚未提交/推送 tag/Release，尚未部署生产。
+- **内测安装包**：`Qbao-Setup-3.43.0-beta.1.exe` 已入 beta 渠道（85,506,190 B，SHA-256 `f755b2a9…`），公网完整下载与官方 digest 一致，安装包内嵌界面 3.43.0 / 清单 `8e037f1f…`。stable 当时仍为 3.42.0。
+
+### 发布记录（2026-12-30）
+- 用户确认按 v3.43.0 完整发布。`main` 提交 `ccc5070` 与 annotated tag `v3.43.0` 已推送；CI（52735550897，6/6）、Release（52735848830）、Pages（52735549125）均成功；GitHub Release 为 latest，非 prerelease。三资产：exe 85,503,998 B / `bfc32dad…`，blockmap 90,418 B / `29400841…`，latest.yml 339 B / `57db826c…`，均与 Release 官方 digest 一致。
+- 生产与 beta 前端同为 v3.43.0：`index.html` SHA-256 `f72cbc29…` / 857,003 B，清单 `8e037f1f…` / 67 文件；双环境只读冒烟 4/4。生产旧 app 另保留备份 `app.bak_20261230_185615`；本次无 server 业务代码或数据库迁移。
+- stable 渠道执行 `add --force --prune --keep 3`：现为 [已撤回]3.44.0、3.43.0、3.42.0（3.41.0 已剪枝）；`/latest` 与 stable feed 均指向 3.43.0，3.44.0 下载仍为 410。公网完整下载 85,503,998 B，SHA-256 与 GitHub digest 一致。
+- 形态：本轮改动了桌面壳和 preload/IPC，必须安装 3.43.0 完整安装包；后续同一 3.43.x 桌面壳内只改 `app/` 的纯界面更新才免安装并走独立递增的界面版本号。
 
 ## v3.42.0（正式版 · questionbox.cn）
 
