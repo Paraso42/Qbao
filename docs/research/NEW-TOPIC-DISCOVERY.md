@@ -218,7 +218,7 @@ node .tmp\newtopic-research\pipeline.mjs judge v4 glucose ecnu-plus high
 node .tmp\newtopic-research\pipeline.mjs generate v4 glucose ecnu-max high
 ```
 
-研究分支仅保存本报告，不代表合并或发布；业务代码和生产工作树未由本研究修改。
+研究分支保存本报告及后续隔离原型，不代表合并或发布；业务代码和生产工作树未由本研究修改。
 
 收尾时已核对研究材料不含该凭据，并删除临时 Key 文件。模型服务端已收到过真实调用所用的凭据，删除本地文件不能使它失效，仍需由用户在 ECNU 控制台撤销或轮换。
 
