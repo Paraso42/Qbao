@@ -35,6 +35,7 @@
             <button type="button" class="btn btn-ghost btn-small" @click="clearKey" title="清除已保存密钥"><Icon name="trash" :size="14" /></button>
           </div>
         </div>
+        <p class="ai-field-hint ai-key-hint">API 密钥只保存在当前设备，不会随账号同步；在新设备上需要重新填写。环境提示词、供应商、模型及其他 AI 设置会随同一账号同步。</p>
 
         <details class="ai-advanced">
           <summary>高级设置</summary>
@@ -166,7 +167,7 @@
 
             <div class="ai-field">
               <label class="ai-field-label" for="ai-system-prompt">环境提示词</label>
-              <p class="ai-field-hint">这段提示词将作为所有 AI 对话的基础上下文，用于稳定规范大模型行为。<span>{{ systemPrompt.length }} 字</span></p>
+              <p class="ai-field-hint">这段提示词将作为所有 AI 对话的基础上下文，用于稳定规范大模型行为；保存后会随账号同步到其他设备。<span>{{ systemPrompt.length }} 字</span></p>
               <textarea
                 id="ai-system-prompt"
                 v-model="systemPrompt"
@@ -654,6 +655,7 @@ defineExpose({ loadForm })
 .ai-advanced > summary::before { content: '▸'; font-size: 11px; transition: transform var(--transition-fast); }
 .ai-advanced[open] > summary::before { transform: rotate(90deg); }
 .ai-advanced-body { padding-top: 4px; display: flex; flex-direction: column; }
+.ai-key-hint { margin: -6px 0 var(--space-md) 110px; }
 .ai-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: var(--space-md) 0; border-bottom: 1px solid var(--border-light); }
 .ai-field-label { font-size: var(--fs-base); color: var(--text-primary); }
 .ai-field-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.65; }
@@ -686,5 +688,6 @@ defineExpose({ loadForm })
 @media (max-width: 640px) {
   .ai-select { max-width: none; }
   .ai-model-details { grid-template-columns: 1fr; }
+  .ai-key-hint { margin-left: 0; }
 }
 </style>

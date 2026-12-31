@@ -7,6 +7,7 @@ import { fetchWithAuth, getToken, effectiveToken, getStoredUser } from './api'
 import { stripAiSecretsFromState } from './aiKeys'
 import { migrateState, CLOUD_STORAGE_PREFIX, buildSkeleton, scheduleFullIdbWrite, getStateOwnerUid } from './persistence'
 import { rebuildChapterAnswersFromSets } from './questions'
+import { mergeAiConfig } from './aiConfigSync'
 
 export const SYNC_PENDING_KEY = 'qbao_sync_pending'
 export const LAST_SYNC_KEY = 'qbao_lastSync'
@@ -269,9 +270,14 @@ export function mergeStates(localState, cloudState) {
   if (deletedSubjectIds.length > 0) m.deletedSubjectIds = deletedSubjectIds
   else delete m.deletedSubjectIds
   ;['currentSubjectId', 'currentChapterId', 'currentExamId', 'lastScreen', 'darkMode',
-    'aiConfig', 'settings', 'userSettings', 'notices'].forEach(function (k) {
+    'settings', 'userSettings', 'notices'].forEach(function (k) {
     if (typeof L[k] !== 'undefined' && L[k] !== null) m[k] = L[k]
   })
+  // AI 设置为账号设置，但每台设备都会先有默认值，不能整对象“本地优先”。
+  // 按字段的最后写入时间合并；API Key 及其本机派生状态不参与同步。
+  if (L.aiConfig !== undefined || m.aiConfig !== undefined) {
+    m.aiConfig = mergeAiConfig(L.aiConfig, m.aiConfig)
+  }
   let conflictAddedCount = 0
   // generatedExams：本地优先按 id 覆盖（实体对象整体取本地，云端独有保留）
   {

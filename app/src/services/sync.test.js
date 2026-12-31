@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mergeStates, stripBankForAccount, mergeAccountStates, createSyncEngine, getSyncPending, setSyncPending, setAccountSwitching, persistMergedState } from './sync'
+import { touchAiConfigSync } from './aiConfigSync'
 import * as persistenceMod from './persistence'
 import { pinToken, unpinToken } from './api'
 
@@ -850,5 +851,49 @@ describe('v3.37.1 多标签页账号钉扎', () => {
     expect(state.chapters.c1.quizSets[0].questions[0]).toBe(localQ)
     expect(state.chapters.c1.importBackups[0]).toEqual({ old: true })
     expect(state.history.some((h) => h.id === 'h-cloud')).toBe(true)
+  })
+
+  it('账号同步：新手机的 AI 默认设置不覆盖桌面端提示词、供应商和模型', () => {
+    const local = {
+      chapters: {}, subjects: {},
+      aiConfig: { provider: 'ecnu', model: 'ecnu-max', systemPrompt: '', thinking: true, reasoningEffort: 'high', apiKeySet: false },
+    }
+    const cloud = {
+      chapters: {}, subjects: {},
+      aiConfig: {
+        provider: 'deepseek', model: 'deepseek-v4-pro', modelByProvider: { deepseek: 'deepseek-v4-pro' },
+        providerOverrides: { deepseek: { baseUrl: 'https://api.deepseek.com' } },
+        systemPrompt: '请用课程中的案例引导我思考。', selfCheck: true, apiKeySet: true,
+      },
+    }
+    const { state } = mergeAccountStates(local, cloud)
+    expect(state.aiConfig).toMatchObject({
+      provider: 'deepseek', model: 'deepseek-v4-pro', systemPrompt: '请用课程中的案例引导我思考。',
+      selfCheck: true, apiKeySet: false,
+    })
+    expect(state.aiConfig.modelByProvider.deepseek).toBe('deepseek-v4-pro')
+    expect(state.aiConfig.providerOverrides.deepseek.baseUrl).toBe('https://api.deepseek.com')
+  })
+
+  it('账号同步：手机修改提示词后可回传；桌面较新的另一字段不会被旧值覆盖', () => {
+    const phone = {
+      chapters: {}, subjects: {},
+      aiConfig: { provider: 'ecnu', model: 'ecnu-max', systemPrompt: '旧提示词', thinking: true, apiKeySet: false },
+    }
+    touchAiConfigSync(phone.aiConfig, ['systemPrompt'], 100)
+    const cloud = {
+      chapters: {}, subjects: {},
+      aiConfig: { ...phone.aiConfig, systemPrompt: '手机上改的新提示词', thinking: false },
+    }
+    touchAiConfigSync(cloud.aiConfig, ['systemPrompt', 'thinking'], 200)
+    const { state } = mergeAccountStates(phone, cloud)
+    expect(state.aiConfig.systemPrompt).toBe('手机上改的新提示词')
+    expect(state.aiConfig.thinking).toBe(false)
+
+    const desktop = { chapters: {}, subjects: {}, aiConfig: JSON.parse(JSON.stringify(phone.aiConfig)) }
+    desktop.aiConfig.systemPrompt = '桌面还没刷新时的旧值'
+    const fromPhone = mergeAccountStates(desktop, state).state
+    expect(fromPhone.aiConfig.systemPrompt).toBe('手机上改的新提示词')
+    expect(fromPhone.aiConfig.thinking).toBe(false)
   })
 })

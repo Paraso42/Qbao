@@ -11,6 +11,7 @@ import {
   fetchProvidersList, aiTest, aiCheckEcnKey, createAiServerTask,
 } from '../services/aiApi'
 import { getAiApiKey, setAiApiKey, removeAiApiKey, hasAnyAiApiKey, normalizeAiApiKeyInput } from '../services/aiKeys'
+import { touchAiConfigSync } from '../services/aiConfigSync'
 import { generatePromptText } from '../services/strategy'
 import { buildQuestionSettingsPayload } from '../services/questionSettings'
 import { formatFileSize } from '../services/utils'
@@ -90,6 +91,7 @@ export const useAiStore = defineStore('ai', () => {
     const normalized = normalizeProviderOverride(override)
     if (normalized) cfg.providerOverrides[providerId] = normalized
     else delete cfg.providerOverrides[providerId]
+    touchAiConfigSync(cfg, ['providerOverrides'])
     data.saveState()
   }
   function runtimeAiOverride(providerId, modelId) {
@@ -107,6 +109,7 @@ export const useAiStore = defineStore('ai', () => {
   function rememberModel(providerId, modelId) {
     if (!data.state.aiConfig.modelByProvider) data.state.aiConfig.modelByProvider = {}
     data.state.aiConfig.modelByProvider[providerId] = migrateAiModelId(modelId)
+    touchAiConfigSync(data.state.aiConfig, ['modelByProvider'])
     data.saveState()
   }
   function recalledModel(providerId) {
@@ -201,21 +204,25 @@ export const useAiStore = defineStore('ai', () => {
     const ac = data.state.aiConfig
     if (!ac) data.state.aiConfig = {}
     const cfg = data.state.aiConfig
+    const syncFields = []
     if (provider) {
       cfg.provider = provider
+      syncFields.push('provider')
       if (model) rememberModel(provider, model)
       cfg.model = model ? migrateAiModelId(model) : effectiveModel()
+      syncFields.push('model')
     }
     if (typeof apiKey === 'string' && apiKey.trim()) {
       setAiApiKey(cfg.provider || 'ecnu', apiKey.trim())
     }
     cfg.apiKeySet = hasAnyAiApiKey()
-    if (typeof systemPrompt === 'string') cfg.systemPrompt = systemPrompt
-    if (typeof selfCheck === 'boolean') cfg.selfCheck = selfCheck
-    if (typeof useServerQueue === 'boolean') cfg.useServerQueue = useServerQueue
-    if (typeof taskInterval === 'number') cfg.taskInterval = taskInterval
-    if (typeof thinking === 'boolean') cfg.thinking = thinking
-    if (typeof reasoningEffort === 'string') cfg.reasoningEffort = reasoningEffort
+    if (typeof systemPrompt === 'string') { cfg.systemPrompt = systemPrompt; syncFields.push('systemPrompt') }
+    if (typeof selfCheck === 'boolean') { cfg.selfCheck = selfCheck; syncFields.push('selfCheck') }
+    if (typeof useServerQueue === 'boolean') { cfg.useServerQueue = useServerQueue; syncFields.push('useServerQueue') }
+    if (typeof taskInterval === 'number') { cfg.taskInterval = taskInterval; syncFields.push('taskInterval') }
+    if (typeof thinking === 'boolean') { cfg.thinking = thinking; syncFields.push('thinking') }
+    if (typeof reasoningEffort === 'string') { cfg.reasoningEffort = reasoningEffort; syncFields.push('reasoningEffort') }
+    if (syncFields.length > 0) touchAiConfigSync(cfg, syncFields)
     // v3.30.1：流式输出暂时停用（见 executeTask 注释）；不再强制开启
     // cfg.streamMode = true
     keyRevision.value += 1

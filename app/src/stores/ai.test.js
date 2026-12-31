@@ -108,6 +108,23 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
     expect(data.state.aiConfig.apiKeySet).toBe(false)
   })
 
+  it('保存设置时记录可同步字段的写入时间；仅录入或清除本机密钥不算修改账号设置', () => {
+    const { ai } = setupStores()
+    const data = useDataStore()
+    ai.saveAiConfig({ apiKey: 'sk-only-local-key-1234567890' })
+    expect(data.state.aiConfig._sync).toBeUndefined()
+    expect(data.state.aiConfig.apiKeySet).toBe(true)
+
+    ai.saveAiConfig({ systemPrompt: '请多用例子解释。', thinking: true })
+    const t = data.state.aiConfig._sync.updatedAt
+    expect(t.systemPrompt).toBeGreaterThan(0)
+    expect(t.thinking).toBe(t.systemPrompt)
+    expect(t.apiKey).toBeUndefined()
+    const before = t.systemPrompt
+    ai.clearApiKey('ecnu')
+    expect(data.state.aiConfig._sync.updatedAt.systemPrompt).toBe(before)
+  })
+
   it('testConnection：未配置密钥时抛出可读错误（不裸奔到网络层）', async () => {
     const { ai } = setupStores()
     const data = useDataStore()
