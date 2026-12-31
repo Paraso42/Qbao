@@ -51,6 +51,14 @@ export async function extendFile(id) {
   return apiHandle(await fetchWithAuth('/files/' + id + '/extend', { method: 'POST' }), '续期失败')
 }
 
+// 批量为本人当前有效的文件续期。所有文件都有效时才统一扣分；requestId 供重试幂等。
+export async function extendFiles(fileIds, requestId) {
+  return apiHandle(await fetchWithAuth('/files/extend-batch', {
+    method: 'POST',
+    body: JSON.stringify({ fileIds, requestId }),
+  }), '续期失败')
+}
+
 // —— 展示辅助（纯逻辑，同 legacy） ——
 export function formatDuration(ms) {
   if (ms <= 0) return '已过期'

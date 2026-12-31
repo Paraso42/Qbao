@@ -20,6 +20,14 @@ import { useUserStore } from './user'
 import { useUiStore } from './ui'
 import { getAiApiKey } from '../services/aiKeys'
 import { aiCheckEcnKey, aiTest, fetchProvidersList, createAiServerTask, listAiServerTasks } from '../services/aiApi'
+import { listFiles } from '../services/filesApi'
+
+vi.mock('../services/filesApi', () => ({
+  listFiles: vi.fn(async () => ({ files: [] })),
+  uploadFile: vi.fn(),
+  assignFile: vi.fn(),
+  unassignFileFromChapter: vi.fn(),
+}))
 
 vi.mock('../services/aiTasks', async (importOriginal) => {
   const actual = await importOriginal()
@@ -80,6 +88,7 @@ describe('ai store 核心流转 (P1.4/P1.3 路径)', () => {
     storage.setItem('quizEngineState_cloud_u1', JSON.stringify(seedState()))
     useDataStore()
     vi.clearAllMocks()
+    listFiles.mockResolvedValue({ files: [] })
   })
   afterEach(() => { delete globalThis.localStorage; delete globalThis.sessionStorage; vi.restoreAllMocks() })
 
@@ -296,12 +305,14 @@ describe('AI 出题只提交服务端任务', () => {
     vi.clearAllMocks()
   })
   afterEach(() => { delete globalThis.localStorage; delete globalThis.sessionStorage; vi.restoreAllMocks() })
+  const activePool = () => ({ files: [{ id: 1, originalName: '资料.pdf', fileSize: 10, chapterIds: ['c1'], poolExpiresAt: new Date(Date.now() + 86400000).toISOString() }] })
 
   function ready(ai) {
     const { ui } = setupStores()
     ai.saveAiConfig({ provider: 'ecnu', model: 'ecnu-plus', apiKey: 'sk-test-key-1234567890' })
     const data = useDataStore()
-    data.state.chapterMaterials.c1 = [{ id: 'm1', name: '资料.pdf', _poolFile: true }]
+    data.state.chapterMaterials.c1 = [{ id: 'pool_1', name: '资料.pdf', size: 10, _poolFile: true, _poolFileId: 1 }]
+    listFiles.mockResolvedValue(activePool())
     return { ai, ui, data }
   }
 
@@ -309,11 +320,12 @@ describe('AI 出题只提交服务端任务', () => {
     const { ai, ui } = setupStores()
     ai.saveAiConfig({ provider: 'ecnu', model: 'ecnu-plus', apiKey: 'sk-test-key-1234567890' })
     await ai.enqueueGenerate('c1', { single: 1, judge: 0, term: 0, short: 0 })
-    expect(ui.toasts.some((t) => t.message.includes('请先上传复习资料'))).toBe(true)
+    expect(ui.toasts.some((t) => t.message.includes('没有仍在有效期内的复习资料'))).toBe(true)
     expect(createAiServerTask).not.toHaveBeenCalled()
 
     const data = useDataStore()
-    data.state.chapterMaterials.c1 = [{ id: 'm1', name: '资料.pdf', _poolFile: true }]
+    data.state.chapterMaterials.c1 = [{ id: 'pool_1', name: '资料.pdf', size: 10, _poolFile: true, _poolFileId: 1 }]
+    listFiles.mockResolvedValue(activePool())
     const ch = data.state.chapters.c1
     ch.quizSets = [
       { questions: [{ question: '旧题', type: 'single', options: ['A', 'B'], answer: 0 }], userAnswers: [null], currentIdx: 0, createdAt: 1 },
@@ -332,7 +344,7 @@ describe('AI 出题只提交服务端任务', () => {
     expect(payload.body.chapterId).toBe('c1')
     expect(payload.body.typeCounts).toEqual({ single: 2, judge: 0, term: 0, short: 0 })
     expect(payload.body.clientRequestId).toMatch(/^ai-/)
-    expect(payload.body.textContent).toBe('上传的资料正文')
+    expect(payload.body.textContent).toBeUndefined()
     expect(useDataStore().state.aiTaskQueue).toBeUndefined()
     expect(ai.isSubmitting('c1')).toBe(false)
   })

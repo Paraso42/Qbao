@@ -23,9 +23,15 @@ const fileChapterParamsSchema = idParamsSchema.extend({
   chapterId: z.string().trim().min(1, '缺少 chapterId').max(64, 'chapterId 过长'),
 });
 
+const extendBatchBodySchema = z.object({
+  fileIds: z.array(z.coerce.number().int().positive()).min(1, '请选择要续期的文件').max(100, '一次最多续期 100 个文件'),
+  requestId: z.string().trim().min(8).max(80).optional(),
+});
+
 module.exports = {
   listFilesQuerySchema,
   idParamsSchema,
   assignFileBodySchema,
   fileChapterParamsSchema,
+  extendBatchBodySchema,
 };

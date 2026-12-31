@@ -288,7 +288,7 @@ module.exports = function (app) {
       const reasoningOpts = resolveReasoningOptions(req.body.reasoning, target);
       const imageUrls = Array.isArray(req.body.imageUrls) ? req.body.imageUrls : [];
       assertImagesSupported(target, imageUrls);
-      const { textContent, typeCounts, questionSettings, prompt, chapterHistory, chapterId, selfCheck } = req.body;
+      const { textContent, inlineText, typeCounts, questionSettings, prompt, chapterHistory, chapterId, selfCheck } = req.body;
       const useStream = parsed.useStream;
 
       // T6：积分配额改为「成功计费」——生成成功出口（本文件各 'ok' 路径）统一调用
@@ -326,6 +326,7 @@ module.exports = function (app) {
         userId: req.userId,
         chapterId,
         textContent,
+        inlineText,
         chapterHistory,
         prompt,
         imageUrls,

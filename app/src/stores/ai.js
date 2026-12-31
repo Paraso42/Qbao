@@ -48,6 +48,7 @@ export const useAiStore = defineStore('ai', () => {
   const {
     getChapterMaterials, saveChapterMaterials, getExtIcon,
     addMaterialFiles, removeMaterial, reconcilePoolMaterials, assignPoolFileToChapter,
+    isUsableMaterial, refreshPoolMaterials, retryMaterial,
   } = createMaterialManager({ data, ui })
 
   const aiConfig = computed(() => data.state.aiConfig || {})
@@ -341,8 +342,17 @@ export const useAiStore = defineStore('ai', () => {
     const totalQ = ['single', 'judge', 'multi', 'term', 'short'].reduce((sum, key) => sum + (Number(counts[key]) || 0), 0)
     if (totalQ === 0) { ui.toast('请至少设置一道题目的数量', 'err'); return false }
 
+    // 文档以服务端文件池为准。提交前静默核对，过期/已删除文件不再被误当成资料。
+    const refreshed = await refreshPoolMaterials(chapterId)
     const materials = (getChapterMaterials(chapterId) || []).slice()
-    if (!materials.length) { ui.toast('请先上传复习资料', 'err'); return false }
+    if (!refreshed && materials.some((m) => m._poolFile || m._needsResave)) {
+      ui.toast('暂时无法向文件池确认文档是否仍在有效期，本次未出题。请检查网络后重试。', 'err')
+      return false
+    }
+    if (!materials.some(isUsableMaterial)) {
+      ui.toast('本章节没有仍在有效期内的复习资料，请重新上传后再出题', 'err')
+      return false
+    }
     const ac = aiConfig.value
     const model = effectiveModel()
     const envPrompt = ac.systemPrompt ? (ac.systemPrompt.trim() + '\n\n') : ''
@@ -375,7 +385,7 @@ export const useAiStore = defineStore('ai', () => {
         model,
         body: {
           ...bodyBase,
-          textContent: uploadData.text,
+          // 不再提交文档正文：只带本机图片，服务端只从该章当前有效的文件池取文本。
           imageUrls: uploadData.images,
         },
       })
@@ -415,6 +425,7 @@ export const useAiStore = defineStore('ai', () => {
     refreshServerTasks, cancelServerTask, openQueueDialog, closeQueueDialog,
     startServerTaskPolling, stopServerTaskPolling, hasActiveServerTasks, resumeQueuedTasks,
     addMaterialFiles, removeMaterial, assignPoolFileToChapter, reconcilePoolMaterials, getExtIcon,
+    isUsableMaterial, refreshPoolMaterials, retryMaterial,
     formatFileSize
   }
 })

@@ -43,7 +43,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 2, judge: 0, term: 0, short: 0 }, chapterId: 'ch1' });
+      .send({ inlineText: true, textContent: '资料', typeCounts: { single: 2, judge: 0, term: 0, short: 0 }, chapterId: 'ch1' });
 
     expect(res.status).toBe(202);
     expect(res.body.task.id).toBe(1);
@@ -66,7 +66,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '  ', chapterId: 'ch1', typeCounts: { single: 1, judge: 0, term: 0, short: 0 } });
+      .send({ inlineText: true, textContent: '  ', chapterId: 'ch1', typeCounts: { single: 1, judge: 0, term: 0, short: 0 } });
 
     expect(res.status).toBe(422);
     expect(res.body.error).toContain('没有可用的复习资料');
@@ -86,7 +86,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, chapterId: 'ch1' });
+      .send({ inlineText: true, textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, chapterId: 'ch1' });
 
     expect(res.status).toBe(409);
     expect(res.body.error).toContain('正在生成中');
@@ -104,7 +104,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, chapterId: 'ch1' });
+      .send({ inlineText: true, textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, chapterId: 'ch1' });
 
     expect(res.status).toBe(409);
     expect(res.body.error).toContain('正在生成中');
@@ -122,7 +122,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, chapterId: 'ch1' });
+      .send({ inlineText: true, textContent: '资料', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, chapterId: 'ch1' });
 
     expect(res.status).toBe(409);
     expect(res.body.error).toContain('正在生成中');
@@ -154,7 +154,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '', chapterId: 'ch1', clientRequestId: 'ai-retry-12345678' });
+      .send({ inlineText: true, textContent: '', chapterId: 'ch1', clientRequestId: 'ai-retry-12345678' });
 
     expect(res.status).toBe(202);
     expect(res.body.task.id).toBe(7);
@@ -183,7 +183,7 @@ describe('AI 后台任务 API', () => {
       .set('x-ai-api-key', 'sk-test-key-1234567890')
       .set('x-ai-provider', 'unknown')
       .set('x-ai-model', 'unknown-model')
-      .send({ textContent: '资料', chapterId: 'ch1' });
+      .send({ inlineText: true, textContent: '资料', chapterId: 'ch1' });
 
     expect(res.status).toBe(422);
   });

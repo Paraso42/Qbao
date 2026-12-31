@@ -4,8 +4,9 @@
 // 工厂接收 { data, ui } store 实例；返回全部资料操作函数。
 // ============================================================
 import { generateMaterialId } from './utils'
-import { idbStoreMaterial, idbDeleteMaterial } from './materialsDb'
+import { idbStoreMaterial, idbDeleteMaterial, idbGetMaterial } from './materialsDb'
 import { fetchWithAuth, readApiErrorSafe } from './api'
+import * as filesApi from './filesApi'
 import { AI_IMAGE_EXTS, AI_MAX_IMAGES, AI_IMAGE_MAX_BYTES, isAiImageName } from './aiImages'
 
 function getExtIcon(name) {
@@ -39,6 +40,37 @@ export function createMaterialManager({ data, ui }) {
     })
   }
 
+  function isUsableMaterial(m) {
+    return !!m && !m._needsResave && (isAiImageName(m.name) || m._poolFile === true)
+  }
+
+  function poolMaterial(file) {
+    return {
+      name: file.originalName,
+      size: file.fileSize,
+      addedAt: Date.now(),
+      id: 'pool_' + file.id,
+      _poolFile: true,
+      _poolFileId: file.id,
+      expiresAt: file.poolExpiresAt || null,
+    }
+  }
+
+  // 文件已经在本人的有效文件池中时，上传接口返回 existingFileId；复用该文件并
+  // 补上章节关联，不创建同名副本，也不退回本机资料。
+  async function uploadDocumentToChapter(file, chapterId) {
+    try {
+      const up = await filesApi.uploadFile(file, chapterId)
+      return up.file
+    } catch (e) {
+      if (e && e.existingFileId) {
+        const assigned = await filesApi.assignFile(e.existingFileId, chapterId)
+        return assigned.file
+      }
+      throw e
+    }
+  }
+
   async function addMaterialFiles(chapterId, fileList) {
     const ch = data.state.chapters[chapterId]
     if (!ch) { ui.toast('请先选择章节', 'err'); return }
@@ -59,47 +91,59 @@ export function createMaterialManager({ data, ui }) {
         ui.toast('每章最多使用 ' + AI_MAX_IMAGES + ' 张图片，已跳过 ' + f.name, 'info')
         continue
       }
-      if (materials.find((m) => m.name === f.name && m.size === f.size)) { ui.toast(f.name + ' 已存在，已跳过', 'info'); continue }
-      const dataUrl = await readFileAsDataUrl(f)
-      const mid = generateMaterialId()
-      materials.push({ name: f.name, size: f.size, addedAt: Date.now(), id: mid, type: f.type || '' })
-      saveChapterMaterials(chapterId, materials)
-      try { await idbStoreMaterial(mid, dataUrl) } catch (e) {
-        ui.toast('保存资料失败：' + f.name, 'err')
-        const idx = materials.length - 1
-        materials.splice(idx, 1)
-        saveChapterMaterials(chapterId, materials)
+      if (materials.find((m) => m.name === f.name && m.size === f.size && isUsableMaterial(m))) {
+        ui.toast(f.name + ' 已存在，已跳过', 'info')
         continue
       }
-      added++
       if (isImage) {
+        const dataUrl = await readFileAsDataUrl(f)
+        const mid = generateMaterialId()
+        materials.push({ name: f.name, size: f.size, addedAt: Date.now(), id: mid, type: f.type || '' })
+        saveChapterMaterials(chapterId, materials)
+        try { await idbStoreMaterial(mid, dataUrl) } catch (e) {
+          ui.toast('保存资料失败：' + f.name, 'err')
+          materials.pop()
+          saveChapterMaterials(chapterId, materials)
+          continue
+        }
+        added++
         imageCount++
-        // 图片目前只保存在本机 IndexedDB（文件池仅收文档）。出题时压缩并随请求发送。
         continue
       }
-      // 文档同步上传到服务端文件池（失败不阻塞）
+      // 文档只有文件池一份：上传并关联成功后才成为可用资料，不再先存本机再出题。
       try {
-        const upFd = new FormData()
-        const dec = atob(dataUrl.split(',')[1])
-        const bin = new Uint8Array(dec.length)
-        for (let k = 0; k < dec.length; k++) bin[k] = dec.charCodeAt(k)
-        upFd.append('file', new Blob([bin]), f.name)
-        upFd.append('chapterId', chapterId)
-        fetchWithAuth('/files/upload', { method: 'POST', body: upFd }).then((r) => {
-          if (r && r.status === 409) {
-            r.json().then((d) => ui.toast(d.error || '文件重复', 'info')).catch(() => {})
-          }
-        }).catch(() => {})
-      } catch (e) { /* ignore */ }
+        const saved = await uploadDocumentToChapter(f, chapterId)
+        const ref = poolMaterial(saved)
+        if (!materials.some((m) => m._poolFile && String(m._poolFileId) === String(ref._poolFileId))) {
+          materials.push(ref)
+          saveChapterMaterials(chapterId, materials)
+          added++
+        }
+      } catch (e) {
+        ui.toast((e && e.message) || (f.name + ' 上传失败'), 'err')
+      }
     }
     if (added > 0 && ch) ch._hasNewFilesSinceLastGen = true
     data.saveState()
   }
 
-  function removeMaterial(chapterId, idx) {
+  async function removeMaterial(chapterId, idx) {
     const materials = getChapterMaterials(chapterId)
-    const removed = materials.splice(idx, 1)
-    if (removed.length) idbDeleteMaterial(removed[0].id)
+    const target = materials[idx]
+    if (!target) return
+    if (target._poolFile) {
+      try {
+        await filesApi.unassignFileFromChapter(target._poolFileId, chapterId)
+      } catch (e) {
+        ui.toast('移除资料失败：' + (e.message || '请稍后重试'), 'err')
+        return
+      }
+    } else {
+      await idbDeleteMaterial(target.id)
+    }
+    // 请求期间列表可能已改变；只移除仍指向原对象的一项。
+    const at = materials.indexOf(target)
+    if (at >= 0) materials.splice(at, 1)
     saveChapterMaterials(chapterId, materials)
   }
 
@@ -107,13 +151,72 @@ export function createMaterialManager({ data, ui }) {
   // 已不在文件池（名称+大小不匹配）的 _poolFile 条目。
   function reconcilePoolMaterials(chapterId, poolFiles) {
     const materials = getChapterMaterials(chapterId)
-    const valid = new Set((poolFiles || []).map((f) => (f.originalName || '') + '|' + (f.fileSize || 0)))
-    const kept = materials.filter((m) => !m._poolFile || valid.has((m.name || '') + '|' + (m.size || 0)))
+    const active = (poolFiles || []).filter((f) => Array.isArray(f.chapterIds) &&
+      f.chapterIds.map(String).includes(String(chapterId)))
+    const byId = new Map(active.map((f) => [String(f.id), f]))
+    const kept = []
+    for (const m of materials) {
+      if (isAiImageName(m.name)) { kept.push(m); continue }
+      let f = m._poolFile ? byId.get(String(m._poolFileId)) : null
+      if (!f) {
+        // 旧版记录没有服务端 ID；只有当前章节中唯一同名同大小的有效文件才能证明
+        // 它仍然存在。不能随便拿文件池中另一份同名文件替它续命。
+        const matches = active.filter((x) => x.originalName === m.name && Number(x.fileSize) === Number(m.size))
+        if (matches.length === 1) f = matches[0]
+      }
+      if (f) {
+        kept.push({ ...m, ...poolMaterial(f), addedAt: m.addedAt || Date.now(), _needsResave: false })
+      } else if (m._poolFile) {
+        // 已到期或已删除的文件直接退出资料列表。
+      } else {
+        // 旧版本机文档：保留文件供用户主动重新保存，但任何出题逻辑都不再采用它。
+        kept.push({ ...m, _needsResave: true })
+      }
+    }
     if (kept.length !== materials.length) {
       saveChapterMaterials(chapterId, kept)
       return true
     }
+    if (kept.some((m, i) => m !== materials[i]) && JSON.stringify(kept) !== JSON.stringify(materials)) {
+      saveChapterMaterials(chapterId, kept)
+      return true
+    }
     return false
+  }
+
+  async function refreshPoolMaterials(chapterId) {
+    try {
+      const res = await filesApi.listFiles({ pool: true })
+      reconcilePoolMaterials(chapterId, (res && res.files) || [])
+      return true
+    } catch (e) {
+      return false
+    }
+  }
+
+  async function retryMaterial(chapterId, material) {
+    if (!material || !material._needsResave) return
+    const dataUrl = await idbGetMaterial(material.id)
+    if (!dataUrl) { ui.toast('本机原文件已不存在，请重新添加', 'err'); return }
+    try {
+      const comma = dataUrl.indexOf(',')
+      const bin = atob(dataUrl.slice(comma + 1))
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      const file = new File([bytes], material.name, { type: material.type || 'application/octet-stream' })
+      const saved = await uploadDocumentToChapter(file, chapterId)
+      const materials = getChapterMaterials(chapterId)
+      const at = materials.indexOf(material)
+      if (at >= 0) materials.splice(at, 1)
+      if (!materials.some((m) => m._poolFile && String(m._poolFileId) === String(saved.id))) {
+        materials.push(poolMaterial(saved))
+      }
+      saveChapterMaterials(chapterId, materials)
+      await idbDeleteMaterial(material.id)
+      ui.toast('资料已重新保存，有效期 7 天', 'ok')
+    } catch (e) {
+      ui.toast('重新保存失败：' + (e.message || '请稍后重试'), 'err')
+    }
   }
 
   async function assignPoolFileToChapter(chapterId, fileId) {
@@ -129,11 +232,11 @@ export function createMaterialManager({ data, ui }) {
     const f = data2.file
     const materials = getChapterMaterials(chapterId)
     // 同一章节重复关联同一池文件 → 幂等提示，不重复添加（多章节关联后更易误点）
-    if (materials.some((m) => m._poolFile && m.name === f.originalName && m.size === f.fileSize)) {
+    if (materials.some((m) => m._poolFile && String(m._poolFileId) === String(f.id))) {
       ui.toast('该文件已关联本章节', 'info')
       return
     }
-    materials.push({ name: f.originalName, size: f.fileSize, addedAt: Date.now(), id: generateMaterialId(), _poolFile: true, _poolFileId: f.id })
+    materials.push(poolMaterial(f))
     saveChapterMaterials(chapterId, materials)
     const ch = data.state.chapters[chapterId]
     if (ch) ch._hasNewFilesSinceLastGen = true
@@ -143,5 +246,6 @@ export function createMaterialManager({ data, ui }) {
   return {
     getChapterMaterials, saveChapterMaterials, getExtIcon,
     addMaterialFiles, removeMaterial, reconcilePoolMaterials, assignPoolFileToChapter,
+    isUsableMaterial, refreshPoolMaterials, retryMaterial,
   }
 }

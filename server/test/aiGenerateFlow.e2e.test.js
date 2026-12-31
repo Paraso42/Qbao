@@ -173,6 +173,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
       .send({
+        inlineText: true,
         textContent: '操作系统是管理计算机硬件与软件资源的程序。CPU 是中央处理器，RAM 是随机存取存储器。',
         chapterId: 'ch-test',
         typeCounts: { single: 2, judge: 1, term: 1, short: 1 },
@@ -243,6 +244,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-max')
       .send({
+        inlineText: true,
         textContent: '操作系统是管理计算机硬件与软件资源的程序。',
         chapterId: 'ch-test',
         typeCounts: { single: 2, judge: 1, term: 1, short: 1 },
@@ -272,6 +274,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-provider', 'deepseek')
       .set('x-ai-model', 'my-model')
       .send({
+        inlineText: true,
         textContent: '操作系统是管理计算机硬件与软件资源的程序。',
         chapterId: 'ch-test',
         typeCounts: { single: 1, judge: 0, term: 0, short: 0 },
@@ -325,6 +328,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
       .send({
+        inlineText: true,
         textContent: '',
         imageUrls: [image],
         chapterId: 'ch-test',
@@ -364,6 +368,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-provider', 'deepseek')
       .set('x-ai-model', 'deepseek-v4-pro')
       .send({
+        inlineText: true,
         textContent: '资料',
         imageUrls: [image],
         chapterId: 'ch-test',
@@ -385,6 +390,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-max')
       .send({
+        inlineText: true,
         textContent: '资料',
         chapterId: 'ch-test',
         typeCounts: { single: 1 },
@@ -406,7 +412,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-bad-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
+      .send({ inlineText: true, textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker();
 
@@ -432,7 +438,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-test-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
+      .send({ inlineText: true, textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker(10);
 
@@ -456,7 +462,7 @@ describe('AI 出题全链路（任务队列）', () => {
       .set('x-ai-api-key', 'sk-test-key-0123456789')
       .set('x-ai-provider', 'ecnu')
       .set('x-ai-model', 'ecnu-plus')
-      .send({ textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
+      .send({ inlineText: true, textContent: '资料', chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, term: 0, short: 0 }, selfCheck: false });
 
     await drainWorker(10);
 

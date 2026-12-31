@@ -9,7 +9,7 @@ import { API_BASE } from '../core/env'
 import { effectiveToken } from './api'
 import { sleep, fetchWithRetry } from './utils'
 import { idbGetMaterial } from './materialsDb'
-import { aiUploadFiles, aiStreamGenerate } from './aiApi'
+import { aiStreamGenerate } from './aiApi'
 import { computeStrategyTargets } from './strategy'
 import { compressImage } from './imageCompress'
 import {
@@ -170,46 +170,28 @@ async function prepareImageDataUrl(dataUrl, name) {
 
 // —— 本地资料上传解析（P2.1 拆分；materials 由调用方传入） ——
 export async function prepareUploadData(materials, task) {
-  const localMaterials = (materials || []).filter((m) => !m._poolFile)
-  const files = []
+  // 本机只保存图片。文档正文由服务端从当前有效的文件池记录读取，不能再把
+  // IndexedDB 里的旧文件当成“第二份资料”提交；那会让过期文件继续参与出题。
+  const localMaterials = (materials || []).filter((m) => !m._poolFile && isAiImageName(m.name))
   const images = []
   let totalImageChars = 0
   for (const m of localMaterials) {
-    const isImage = isAiImageName(m.name)
     const dataUrl = await idbGetMaterial(m.id)
     if (!dataUrl) {
-      if (isImage) {
-        throw new Error('图片「' + m.name + '」本地无缓存，无法随本次出题使用；请在当前设备重新添加该图片')
-      }
-      if (task.log) task.log.push('资料 ' + m.name + ' 本地无缓存，将在服务端读取')
-      continue
+      throw new Error('图片「' + m.name + '」本地无缓存，无法随本次出题使用；请在当前设备重新添加该图片')
     }
-    if (isImage) {
-      if (images.length >= AI_MAX_IMAGES) {
-        throw new Error('每章最多使用 ' + AI_MAX_IMAGES + ' 张图片，请先移除多余图片')
-      }
-      const prepared = await prepareImageDataUrl(dataUrl, m.name)
-      if (totalImageChars + prepared.length > AI_IMAGE_TOTAL_DATA_URL_CHARS) {
-        throw new Error('图片资料总体积过大，请减少图片数量或压缩后再试')
-      }
-      images.push(prepared)
-      totalImageChars += prepared.length
-      continue
+    if (images.length >= AI_MAX_IMAGES) {
+      throw new Error('每章最多使用 ' + AI_MAX_IMAGES + ' 张图片，请先移除多余图片')
     }
-    const dec = atob(dataUrl.split(',')[1])
-    const bin = new Uint8Array(dec.length)
-    for (let j = 0; j < dec.length; j++) bin[j] = dec.charCodeAt(j)
-    files.push(new Blob([bin], { type: m.type || 'application/octet-stream' }))
-    files[files.length - 1]._name = m.name
-  }
-  let uploadData = { text: '', images }
-  if (files.length > 0) {
-    const named = files.map((blob, i) => new File([blob], blob._name || ('file' + i), { type: blob.type }))
-    const uploaded = await aiUploadFiles(named)
-    uploadData = { text: uploaded.text || '', images }
+    const prepared = await prepareImageDataUrl(dataUrl, m.name)
+    if (totalImageChars + prepared.length > AI_IMAGE_TOTAL_DATA_URL_CHARS) {
+      throw new Error('图片资料总体积过大，请减少图片数量或压缩后再试')
+    }
+    images.push(prepared)
+    totalImageChars += prepared.length
   }
   await sleep(1000)
-  return uploadData
+  return { text: '', images }
 }
 
 // —— 流式生成（v3.30.1 起停用，保留代码便于恢复；P2.1 拆分） ——

@@ -154,6 +154,7 @@ export const useUsersStore = defineStore('users', () => {
         id: 'pool_' + file.id,
         _poolFile: true,
         _poolFileId: file.id,
+        expiresAt: file.poolExpiresAt || null,
       })
     }
     const ch = data.state.chapters[chapterId]
@@ -279,6 +280,28 @@ export const useUsersStore = defineStore('users', () => {
   async function extendFile(fileId) {
     try { await filesApi.extendFile(fileId); await loadFiles(); return true }
     catch (e) { ui.toast('续期失败: ' + e.message, 'err'); return false }
+  }
+
+  // 续期回执已经包含更新后的文件；只改对应项，不把整个列表切回 loading。
+  function applyExtendedFiles(files) {
+    const byId = new Map((files || []).map((f) => [String(f.id), f]))
+    if (byId.size === 0) return
+    for (const key of ['poolFiles', 'chapterFiles']) {
+      const list = key === 'poolFiles' ? poolFiles.value : chapterFiles.value
+      for (let i = 0; i < list.length; i++) {
+        const updated = byId.get(String(list[i].id))
+        if (updated) list.splice(i, 1, { ...list[i], ...updated })
+      }
+    }
+    const materials = data.state.chapterMaterials || {}
+    Object.keys(materials).forEach((cid) => {
+      for (const m of materials[cid] || []) {
+        if (!m || !m._poolFile) continue
+        const updated = byId.get(String(m._poolFileId))
+        if (updated) m.expiresAt = updated.poolExpiresAt
+      }
+    })
+    data.saveState()
   }
 
   // —— 数据备份/回档 ——
@@ -475,7 +498,7 @@ export const useUsersStore = defineStore('users', () => {
     backupHistory,
     setTab, resetTabs,
     saveAccount, uploadAvatarData,
-    loadFiles, uploadFiles, assignFile, assignFileToChapter, unassignFileFromChapter, unassignFile, deleteFile, extendFile,
+    loadFiles, uploadFiles, assignFile, assignFileToChapter, unassignFileFromChapter, unassignFile, deleteFile, extendFile, applyExtendedFiles,
     loadBackupHistory, downloadBackup, restoreFromText,
     loadUsers, setSearch, setRoleFilter, setPage, toggleBan, resetPassword, viewUser, closeViewedUser,
     loadNotices, saveNotice, toggleNoticeRow, removeNotice

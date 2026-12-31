@@ -13,6 +13,7 @@ const {
   idParamsSchema,
   assignFileBodySchema,
   fileChapterParamsSchema,
+  extendBatchBodySchema,
 } = require('../schemas/files.schema');
 const {
   POOL_UPLOAD_DIR,
@@ -20,9 +21,9 @@ const {
   getUsage,
   evaluateQuota,
   cleanupExpiredFiles,
+  formatFileRow,
 } = require('../services/filePoolService');
-const pointsService = require('../services/pointsService');
-const P = require('../config/points');
+const { extendFiles } = require('../services/fileExtendService');
 const { POOL_ALLOWED_EXTS, POOL_MAX_FILE_BYTES, POOL_USER_TOTAL_BYTES } = require('../config/files');
 
 const UPLOAD_BASE = POOL_UPLOAD_DIR;
@@ -66,24 +67,6 @@ function removeUploadedFile(file) {
 
 // 过期文件清理统一走 services/filePoolService.js（与 AI 出题读池共用）
 
-function formatFileRow(row) {
-  return {
-    id: row.id,
-    originalName: row.original_name,
-    storedName: row.stored_name,
-    fileSize: parseInt(row.file_size),
-    mimeType: row.mime_type,
-    chapterId: row.chapter_id,
-    chapterIds: Array.isArray(row.chapter_ids)
-      ? row.chapter_ids
-      : (row.chapter_id ? [row.chapter_id] : []),
-    inPool: row.in_pool,
-    poolExpiresAt: row.pool_expires_at,
-    pointsExtended: row.points_extended,
-    createdAt: row.created_at,
-  };
-}
-
 module.exports = function (app) {
   app.post('/api/v1/files/upload', requireAuth, uploadGate(), upload.single('file'), asyncHandler(async (req, res) => {
     if (!req.file) throw new ApiError(422, '未上传文件');
@@ -114,7 +97,11 @@ module.exports = function (app) {
         [userId, originalName, fileSize]
       );
       if (dupCheck.rows.length > 0) {
-        throw new ApiError(409, '文件 "' + originalName + '" 已存在于文件池中（名称、大小、格式完全一致），请勿重复上传');
+        throw new ApiError(
+          409,
+          '文件 "' + originalName + '" 已存在于文件池中（名称、大小、格式完全一致），请勿重复上传',
+          { existingFileId: dupCheck.rows[0].id }
+        );
       }
 
       const usage = await getUsage(userId, client);
@@ -176,6 +163,9 @@ module.exports = function (app) {
       sql += ' AND in_pool = $' + pi;
       params.push(true);
     }
+    // 过期是读取规则，不是清理任务的副作用：即使清理失败，旧文件也不得再出现在
+    // 文件池或章节资料里。in_pool 中的 NULL 有效期保留为老数据的“不过期”语义。
+    sql += ' AND (pool_expires_at IS NULL OR pool_expires_at > NOW())';
     if (req.query.chapter_id) {
       // v3.30 多章节关联：按关联表过滤（user_id 复用 $1）
       pi++;
@@ -314,42 +304,16 @@ module.exports = function (app) {
     res.json({ file: formatFileRow(row) });
   }));
 
-  // POST /api/v1/files/:id/extend — 文件池续期（消耗积分 10/7天）
+  // POST /api/v1/files/extend-batch — 全部有效才续期；一次事务、一次扣分。
+  app.post('/api/v1/files/extend-batch', validate({ body: extendBatchBodySchema }), requireAuth, asyncHandler(async (req, res) => {
+    const result = await extendFiles(req.userId, req.body.fileIds, req.body.requestId || null);
+    res.json(result);
+  }));
+
+  // POST /api/v1/files/:id/extend — 兼容旧页面，和批量共用同一事务与校验。
   app.post('/api/v1/files/:id/extend', validate({ params: idParamsSchema }), requireAuth, asyncHandler(async (req, res) => {
-    const fid = req.params.id;
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const fr = await client.query(
-        'SELECT * FROM user_files WHERE id = $1 AND user_id = $2 AND in_pool = true',
-        [fid, req.userId]
-      );
-      if (fr.rows.length === 0) throw new ApiError(404, '文件不在文件池中或不属于你');
-
-      const file = fr.rows[0];
-      // 扣积分（余额不足 → 400，事务回滚）
-      const spend = await pointsService.spendPoints(client, req.userId, P.FILE_EXTEND_COST, {
-        reason: 'file_extend',
-        note: '文件池续期：' + file.original_name,
-      });
-
-      const baseDate = file.pool_expires_at && new Date(file.pool_expires_at) > new Date()
-        ? new Date(file.pool_expires_at)
-        : new Date();
-      const newExpiry = new Date(baseDate.getTime() + P.FILE_EXTEND_DAYS * 24 * 3600 * 1000).toISOString();
-
-      const result = await client.query(
-        'UPDATE user_files SET pool_expires_at = $1, points_extended = true WHERE id = $2 AND user_id = $3 RETURNING *',
-        [newExpiry, fid, req.userId]
-      );
-      await client.query('COMMIT');
-      res.json({ file: formatFileRow(result.rows[0]), balance: spend.balance, pointsSpent: P.FILE_EXTEND_COST });
-    } catch (e) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw e;
-    } finally {
-      client.release();
-    }
+    const result = await extendFiles(req.userId, [req.params.id], null);
+    res.json({ file: result.files[0], balance: result.balance, pointsSpent: result.pointsSpent });
   }));
 
 };

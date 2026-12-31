@@ -103,6 +103,7 @@ async function buildQuestionContext({
   userId,
   chapterId,
   textContent,
+  inlineText,
   chapterHistory,
   prompt,
   imageUrls,
@@ -123,7 +124,10 @@ async function buildQuestionContext({
     : providerName === 'deepseek';
   if (usesJsonObject) systemPrompt += DEEPSEEK_JSON_HINT;
 
-  let userText = textContent || '';
+  // 章节资料的唯一来源是服务端文件池。客户端提交的正文可能来自已经过期的
+  // 本机缓存，也曾在文件仍有效时与文件池重复合并；有章节时一律不采用。
+  // 没有章节的旧通用出题接口仍可显式提交纯文本。
+  let userText = (!chapterId || inlineText === true) ? (textContent || '') : '';
   const pool = await loadPoolTextForChapter(userId, chapterId || null, userText);
   userText = pool.text;
   const hasText = String(userText || '').trim().length > 0;

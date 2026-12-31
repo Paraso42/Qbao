@@ -35,6 +35,25 @@
         </select>
         <span v-if="query || filterMode !== 'all'" class="pool-count">找到 {{ filteredPoolFiles.length }} 个</span>
       </div>
+      <div v-if="filteredPoolFiles.length > 0" class="pool-batch">
+        <label class="pool-check-all">
+          <input
+            type="checkbox"
+            :checked="allShownSelected"
+            :indeterminate="someShownSelected"
+            :disabled="renewing"
+            @change="toggleAllShown"
+          >
+          全选可续期
+        </label>
+        <span class="pool-selected-count">已选 {{ selectedFiles.length }} 个</span>
+        <button
+          class="btn btn-primary btn-small"
+          :disabled="selectedFiles.length === 0 || renewing"
+          @click="onExtendSelected"
+        >{{ renewing ? '续期中…' : '续期所选（' + selectedFiles.length + '）' }}</button>
+        <span v-if="selectedFiles.length" class="pool-cost">共 {{ selectedFiles.length * EXTEND_COST }} 积分</span>
+      </div>
 
       <div
         class="drop-zone"
@@ -64,6 +83,14 @@
       <template v-else>
         <div v-if="users.poolFiles.length > 0" class="files-list">
           <div v-for="f in filteredPoolFiles" :key="f.id" class="file-item" :class="{ expired: isExpired(f) }">
+            <input
+              class="file-check"
+              type="checkbox"
+              :checked="selectedIds.includes(String(f.id))"
+              :disabled="isExpired(f) || renewing"
+              :aria-label="'选择 ' + f.originalName"
+              @change="toggleFile(f)"
+            >
             <span class="file-icon"><Icon :name="iconOf(f)" :size="17" /></span>
             <div class="file-info">
               <div class="file-name" :title="f.originalName">{{ f.originalName }}</div>
@@ -84,7 +111,7 @@
               <button class="btn btn-secondary btn-small" @click="openAssign(f)">管理分发</button>
               <button
                 class="btn btn-warning btn-small"
-                :disabled="canExtend(f) === false"
+                :disabled="canExtend(f) === false || renewing"
                 :title="extendTitle(f)"
                 @click="onExtend(f)"
               >续期</button>
@@ -209,6 +236,7 @@ const filteredAssignChapters = computed(() => {
 const filteredPoolFiles = computed(() => {
   const q = query.value.trim().toLowerCase()
   return (users.poolFiles || []).filter((f) => {
+    if (isExpired(f)) return false
     if (q && !String(f.originalName || '').toLowerCase().includes(q)) return false
     const count = chapterCount(f)
     if (filterMode.value === 'unassigned' && count > 0) return false
@@ -216,6 +244,31 @@ const filteredPoolFiles = computed(() => {
     return true
   })
 })
+
+const selectedIds = ref([])
+const selectedFiles = computed(() => {
+  const wanted = new Set(selectedIds.value.map(String))
+  return (users.poolFiles || []).filter((f) => wanted.has(String(f.id)) && !isExpired(f))
+})
+const allShownSelected = computed(() => filteredPoolFiles.value.length > 0 &&
+  filteredPoolFiles.value.every((f) => selectedIds.value.includes(String(f.id))))
+const someShownSelected = computed(() => !allShownSelected.value &&
+  filteredPoolFiles.value.some((f) => selectedIds.value.includes(String(f.id))))
+
+function toggleFile(f) {
+  const id = String(f.id)
+  const idx = selectedIds.value.indexOf(id)
+  if (idx >= 0) selectedIds.value.splice(idx, 1)
+  else selectedIds.value.push(id)
+}
+function toggleAllShown() {
+  const ids = filteredPoolFiles.value.map((f) => String(f.id))
+  if (allShownSelected.value) {
+    selectedIds.value = selectedIds.value.filter((id) => !ids.includes(id))
+  } else {
+    selectedIds.value = Array.from(new Set(selectedIds.value.concat(ids)))
+  }
+}
 
 watch(() => users.currentChapter && users.currentChapter.id, (id) => {
   if (id) uploadTargetChapterId.value = id
@@ -311,6 +364,7 @@ function expiryText(f) {
 
 // 续期：余额低于 10 分禁用；点击先确认再扣分续期
 const EXTEND_COST = 10
+const renewing = ref(false)
 function canExtend(f) {
   return points.balance >= EXTEND_COST
 }
@@ -324,12 +378,48 @@ async function onExtend(f) {
     goPoints()
     return
   }
-  const ok = await ui.openConfirm('续期文件', '将消耗 10 积分为「' + f.originalName + '」延长 7 天保存，当前余额 ' + points.balance + '，确认续期？', '续期')
+  await renewFiles([f])
+}
+
+async function onExtendSelected() {
+  if (renewing.value) return
+  const files = selectedFiles.value.slice()
+  if (files.length === 0) return
+  await renewFiles(files)
+}
+
+function newExtendRequestId() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return 'fe_' + crypto.randomUUID()
+  return 'fe_' + Date.now() + '_' + Math.random().toString(36).slice(2, 12)
+}
+
+async function renewFiles(files) {
+  if (!files.length || renewing.value) return
+  const cost = files.length * EXTEND_COST
+  if (points.balance < cost) {
+    ui.toast('积分不足，本次续期需 ' + cost + ' 积分，可在「积分」页查看获取方式', 'err')
+    return
+  }
+  const names = files.length === 1
+    ? '「' + files[0].originalName + '」'
+    : '选中的 ' + files.length + ' 个文件'
+  const ok = await ui.openConfirm(
+    files.length === 1 ? '续期文件' : '批量续期',
+    '将为' + names + '各延长 7 天保存，共消耗 ' + cost + ' 积分，当前余额 ' + points.balance + '。确认续期？',
+    '确认续期'
+  )
   if (!ok) return
-  const res = await points.extendFile(f.id)
-  if (res) {
-    await users.loadFiles()
-    ui.toast('续期成功，已扣除 10 积分', 'ok')
+  renewing.value = true
+  try {
+    const res = await points.extendFiles(files.map((f) => f.id), newExtendRequestId())
+    if (res) {
+      users.applyExtendedFiles(res.files)
+      selectedIds.value = []
+      now.value = Date.now()
+      ui.toast(files.length === 1 ? '续期成功，已扣除 10 积分' : '已续期 ' + files.length + ' 个文件，扣除 ' + cost + ' 积分', 'ok')
+    }
+  } finally {
+    renewing.value = false
   }
 }
 function goPoints() {
@@ -412,6 +502,10 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .pool-search .input { width: 100%; height: 34px; }
 .pool-filter { width: 110px; height: 34px; flex-shrink: 0; }
 .pool-count { font-size: var(--fs-xs); color: var(--text-muted); flex-shrink: 0; }
+.pool-batch { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-sm); padding: var(--space-xs) var(--space-sm); background: var(--surface-hover); border-radius: var(--radius-sm); }
+.pool-check-all { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); color: var(--text-secondary); cursor: pointer; }
+.pool-selected-count, .pool-cost { font-size: var(--fs-xs); color: var(--text-muted); }
+.pool-cost { color: var(--color-primary); }
 .upload-actions { margin: var(--space-sm) 0 var(--space-md); display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; }
 .upload-target { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: var(--fs-xs); }
 .upload-target .select { height: 32px; max-width: 200px; font-size: var(--fs-xs); }
@@ -431,6 +525,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .file-item:hover { border-color: var(--color-primary); }
 .file-item.expired { opacity: 0.55; }
 .file-icon { font-size: var(--fs-lg); flex-shrink: 0; }
+.file-check { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--color-primary); }
 .file-info { flex: 1; min-width: 0; }
 .file-name { font-size: var(--fs-base); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-meta { font-size: var(--fs-xs); color: var(--text-muted); }

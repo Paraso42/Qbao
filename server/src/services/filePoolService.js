@@ -20,6 +20,25 @@ function formatMB(bytes) {
   return Math.round((Number(bytes) || 0) / (1024 * 1024)) + 'MB';
 }
 
+// 文件接口的统一公开形状。续期和列表必须返回同一套字段，前端才能原地更新。
+function formatFileRow(row) {
+  return {
+    id: row.id,
+    originalName: row.original_name,
+    storedName: row.stored_name,
+    fileSize: parseInt(row.file_size),
+    mimeType: row.mime_type,
+    chapterId: row.chapter_id,
+    chapterIds: Array.isArray(row.chapter_ids)
+      ? row.chapter_ids
+      : (row.chapter_id ? [row.chapter_id] : []),
+    inPool: row.in_pool,
+    poolExpiresAt: row.pool_expires_at,
+    pointsExtended: row.points_extended,
+    createdAt: row.created_at,
+  };
+}
+
 function removeFileAt(absPath) {
   try { if (absPath && fs.existsSync(absPath)) fs.unlinkSync(absPath); } catch (_) { /* 清理失败不阻断主流程 */ }
 }
@@ -170,6 +189,7 @@ module.exports = {
   UPLOAD_BASE,
   POOL_UPLOAD_DIR,
   formatMB,
+  formatFileRow,
   cleanupExpiredFiles,
   sweepExpiredFiles,
   getUsage,

@@ -241,6 +241,7 @@ export async function apiHandle(res, fallback) {
     const err = new Error((data && data.error) || fallback || '请求失败，请检查网络')
     if (data && data.code) err.code = data.code
     err.status = res.status
+    if (data && data.existingFileId !== undefined) err.existingFileId = data.existingFileId
     throw err
   }
   return res.json().catch(() => ({}))

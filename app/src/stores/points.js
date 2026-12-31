@@ -122,11 +122,22 @@ export const usePointsStore = defineStore('points', () => {
     }
   }
 
+  async function extendFiles(fileIds, requestId) {
+    try {
+      const r = await filesApi.extendFiles(fileIds, requestId)
+      if (r && typeof r.balance === 'number') applyBalance(r.balance)
+      return r
+    } catch (e) {
+      ui.toast('续期失败: ' + e.message, 'err')
+      return null
+    }
+  }
+
   return {
     balance, rules, daysToExpiry, expiryWarnVisible,
     ledger, ledgerTotal, ledgerPage, ledgerLimit, ledgerLoading,
     quota,
     applyBalance, refreshBalance, loadRules, loadLedger, loadQuota,
-    claimAchievement, extendFile,
+    claimAchievement, extendFile, extendFiles,
   }
 })

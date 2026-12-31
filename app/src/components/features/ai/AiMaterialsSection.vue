@@ -2,14 +2,17 @@
 <template>
   <div class="am-section">
     <h4>第四步：复习资料管理</h4>
-    <p class="am-hint">可按章节添加多份不同格式的资料（PDF / DOCX / PPTX / TXT / MD），每份资料会分别解析后合并给出题使用；某一份解析失败不会阻断其余资料。旧版 .doc 请先另存为 .docx。图片（png/jpg/webp）只保存在本机，出题时会自动压缩后发送。</p>
+    <p class="am-hint">文档上传后保存在文件池，默认有效 7 天，到期后立即从出题资料中移除；续期请在用户中心的「文件管理」操作。图片（png/jpg/webp）只保存在本机，不受文件池到期影响。</p>
 
-    <div v-if="materials.length > 0" class="am-list">
-      <div v-for="(m, i) in materials" :key="m.id" class="am-file">
+    <div v-if="visibleMaterials.length > 0" class="am-list">
+      <div v-for="m in visibleMaterials" :key="m.id" class="am-file" :class="{ 'am-file-stale': m._needsResave }">
         <span class="am-icon"><Icon :name="extIcon(m.name)" :size="15" /></span>
         <span class="am-name" :title="m.name">{{ m.name }}</span>
+        <span v-if="m._needsResave" class="am-warning">旧版资料，需重新保存后才能出题</span>
+        <span v-else-if="m.expiresAt" class="am-expiry">{{ expiryText(m) }}</span>
         <span class="am-size">{{ formatSize(m.size) }}</span>
-        <button class="am-del" title="删除" @click="ai.removeMaterial(chapterId, i)">×</button>
+        <button v-if="m._needsResave" class="btn btn-secondary btn-small" @click="ai.retryMaterial(chapterId, m)">重新保存</button>
+        <button class="am-del" title="删除" @click="removeOne(m)">×</button>
       </div>
     </div>
     <div v-else class="am-empty">暂无资料</div>
@@ -72,7 +75,7 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useDataStore } from '../../../stores/data'
 import { useAiStore } from '../../../stores/ai'
 import { useUiStore } from '../../../stores/ui'
@@ -96,9 +99,12 @@ const poolQuery = ref('')
 const onlyUnassigned = ref(true)
 const selectedPoolIds = ref([])
 const assigningPool = ref(false)
+const now = ref(Date.now())
+let clock = null
 const acceptTypes = '.pdf,.doc,.docx,.pptx,.txt,.md,' + AI_IMAGE_ACCEPT
 
 const materials = computed(() => ai.getChapterMaterials(props.chapterId))
+const visibleMaterials = computed(() => materials.value.filter((m) => !m.expiresAt || parseTime(m.expiresAt) > now.value))
 const filteredPoolFiles = computed(() => {
   const q = poolQuery.value.trim().toLowerCase()
   const assigned = (f) => Array.isArray(f.chapterIds) && f.chapterIds.map(String).includes(String(props.chapterId))
@@ -122,6 +128,18 @@ function extIcon(name) {
   return 'paperclip'
 }
 function formatSize(bytes) { return ai.formatFileSize(bytes) }
+function parseTime(value) { const n = new Date(value).getTime(); return Number.isFinite(n) ? n : 0 }
+function expiryText(m) {
+  const left = parseTime(m.expiresAt) - now.value
+  if (left <= 0) return '已到期'
+  const days = Math.floor(left / 86400000)
+  if (days > 0) return days + ' 天后到期'
+  return Math.max(1, Math.floor(left / 3600000)) + ' 小时后到期'
+}
+async function removeOne(m) {
+  const idx = materials.value.indexOf(m)
+  if (idx >= 0) await ai.removeMaterial(props.chapterId, idx)
+}
 
 function pickFiles() { fileInput.value && fileInput.value.click() }
 function onPick(e) {
@@ -176,10 +194,17 @@ function togglePoolFile(f) {
 }
 
 onMounted(async () => {
-  // 仅当复习资料中存在文件池引用时才拉取文件池并清理已过期项，避免无谓请求
-  if (ai.getChapterMaterials(props.chapterId).some((m) => m._poolFile)) {
-    await loadPoolFiles()
-  }
+  // 文件池是文档资料的唯一事实来源；每次进入都以服务端返回的有效关联为准。
+  await loadPoolFiles()
+  clock = setInterval(() => {
+    now.value = Date.now()
+    if (materials.value.some((m) => m._poolFile && m.expiresAt && parseTime(m.expiresAt) <= now.value)) loadPoolFiles()
+  }, 30000)
+  window.addEventListener('focus', loadPoolFiles)
+})
+onUnmounted(() => {
+  if (clock) clearInterval(clock)
+  window.removeEventListener('focus', loadPoolFiles)
 })
 
 async function assignSelected() {
@@ -226,6 +251,9 @@ async function assignSelected() {
 .am-icon { flex-shrink: 0; }
 .am-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 .am-size { color: var(--text-muted); font-size: var(--fs-xs); flex-shrink: 0; }
+.am-expiry { color: var(--text-muted); font-size: var(--fs-xs); flex-shrink: 0; }
+.am-warning { color: var(--color-danger); font-size: var(--fs-xs); flex-shrink: 0; }
+.am-file-stale { border-color: var(--color-warning, var(--color-danger)); }
 .am-del { color: var(--text-muted); width: 26px; height: 26px; border-radius: var(--radius-sm); font-size: var(--fs-md); flex-shrink: 0; }
 .am-del:hover { color: var(--color-danger); background: var(--color-danger-light); }
 .am-empty { color: var(--text-muted); font-size: var(--fs-sm); padding: 6px 0; }

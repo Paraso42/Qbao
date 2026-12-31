@@ -155,6 +155,9 @@ const aiGenerateBodySchema = z.object({
     .max(2_000_000, 'textContent 过长')
     .optional()
     .default(''),
+  // 仅用于调用方明确提供的“独立正文”。页面出题的章节资料只能来自文件池；
+  // 旧客户端未带该标志时，章节里提交的 textContent 会被忽略。
+  inlineText: z.boolean().optional(),
   imageUrls: aiImageUrlsSchema,
   typeCounts: typeCountsSchema.optional(),
   questionSettings: questionSettingsSchema,
