@@ -65,15 +65,21 @@ const ADJUDICATION_PROMPT = `你是独立的「新考点准入审查员」。你
 {"verdicts":[{"id":"C1","decision":"accept"或"reject","code":"ACCEPT"或上面的代码","matchedOld":"最相关的旧标签原文或空字符串","reason":"一句具体理由"}]}
 verdicts 必须覆盖所有候选，顺序相同。`;
 
-function buildGenerationPrompt(targetCount, maxPerTopic, allowedTypes) {
+function buildGenerationPrompt(targetCount, maxPerTopic, allowedTypes, typeCounts) {
   const types = allowedTypes.join('/');
+  const quotaTypes = typeCounts && typeof typeCounts === 'object'
+    ? allowedTypes.filter((type) => Number(typeCounts[type]) > 0)
+    : [];
+  const quotaText = quotaTypes.length > 0
+    ? `\n- 本轮题型配额：${quotaTypes.map((type) => type + ' ' + typeCounts[type] + ' 道').join('、')}。请按该分布出满 ${targetCount} 道，不能把某个题型的配额换成另一个题型。若某题型受主题上限或资料约束做不满，仍优先守住每主题上限和真实性，只报告能出的题，不重复题干，也不用其他题型或未获批主题替代。`
+    : '';
   return `你根据已经通过准入的新考点候选写题。候选之外的主题不能拿来充当新考点。
 
 严格规则：
 - 只能选择输入给出的新考点，不得改名、概括、扩写或新增标签；不得把旧错题/复习标签当作 new。
 - 每道 new 题必须指定 topicId，且恰好指向一个获准候选。题目真正考查候选的 claim 或其中的核心内容。
 - 不输出 tag 或 strategy 字段，之后由程序按 topicId 映射成规范标签。不要自己造 tag。
-- 目标最多 ${targetCount} 道题；同一个 topicId 最多 ${maxPerTopic} 道。若不足以兼顾数量与上限，就少返回，不为凑数改变主题或编造概念。若合格候选为 0，输出空数组。
+- 目标最多 ${targetCount} 道题；同一个 topicId 最多 ${maxPerTopic} 道。若不足以兼顾数量与上限，就少返回，不为凑数改变主题或编造概念。若合格候选为 0，输出空数组。${quotaText}
 - 只依据资料中的 claim，不得编造；题目、答案和解析要围绕指定候选，不要偏离到别的候选或旧标签。
 - 只能用这些题型：${types}。single：4 个选项和整数 answer 下标；judge：options 为 ["正确","错误"]、answer 为 0 或 1；multi：至少 4 个选项和升序去重的整数数组 answer；term/short：名词解释/简答，不需要 options 和 answer。
 - 输出纯 JSON 数组，字段只能是 topicId, type, question, options（客观题）, answer（客观题）, explanation。不要输出 strategy、tag 或 Markdown。`;
@@ -419,8 +425,8 @@ async function runNewTopicDiscovery(options) {
   const allowed = Array.from(new Set(allowedTypes));
   const generation = await callStructured({
     ...baseCall, stage: 'generate', model, reasoning: generateReasoning, temperature: generateTemperature,
-    messages: [
-      { role: 'system', content: buildGenerationPrompt(targetCount, maxPerTopic, allowed) },
+      messages: [
+        { role: 'system', content: buildGenerationPrompt(targetCount, maxPerTopic, allowed, fixedQuotas) },
       { role: 'user', content: JSON.stringify({ accepted }) },
     ],
     schemaName: 'questions', schema: buildQuestionSchema(allowed), maxTokens: generateMaxTokens,

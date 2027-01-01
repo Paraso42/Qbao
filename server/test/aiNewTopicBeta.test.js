@@ -68,6 +68,9 @@ describe('新考点内测：只替换 new，保留原错题/复习题', () => {
     expect(provider.calls[1].messages[1].content).toContain('旧错题标签');
     expect(provider.calls[2].messages[1].content).toContain('类囊体薄膜');
     expect(provider.calls[2].messages[1].content).not.toContain('原模型伪造的新标签');
+    // 配额不仅由代码硬裁，还必须告诉出题模型本轮的分布，避免它全写同一题型后被裁掉。
+    expect(provider.calls[2].messages[0].content).toContain('本轮题型配额：term 1 道');
+    expect(provider.calls[2].messages[0].content).toContain('按该分布出满 1 道');
   });
 
   it('候选不足时如实少给；不用原模型自造的新标签补数，也不调用旧补题', async () => {
