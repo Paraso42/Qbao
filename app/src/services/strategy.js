@@ -6,6 +6,57 @@ import { getChStrategy } from './persistence'
 import { normalizeMultiSettings } from './questionSettings'
 
 export const TAG_CATS = ['error', 'review', 'new']
+export const DEFAULT_LOW_ACCURACY_REVIEW_THRESHOLD = 60
+export const EXISTING_NEW_TOPIC_MAX_PER_TAG = 2
+
+// 设置只存一个整数百分比；0 明确表示关闭，不能当作缺省值回落到 60。
+export function normalizeLowAccuracyReviewThreshold(value) {
+  if (value === undefined || value === null || value === '') return DEFAULT_LOW_ACCURACY_REVIEW_THRESHOLD
+  const num = Number(value)
+  if (!Number.isFinite(num)) return DEFAULT_LOW_ACCURACY_REVIEW_THRESHOLD
+  return Math.max(0, Math.min(100, Math.round(num)))
+}
+
+// 出题时的临时分类，不改写持久化的标签列表或历史统计。
+// 判定用真实作对比例严格小于阈值（不拿四舍五入后的显示值比较）；没作答过的标签不划拨。
+export function resolveStrategyTagRouting(s, thresholdValue) {
+  const threshold = normalizeLowAccuracyReviewThreshold(thresholdValue)
+  const src = s || {}
+  const errorTags = Array.from(new Set((src.errorTags || []).map((t) => String(t)))).filter(Boolean)
+  const existingNew = Array.from(new Set((src.newTopicTags || []).map((t) => String(t)))).filter(Boolean)
+  const alreadyNew = new Set(existingNew)
+  const reviewTags = []
+  const routedReviewTags = []
+  for (const raw of src.reviewTags || []) {
+    const tag = String(raw)
+    if (!tag || alreadyNew.has(tag) || reviewTags.includes(tag)) continue
+    const m = src.tagMeta && src.tagMeta[tag]
+    const totalQ = m ? Number(m.totalQ) : 0
+    const correct = m ? Number(m.correct) : 0
+    const low = threshold > 0 && Number.isFinite(totalQ) && totalQ > 0 &&
+      Number.isFinite(correct) && correct >= 0 && correct * 100 < threshold * totalQ
+    if (low) {
+      routedReviewTags.push(tag)
+      alreadyNew.add(tag)
+    } else {
+      reviewTags.push(tag)
+    }
+  }
+  // 自动划拨的标签也是可供本轮出题的已有新题标签，但仍受每标签/合计名额约束。
+  const newTopicTags = existingNew.concat(routedReviewTags)
+  return { threshold, errorTags, reviewTags, newTopicTags, routedReviewTags }
+}
+
+// 新题里最多用多少道来出“已有新题标签”的题；剩下的必须继续找其他新考点。
+// 1 道新题时可给该标签 1 道；2 道及以上最多用一半（向下取整，至少留 1 道探索），
+// 且每个已有新题标签至多 2 道。这样既有新题标签不会独占整个新题配额。
+export function existingNewTopicSlots(newTarget, existingCount) {
+  if (!(Number.isFinite(newTarget) && newTarget > 0) || !(existingCount > 0)) return 0
+  const count = Math.floor(existingCount)
+  const target = Math.floor(newTarget)
+  const budget = target <= 1 ? target : Math.max(1, Math.floor(target / 2))
+  return Math.min(count * EXISTING_NEW_TOPIC_MAX_PER_TAG, budget)
+}
 
 export function tagArr(s, cat) {
   return cat === 'new' ? (s.newTopicTags || []) : (s[cat + 'Tags'] || [])
@@ -142,6 +193,7 @@ export function computeStrategyTargets(totalQ, errPct, reviewPct, errorTags, rev
 export function generatePromptText(state, chId) {
   const s = getChStrategy(state, chId)
   if (!s) return ''
+  const routed = resolveStrategyTagRouting(s, state.settings && state.settings.lowAccuracyReviewThreshold)
   const single = s.typeCounts.single || 0
   const judge = s.typeCounts.judge || 0
   const multi = s.typeCounts.multi || 0
@@ -160,14 +212,16 @@ export function generatePromptText(state, chId) {
   if (term > 0) parts.push(term + ' 道名词解释题')
   if (short > 0) parts.push(short + ' 道简答题')
   const qStr = parts.join('，')
-  const allocation = computeStrategyTargets(totalQ, errPct, reviewPct, s.errorTags, s.reviewTags)
+  // 被自动划拨的低正确率复习标签不再留在复习池；若复习池因此为空，复习配额也按原规则并入新题。
+  const allocation = computeStrategyTargets(totalQ, errPct, reviewPct, routed.errorTags, routed.reviewTags)
   const errTarget = allocation.error
   const reviewTarget = allocation.review
   const newTarget = allocation.new
 
-  const errorTags = s.errorTags || []
-  const reviewTags = s.reviewTags || []
-  const newTopicTags = s.newTopicTags || []
+  const errorTags = routed.errorTags
+  const reviewTags = routed.reviewTags
+  const newTopicTags = routed.newTopicTags
+  const routedSet = new Set(routed.routedReviewTags)
   const meta = s.tagMeta || {}
 
   function tagWithRate(t) {
@@ -177,7 +231,9 @@ export function generatePromptText(state, chId) {
   }
   const errStr = errorTags.length > 0 ? errorTags.map(tagWithRate).join('、') : '暂无'
   const revStr = reviewTags.length > 0 ? reviewTags.map(tagWithRate).join('、') : '暂无'
-  const newStr = newTopicTags.length > 0 ? newTopicTags.map(tagWithRate).join('、') : '暂无'
+  const newStr = newTopicTags.length > 0 ? newTopicTags.map((t) => tagWithRate(t) + (routedSet.has(t) ? '（低正确率自动划入新题）' : '')).join('、') : '暂无'
+  const existingSlots = existingNewTopicSlots(newTarget, newTopicTags.length)
+  const freshSlots = Math.max(0, newTarget - existingSlots)
 
   let base = '重要：只输出JSON数组，不要包含任何其他文字、代码块标记或解释。\n'
   base += '请根据提供的学习资料生成题目。\n\n'
@@ -185,7 +241,13 @@ export function generatePromptText(state, chId) {
   base += '- 错题标签：' + errStr + '\n'
   base += '- 复习标签：' + revStr + '\n'
   base += '- 新知识点标签：' + newStr + '\n'
-  base += '注意：复习标签和错题标签都可能包含正确率不为 100% 的标签。正确率仅作为出题侧重参考，不是分类依据。\n\n'
+  if (routed.threshold > 0 && routed.routedReviewTags.length > 0) {
+    base += '注意：正确率严格低于 ' + routed.threshold + '% 的复习标签，本次已自动列入上面的“新知识点标签”供新题使用，不再同时放入复习标签。此划分只影响本轮出题，不改写历史分类；正确率达到阈值后仍按复习标签使用。\n\n'
+  } else if (routed.threshold > 0) {
+    base += '注意：复习标签中正确率严格低于 ' + routed.threshold + '% 的会在本次自动列入新题标签；当前没有符合条件的复习标签。正确率达到阈值仍属于复习标签。\n\n'
+  } else {
+    base += '注意：低正确率复习标签自动划入新题的功能已关闭（阈值 0%）。复习标签和错题标签的正确率仅作为出题侧重参考，不是分类依据。\n\n'
+  }
   base += '【出题要求】\n'
   base += '1. 题型与数量：' + qStr + '。\n'
   base += '2. 内容来源：必须严格基于提供的资料，不得编造资料中不存在的事实。\n'
@@ -240,7 +302,13 @@ export function generatePromptText(state, chId) {
   }
   base += '   每道题的 strategy 字段必须恰好是 "error"、"review"、"new" 之一。\n'
   if (newTarget > 0) {
-    base += '   【重要】strategy="new" 的题目：其 tag 必须是与错题标签、复习标签不同的全新知识点标签（从资料中挖掘未覆盖的考点）。如果新知识点标签列表非空则优先使用，否则自行从资料中提取新知识点作为 tag。\n'
+    base += '   【新题配额的使用顺序】本轮新题总数为 ' + newTarget + ' 道，其中分两类，strategy 都必须是 "new"：\n'
+    base += '   A. 已有新题标签（含自动划入的低正确率复习标签）：本轮合计最多使用 ' + existingSlots + ' 道，每个标签最多 ' + EXISTING_NEW_TOPIC_MAX_PER_TAG + ' 道。' +
+      (newTopicTags.length > 0 ? '请先优先从这些已有新题标签中出题，到合计或单标签上限即停止。' : '当前没有已有新题标签，本类为 0 道。') + '\n'
+    base += '   B. 其他全新考点：本轮至少 ' + freshSlots + ' 道，必须自行从资料中挖掘尚未被错题标签、复习标签和以上已有新题标签覆盖的知识点，并自由命名新的 tag。' +
+      (freshSlots > 0 ? '即使已有新题标签列表非空，也不得把所有新题都写成这些已有标签；它们到上限后，剩余名额必须用于这类其他新考点，不得换个说法重复同名旧考点来凑数。' : '') +
+      (freshSlots > 0 && existingSlots > 0 ? '如果 A 类没有用满上限，未用满的名额也必须由 B 类补足，使两类合计达到本轮新题总数。' : '') + '\n'
+    base += '   只有 A 类可以使用新知识点标签列表中的已有标签；B 类的 tag 必须是另外的新知识点。两类合计必须按总题量和新题配额分配，不能因为 A 类列表存在就挤掉 B 类。\n'
   }
   base += '7. strategy="error"或"review"的题目，tag 应使用对应的已有标签；只有 strategy="new"的题目才创建新标签。\n'
   return base

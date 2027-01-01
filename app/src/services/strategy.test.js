@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { adjustStrategyPct, applyDualSlider, computeStrategyTargets, generatePromptText } from './strategy'
+import {
+  adjustStrategyPct, applyDualSlider, computeStrategyTargets, generatePromptText,
+  normalizeLowAccuracyReviewThreshold, resolveStrategyTagRouting, existingNewTopicSlots,
+} from './strategy'
 import { getChStrategy } from './persistence'
 
 describe('strategy pct', () => {
@@ -119,5 +122,105 @@ describe('generatePromptText 提示词 (round4.2)', () => {
     expect(text).not.toMatch(/\(error\)：-\d/)
     expect(text).not.toMatch(/\(review\)：-\d/)
     expect(text).not.toContain('(new)：')
+  })
+})
+
+describe('低正确率复习标签出题时自动划入新题', () => {
+  it('默认60%；用真实正确率严格小于，不按四舍五入；恰好60%、更高和未作答都不划', () => {
+    const s = {
+      errorTags: ['错题'], reviewTags: ['低59', '临界60', '高61', '四舍五入59.5', '没做过'],
+      newTopicTags: ['原本的新题'], tagMeta: {
+        低59: { totalQ: 100, correct: 59 }, 临界60: { totalQ: 5, correct: 3 }, 高61: { totalQ: 100, correct: 61 },
+        '四舍五入59.5': { totalQ: 1000, correct: 595 }, 没做过: { totalQ: 0, correct: 0 },
+      },
+    }
+    const before = JSON.stringify(s)
+    const routed = resolveStrategyTagRouting(s)
+    expect(routed.threshold).toBe(60)
+    expect(routed.routedReviewTags).toEqual(['低59', '四舍五入59.5'])
+    expect(routed.reviewTags).toEqual(['临界60', '高61', '没做过'])
+    expect(routed.newTopicTags).toEqual(['原本的新题', '低59', '四舍五入59.5'])
+    expect(routed.errorTags).toEqual(['错题'])
+    expect(JSON.stringify(s)).toBe(before)
+  })
+
+  it('阈值0关闭；用户设为100时只有全对的复习标签不被划走', () => {
+    const s = { errorTags: [], reviewTags: ['零分', '满分'], newTopicTags: [], tagMeta: { 零分: { totalQ: 2, correct: 0 }, 满分: { totalQ: 2, correct: 2 } } }
+    expect(resolveStrategyTagRouting(s, 0).routedReviewTags).toEqual([])
+    expect(resolveStrategyTagRouting(s, 0).reviewTags).toEqual(['零分', '满分'])
+    expect(resolveStrategyTagRouting(s, 100).routedReviewTags).toEqual(['零分'])
+    expect(resolveStrategyTagRouting(s, 100).reviewTags).toEqual(['满分'])
+  })
+
+  it('阈值规范化保留0；小数四舍五入为整数，非法值和缺省落回60', () => {
+    expect(normalizeLowAccuracyReviewThreshold(undefined)).toBe(60)
+    expect(normalizeLowAccuracyReviewThreshold('')).toBe(60)
+    expect(normalizeLowAccuracyReviewThreshold('abc')).toBe(60)
+    expect(normalizeLowAccuracyReviewThreshold(0)).toBe(0)
+    expect(normalizeLowAccuracyReviewThreshold('0')).toBe(0)
+    expect(normalizeLowAccuracyReviewThreshold(59.6)).toBe(60)
+    expect(normalizeLowAccuracyReviewThreshold(-8)).toBe(0)
+    expect(normalizeLowAccuracyReviewThreshold(180)).toBe(100)
+  })
+
+  function stateWith(patch = {}) {
+    return {
+      settings: { lowAccuracyReviewThreshold: 60 },
+      chapters: { c1: { id: 'c1', name: '章', strategy: {
+        typeCounts: { single: 6, judge: 0, multi: 0, term: 0, short: 0 }, errPct: 0, reviewPct: 0, newPct: 100,
+        errorTags: [], reviewTags: [], newTopicTags: [], tagMeta: {}, ...patch,
+      } } },
+    }
+  }
+  const low = { totalQ: 5, correct: 2 }
+
+  it('6道新题：一个低正确率标签只占2道，其余4道必须探索其他新考点', () => {
+    const state = stateWith({ reviewTags: ['低分复习'], tagMeta: { 低分复习: low } })
+    const text = generatePromptText(state, 'c1')
+    expect(text).toContain('新考点探索 (new)：6 道')
+    expect(text).toContain('已有新题标签（含自动划入的低正确率复习标签）：本轮合计最多使用 2 道，每个标签最多 2 道')
+    expect(text).toContain('其他全新考点：本轮至少 4 道')
+    expect(text).toContain('不得把所有新题都写成这些已有标签')
+    expect(text).toContain('如果 A 类没有用满上限，未用满的名额也必须由 B 类补足')
+    expect(text).toContain('低分复习(共5题 正确率40%')
+    expect(text).toContain('低正确率自动划入新题')
+  })
+
+  it('多个已有新题标签合计也最多占一半；剩余至少一半仍必须找其他新考点', () => {
+    const state = stateWith({ reviewTags: ['低分复习'], newTopicTags: ['已有甲', '已有乙'], tagMeta: { 低分复习: low } })
+    const text = generatePromptText(state, 'c1')
+    expect(text).toContain('本轮合计最多使用 3 道，每个标签最多 2 道')
+    expect(text).toContain('其他全新考点：本轮至少 3 道')
+    expect(text).toContain('新知识点标签：已有甲')
+    expect(text).toContain('低分复习(共5题 正确率40%)（低正确率自动划入新题）')
+    expect(existingNewTopicSlots(6, 3)).toBe(3)
+    expect(existingNewTopicSlots(6, 1)).toBe(2)
+    expect(existingNewTopicSlots(2, 9)).toBe(1)
+    expect(existingNewTopicSlots(1, 9)).toBe(1)
+  })
+
+  it('阈值0不划拨；临界60仍留复习；全部复习被划走时复习配额按原规则并入新题', () => {
+    const base = stateWith({ errPct: 20, reviewPct: 50, newPct: 30, typeCounts: { single: 10, judge: 0, multi: 0, term: 0, short: 0 }, errorTags: ['错题'], reviewTags: ['低分复习', '临界复习'], tagMeta: { 低分复习: low, 临界复习: { totalQ: 5, correct: 3 } } })
+    const off = generatePromptText({ ...base, settings: { lowAccuracyReviewThreshold: 0 } }, 'c1')
+    expect(off).toContain('功能已关闭（阈值 0%）')
+    expect(off).toContain('滚动复习 (review)：5 道')
+    expect(off).toContain('新考点探索 (new)：3 道')
+    expect(off).not.toContain('低分复习(共5题 正确率40%)（低正确率自动划入新题）')
+
+    // 错误池保留，复习池只剩恰好60%的临界标签，所以复习配额不合并，仍为5；低分标签进入已有新题池。
+    const on = generatePromptText(base, 'c1')
+    expect(on).toContain('滚动复习 (review)：5 道')
+    const reviewLine = on.split('\n').find((line) => line.startsWith('- 复习标签：'))
+    expect(reviewLine).toContain('临界复习')
+    expect(reviewLine).not.toContain('低分复习')
+    expect(on).toContain('新考点探索 (new)：3 道')
+    expect(on).toContain('本轮合计最多使用 1 道')
+    expect(on).toContain('其他全新考点：本轮至少 2 道')
+
+    const allMoved = stateWith({ errPct: 0, reviewPct: 40, newPct: 60, typeCounts: { single: 5, judge: 0, multi: 0, term: 0, short: 0 }, reviewTags: ['低分复习'], tagMeta: { 低分复习: low } })
+    const merged = generatePromptText(allMoved, 'c1')
+    expect(merged).toContain('当前没有复习标签')
+    expect(merged).toContain('新考点探索 (new)：5 道')
+    expect(merged).not.toContain('滚动复习 (review)：')
   })
 })

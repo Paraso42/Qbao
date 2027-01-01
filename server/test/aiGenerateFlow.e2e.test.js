@@ -575,4 +575,29 @@ describe('AI 出题全链路（任务队列）', () => {
     expect(task.resultRoundId).toBeNull();
     expect(db.tasks[0].result_json).toBeNull();
   });
+
+  it('内测请求里获批的已有新题标签可作为种子；其余原自造标签仍丢弃且已够数时不再发现', async () => {
+    const material = '胰高血糖素主要作用于肝细胞，促进肝糖原分解和糖异生，也能促进脂肪分解。';
+    const seeded = { type: 'term', question: '简述胰高血糖素的作用。', tag: '胰高血糖素的作用', strategy: 'new', explanation: '主要作用于肝细胞，促进肝糖原分解和糖异生，也能促进脂肪分解。' };
+    const invented = { type: 'term', question: '这不是获批的新标签。', tag: '原模型自造新标签', strategy: 'new', explanation: '不应保留。' };
+    upstream = installUpstream({ scripts: [{ raw: chatReply([seeded, invented]) }] });
+    await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({
+        inlineText: true, textContent: material, chapterId: 'ch-test', typeCounts: { single: 0, judge: 0, multi: 0, term: 1, short: 0 },
+        prompt: '已有新题标签只能占本轮新题名额的一部分。',
+        newTopicBeta: { newTarget: 1, errorTags: [], reviewTags: ['仍留作复习的标签'], newTopicTags: ['胰高血糖素的作用'] },
+      });
+    await drainWorker(10);
+
+    expect(upstream.calls).toHaveLength(1);
+    const task = await getAiTask(1, 1);
+    expect(task.status).toBe('completed');
+    expect(db.tasks[0].result_json.questions.map((q) => q.tag)).toEqual(['胰高血糖素的作用']);
+    expect(db.tasks[0].result_json.newTopicBeta).toMatchObject({ seededNew: 1, discoveredNew: 0, generatedNew: 1, shortfall: 0 });
+  });
 });

@@ -341,7 +341,7 @@ async function runTaskGeneration(task, secret, signal) {
   let betaInfo = null;
   if (useNewTopicBeta) {
     const oldTags = [];
-    for (const key of ['errorTags', 'reviewTags', 'newTopicTags']) {
+    for (const key of ['errorTags', 'reviewTags']) {
       if (Array.isArray(betaMeta[key])) oldTags.push(...betaMeta[key]);
     }
     finalized = await finalizeNewTopicBeta({
@@ -350,6 +350,7 @@ async function runTaskGeneration(task, secret, signal) {
       questionSettings: context.questionSettings,
       newTarget: betaMeta.newTarget,
       oldTags,
+      newTopicTags: Array.isArray(betaMeta.newTopicTags) ? betaMeta.newTopicTags : [],
       sourceText: context.materialText,
       baseUsage: generation.usage || null,
       provider: target.provider,

@@ -60,6 +60,21 @@
               </div>
             </div>
             <div class="settings-section">
+              <h4>低正确率复习标签</h4>
+              <div class="settings-row low-acc-row">
+                <label for="low-acc-threshold">自动划入新题</label>
+                <span class="low-acc-prefix">正确率严格低于</span>
+                <input id="low-acc-threshold" class="low-acc-input" type="number" min="0" max="100" step="1"
+                  :value="lowAccuracyReviewThreshold" aria-label="低正确率复习标签自动划为新题的阈值（%）"
+                  @change="onLowAccuracyReviewThresholdChange">
+                <span class="low-acc-suffix">%</span>
+              </div>
+              <p class="row-desc low-acc-help">
+                仅影响之后出题时的分类：按实际作对数比例判断（不按四舍五入后的显示值），正确率严格小于阈值（不是小于等于）的复习标签，会作为已有新题标签使用；恰好等于阈值仍留在复习标签。默认 60%，填入 0 即关闭。
+                每个已有新题标签在一轮中最多出 {{ EXISTING_NEW_TOPIC_MAX_PER_TAG }} 道，本轮新题至少留一半给其他未覆盖的新考点，不会只围着已有新题标签出题。不改写历史标签或答题统计。
+              </p>
+            </div>
+            <div class="settings-section">
               <h4>不定项选择题</h4>
               <div class="settings-row">
                 <label>选项数量</label>
@@ -427,6 +442,7 @@ import { IS_DESKTOP, desktopBridge, API_BASE } from '../../../core/env'
 import { fetchDesktopManifest, fetchDesktopStats, fetchAppsManifest, fetchAppsStats, appsDownloadUrl, parseReleases, formatSize, formatDate } from '../../../services/desktopRelease'
 import { applyFontSizes, getQuizOptionFontSize } from '../../../core/fontSizes'
 import { DEFAULT_MULTI_SETTINGS, normalizeMultiSettings } from '../../../services/questionSettings'
+import { EXISTING_NEW_TOPIC_MAX_PER_TAG, normalizeLowAccuracyReviewThreshold } from '../../../services/strategy'
 import { UPDATE_HISTORY, UPDATE_TYPE_LABEL } from '../../../data/updateHistory'
 import pkg from '../../../../package.json'
 import Modal from '../../ui/Modal.vue'
@@ -459,6 +475,13 @@ const keyboardShortcuts = computed({
   get: () => settings.value.keyboardShortcuts !== false,
   set: (v) => { settings.value.keyboardShortcuts = v }
 })
+const lowAccuracyReviewThreshold = computed(() => normalizeLowAccuracyReviewThreshold(settings.value.lowAccuracyReviewThreshold))
+function onLowAccuracyReviewThresholdChange(e) {
+  const normalized = normalizeLowAccuracyReviewThreshold(e.target.value)
+  settings.value.lowAccuracyReviewThreshold = normalized
+  e.target.value = String(normalized)
+  saveSettings()
+}
 function ensureMultiChoice() {
   if (!settings.value.multiChoice || typeof settings.value.multiChoice !== 'object') {
     settings.value.multiChoice = { ...DEFAULT_MULTI_SETTINGS }
@@ -490,9 +513,9 @@ function saveSettings() {
   applyFontSizes(settings.value)
 }
 async function resetDefaults() {
-  const ok = await ui.openConfirm('恢复默认设置', '字体大小、外观、提醒与不定项设置将恢复为默认值，AI 配置不受影响。确定继续？', '恢复')
+  const ok = await ui.openConfirm('恢复默认设置', '字体大小、外观、提醒、低正确率复习标签阈值与不定项设置将恢复为默认值，AI 配置不受影响。确定继续？', '恢复')
   if (!ok) return
-  data.state.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true, multiChoice: { ...DEFAULT_MULTI_SETTINGS } }
+  data.state.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true, lowAccuracyReviewThreshold: 60, multiChoice: { ...DEFAULT_MULTI_SETTINGS } }
   saveSettings()
   ui.toast('已恢复默认设置', 'ok')
 }
@@ -1046,6 +1069,14 @@ onMounted(() => { bindUpdateStatus(); bindRollbackProgress(); bindContentStatus(
 }
 .settings-val { font-size: var(--fs-base); font-weight: 600; min-width: 44px; color: var(--color-primary); text-align: right; }
 .row-desc { flex: 1; font-size: var(--fs-sm); color: var(--text-secondary); }
+.low-acc-prefix, .low-acc-suffix { color: var(--text-secondary); font-size: var(--fs-base); }
+.low-acc-input {
+  width: 76px; padding: 6px 8px; text-align: right; font-size: var(--fs-base); font-weight: 600;
+  color: var(--text-primary); background: var(--surface-card); border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+}
+.low-acc-input:focus { outline: none; border-color: var(--color-primary); }
+.low-acc-help { flex: none; width: 100%; margin: 2px 0 0; line-height: 1.65; }
+.low-acc-row { flex-wrap: wrap; row-gap: 6px; }
 .sm-select { width: auto; min-width: 164px; margin-left: auto; }
 .multi-count-select { width: auto; min-width: 100px; flex-shrink: 0; }
 .row-desc em { color: var(--text-muted); font-style: normal; font-size: var(--fs-xs); }

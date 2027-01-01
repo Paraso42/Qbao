@@ -566,6 +566,21 @@ describe('persistence.migrateState AI 配置默认值', () => {
     expect(m.migrateState({ settings: { keyboardShortcuts: false } }).settings.keyboardShortcuts).toBe(false)
   })
 
+  it('低正确率复习标签阈值默认60%；0保持关闭而不回落，越界归一化且不改写标签', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    expect(m.migrateState({}).settings.lowAccuracyReviewThreshold).toBe(60)
+    expect(m.migrateState({ settings: { lowAccuracyReviewThreshold: 0 } }).settings.lowAccuracyReviewThreshold).toBe(0)
+    expect(m.migrateState({ settings: { lowAccuracyReviewThreshold: '0' } }).settings.lowAccuracyReviewThreshold).toBe(0)
+    expect(m.migrateState({ settings: { lowAccuracyReviewThreshold: -1 } }).settings.lowAccuracyReviewThreshold).toBe(0)
+    expect(m.migrateState({ settings: { lowAccuracyReviewThreshold: 180 } }).settings.lowAccuracyReviewThreshold).toBe(100)
+    expect(m.migrateState({ settings: { lowAccuracyReviewThreshold: 'bad' } }).settings.lowAccuracyReviewThreshold).toBe(60)
+    const state = m.migrateState({ settings: { lowAccuracyReviewThreshold: 0 }, chapters: { c1: { strategy: { errorTags: [], reviewTags: ['低分'], newTopicTags: [], tagMeta: { 低分: { totalQ: 2, correct: 0 } } } } } })
+    expect(state.chapters.c1.strategy.reviewTags).toEqual(['低分'])
+    expect(state.chapters.c1.strategy.newTopicTags).toEqual([])
+    expect(state.chapters.c1.strategy.tagMeta['低分']).toEqual({ totalQ: 2, correct: 0 })
+  })
+
   it('迁移只会执行一次：之后用户主动关闭思考会被保留', async () => {
     vi.resetModules()
     const m = await import('./persistence')

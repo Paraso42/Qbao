@@ -2,10 +2,11 @@
 
 // 内测：只替换一轮里的 strategy="new" 部分。
 //
-// 原出题调用仍负责错题回顾、滚动复习；它写出的 new 题不会进入结果。
-// 新考点改由 newTopicDiscovery 生成：先发现候选和引句，再准入，最后闭集出题。
-// 因此开启后原路径的效果仍是：老标签的错题/复习题继续由原模型生成，新标签只来自
-// 通过检查的候选。文本资料不足、没有 new 配额或关闭开关时，调用方根本不会进来。
+// 原出题调用仍负责错题回顾、滚动复习。它写出的 new 题只有在 tag 恰好是请求里
+// 获批的已有新题标签（含低正确率自动划入的标签）时才可能保留，并受每标签和合计
+// 名额硬裁；原模型自造标签的题全部丢弃。剩余 new 由 newTopicDiscovery 生成：
+// 先发现候选和引句，再准入，最后闭集出题，且不会再产出这些已有新题标签的题。
+// 文本资料不足、没有 new 配额或关闭开关时，调用方根本不会进来。
 //
 // 这是服务端任务路径的适配层；不读写数据库，不改变任务计费或落轮。
 
@@ -14,6 +15,17 @@ const { normalizeQuestions, applyTypeQuota } = require('./aiQuestionParser');
 const { validateQuestionSet } = require('./aiQuestionValidator');
 
 const TYPE_ORDER = ['single', 'judge', 'multi', 'term', 'short'];
+const EXISTING_NEW_TOPIC_MAX_PER_TAG = 2;
+
+// 与客户端提示词的分配规则一致：已有新题标签每标签至多 2 道，且新题目标为
+// 2 道及以上时最多用一半名额，至少留一半继续探索其他新考点。
+function existingNewTopicSlots(newTarget, existingCount) {
+  if (!(Number.isFinite(newTarget) && newTarget > 0) || !(existingCount > 0)) return 0;
+  const count = Math.floor(existingCount);
+  const target = Math.floor(newTarget);
+  const budget = target <= 1 ? target : Math.max(1, Math.floor(target / 2));
+  return Math.min(count * EXISTING_NEW_TOPIC_MAX_PER_TAG, budget);
+}
 
 function cloneQuestions(questions) {
   try { return JSON.parse(JSON.stringify(Array.isArray(questions) ? questions : [])); } catch (_) { return []; }
@@ -67,8 +79,10 @@ function allocateTypeQuotas(capacities, target) {
 }
 
 /**
- * Keep original error/review questions, discard every original `new`, then fill
- * the remaining type quota with closed-set new-topic questions.
+ * Keep original error/review questions; keep only a capped number of original
+ * `new` questions whose tags are pre-approved existing new-topic tags. Every
+ * self-invented original new is discarded. Discovered closed-set new-topic
+ * questions fill the remaining type quota and may not reuse any old tag.
  *
  * `newTarget` is the client's allocation at click time. The pipeline fills that
  * many type slots, selected among slots valid old-strategy questions leave open.
@@ -77,7 +91,7 @@ function allocateTypeQuotas(capacities, target) {
 async function finalizeNewTopicBeta(options) {
   const {
     rawQuestions, typeCounts, questionSettings,
-    newTarget, oldTags = [], sourceText,
+    newTarget, oldTags = [], newTopicTags = [], sourceText,
     provider, apiKey, model, modelConfig, providerName, reasoning, signal,
     maxAttemptsPerStage = 2,
   } = options || {};
@@ -112,16 +126,45 @@ async function finalizeNewTopicBeta(options) {
 
   const newQuotas = allocateTypeQuotas(remaining, Math.min(newTarget, remainingTotal));
   const newCount = TYPE_ORDER.reduce((sum, type) => sum + newQuotas[type], 0);
+  const approvedNewTags = Array.from(new Set(
+    (Array.isArray(newTopicTags) ? newTopicTags : []).map((t) => String(t || '').trim()).filter(Boolean)
+  ));
+  const approvedNewSet = new Set(approvedNewTags);
+  const seedBudget = existingNewTopicSlots(newCount, approvedNewTags.length);
+  const seededNew = [];
+  const seededCounts = countTypes([]);
+  const seededPerTag = new Map();
+  let droppedExistingNew = 0;
+  for (const q of originalValid) {
+    if (q.strategy !== 'new' || !approvedNewSet.has(String(q.tag || '').trim())) continue;
+    if (!TYPE_ORDER.includes(q.type)) continue;
+    const usedForTag = seededPerTag.get(q.tag) || 0;
+    if (seededNew.length >= seedBudget || usedForTag >= EXISTING_NEW_TOPIC_MAX_PER_TAG || seededCounts[q.type] >= newQuotas[q.type]) {
+      droppedExistingNew++;
+      continue;
+    }
+    seededNew.push(q);
+    seededCounts[q.type]++;
+    seededPerTag.set(q.tag, usedForTag + 1);
+  }
+  const discoveredQuotas = countTypes([]);
+  let discoveryTarget = 0;
+  for (const type of TYPE_ORDER) {
+    discoveredQuotas[type] = newQuotas[type] - seededCounts[type];
+    discoveryTarget += discoveredQuotas[type];
+  }
   let discovery = null;
   let newQuestions = [];
-  if (newCount > 0) {
-    const allowedTypes = TYPE_ORDER.filter((type) => newQuotas[type] > 0);
+  if (discoveryTarget > 0) {
+    const allowedTypes = TYPE_ORDER.filter((type) => discoveredQuotas[type] > 0);
     try {
       discovery = await runNewTopicDiscovery({
         provider, apiKey, model, modelConfig, providerName,
-        sourceText, oldTags,
-        targetCount: newCount,
-        typeCounts: newQuotas,
+        // 已有新题标签已经由上面的原生成名额处理；探索阶段把它们也当旧标签挡掉，
+        // 避免换个途径又给同一标签多出题、突破单标签/合计上限。
+        sourceText, oldTags: Array.from(new Set([...(Array.isArray(oldTags) ? oldTags : []), ...approvedNewTags])),
+        targetCount: discoveryTarget,
+        typeCounts: discoveredQuotas,
         allowedTypes,
         questionSettings,
         reasoning,
@@ -141,13 +184,16 @@ async function finalizeNewTopicBeta(options) {
     newQuestions = discovery.questions;
   }
 
-  const combined = keptOld.concat(newQuestions);
-  // Both halves were validated above; this closing check also covers a provider
+  const combined = keptOld.concat(seededNew, newQuestions);
+  // All parts were validated above; this closing check also covers a provider
   // returning duplicate/malformed rows through the new pipeline.
   const finalValid = validateQuestionSet(normalizeQuestions(combined), questionSettings);
   const quota = applyTypeQuota(finalValid.questions, requested);
   const finalValidation = validateQuestionSet(quota.questions, questionSettings);
   const warnings = finalValid.warnings.slice();
+  if (droppedExistingNew > 0) {
+    warnings.push('已有新题标签的候选题超出本轮单标签/合计或题型名额，已丢弃 ' + droppedExistingNew + ' 道');
+  }
   if (discovery) {
     for (const warning of discovery.warnings || []) warnings.push('内测新考点：' + warning);
   }
@@ -167,7 +213,14 @@ async function finalizeNewTopicBeta(options) {
       used: true,
       plannedNew: newTarget,
       keptOld: keptOld.length,
-      generatedNew: newQuestions.length,
+      seededNew: seededNew.length,
+      seededNewTags: seededNew.reduce((out, q) => {
+        out[q.tag] = (out[q.tag] || 0) + 1;
+        return out;
+      }, {}),
+      discoveredNew: newQuestions.length,
+      generatedNew: seededNew.length + newQuestions.length,
+      droppedExistingNew,
       accepted: discovery ? discovery.accepted.length : 0,
       candidates: discovery ? discovery.candidates.length : 0,
       evidenceExact: discovery ? discovery.candidates.filter((c) => c.evidenceExact).length : 0,
@@ -184,4 +237,5 @@ module.exports = {
   mergeUsage,
   countTypes,
   allocateTypeQuotas,
+  existingNewTopicSlots,
 };

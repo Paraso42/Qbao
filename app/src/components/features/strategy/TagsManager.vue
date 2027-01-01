@@ -18,6 +18,8 @@
           @dblclick="renameTag(cat.key, t)"
           title="双击重命名">
           <span class="tag-name">{{ t }}</span>
+          <span v-if="cat.key === 'review' && routedReviewSet.has(t)" class="tag-auto-new"
+            title="正确率严格低于当前设置阈值；之后出题会自动作为已有新题标签使用，历史分类不变">→新题</span>
           <span v-if="tagMetaText(t)" class="tag-stat">{{ tagMetaText(t) }}</span>
           <!-- 触屏无双击：coarse 指针下显示显式重命名按钮（桌面保留双击） -->
           <button type="button" class="tag-edit" title="重命名" @click.stop="renameTag(cat.key, t)"><Icon name="edit" :size="11" /></button>
@@ -40,7 +42,7 @@ import { useUiStore } from '../../../stores/ui'
 import Icon from '../../ui/Icon.vue'
 import {
   tagArr, addTagToCategory, removeTagFromCategory,
-  moveTagBetweenColumns, mergeTagInCategory, renameTag as renameTagService
+  moveTagBetweenColumns, mergeTagInCategory, renameTag as renameTagService, resolveStrategyTagRouting
 } from '../../../services/strategy'
 
 const props = defineProps({ chapterId: { type: String, required: true } })
@@ -54,6 +56,11 @@ const cats = [
 ]
 
 const strategy = computed(() => data.getChStrategy(props.chapterId))
+const routedReviewSet = computed(() => new Set(
+  strategy.value
+    ? resolveStrategyTagRouting(strategy.value, data.state.settings && data.state.settings.lowAccuracyReviewThreshold).routedReviewTags
+    : []
+))
 const dragTag = ref(null)
 const dragCat = ref(null)
 const dragOverCol = ref(null)
@@ -172,6 +179,7 @@ async function renameTag(cat, name) {
 .tag-chip-v2.cat-review .tag-name { color: #F59E0B; }
 .tag-chip-v2.cat-new .tag-name { color: #10B981; }
 .tag-stat { color: var(--text-muted); font-size: 10px; }
+.tag-auto-new { color: #059669; background: rgba(16, 185, 129, 0.12); border-radius: var(--radius-sm); padding: 1px 4px; font-size: 10px; white-space: nowrap; }
 .tag-del { color: var(--text-muted); cursor: pointer; font-weight: 700; padding: 0 2px; }
 .tag-del:hover { color: var(--color-danger); }
 .tag-edit {

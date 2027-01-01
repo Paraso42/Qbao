@@ -617,13 +617,19 @@ export function migrateState(s) {
   Object.keys(s.subjects).forEach(function (sid) { if (!s.subjectOrder.includes(sid)) s.subjectOrder.push(sid) })
   s.subjectOrder = s.subjectOrder.filter(function (sid) { return !!s.subjects[sid] })
 
-  if (!s.settings) s.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true }
+  if (!s.settings) s.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true, lowAccuracyReviewThreshold: 60 }
   if (!s.settings.sidebarFontSize) s.settings.sidebarFontSize = 13
   if (!s.settings.topbarFontSize) s.settings.topbarFontSize = 14
   if (!s.settings.mainFontSize) s.settings.mainFontSize = 17
   if (typeof s.settings.darkMode !== 'boolean') s.settings.darkMode = false
   if (typeof s.settings.showNoticeBar !== 'boolean') s.settings.showNoticeBar = true
   if (typeof s.settings.keyboardShortcuts !== 'boolean') s.settings.keyboardShortcuts = true
+  // 低正确率复习标签出题时自动划为新题：默认 60%，0 是明确关闭，不能被缺省值覆盖。
+  const rawLowAccThreshold = s.settings.lowAccuracyReviewThreshold
+  const lowAccNum = Number(rawLowAccThreshold)
+  s.settings.lowAccuracyReviewThreshold = rawLowAccThreshold === undefined || rawLowAccThreshold === null || rawLowAccThreshold === '' || !Number.isFinite(lowAccNum)
+    ? 60
+    : Math.max(0, Math.min(100, Math.round(lowAccNum)))
   // 不定项个性化设置：选项数 3~8，默认 4；默认全对才得分，允许单选/全选。
   const mc = (s.settings.multiChoice && typeof s.settings.multiChoice === 'object') ? s.settings.multiChoice : {}
   const optionCount = Number.isInteger(mc.optionCount)

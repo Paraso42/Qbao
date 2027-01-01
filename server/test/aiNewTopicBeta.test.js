@@ -130,3 +130,96 @@ describe('新考点内测：只替换 new，保留原错题/复习题', () => {
     await expect(finalizeNewTopicBeta(options(fakeProvider([])))).rejects.toThrow(/内测新考点流程失败.*关闭「新考点独立出题（内测）」/);
   });
 });
+
+describe('已有新题标签的种子题与剩余探索', () => {
+  it('6道新题只留2道给一个已有标签，其余4道重新发现；原模型自造标签仍全部丢弃', async () => {
+    const raw = [
+      single('已有新题标签原题一。', '低分复习标签', 'new'),
+      single('已有新题标签原题二。', '低分复习标签', 'new'),
+      single('已有新题标签原题三超上限。', '低分复习标签', 'new'),
+      single('原模型又自造的新题。', '原模型伪造的新标签', 'new'),
+    ];
+    const discovered = ['甲', '乙', '丙', '丁'].map((x, i) => ({
+      topicId: i < 2 ? 'C1' : 'C2', type: 'single', question: '闭集发现的新题' + x + '。',
+      options: ['甲', '乙', '丙', '丁'], answer: 0, explanation: '依据获批候选和资料。',
+    }));
+    const provider = fakeProvider([{ candidates: [A, B] }, verdictsBoth, discovered]);
+    const out = await finalizeNewTopicBeta(options(provider, {
+      rawQuestions: raw, newTarget: 6,
+      typeCounts: { single: 6, judge: 0, multi: 0, term: 0, short: 0 },
+      oldTags: ['低分复习标签', '其他旧标签'], newTopicTags: ['低分复习标签'],
+    }));
+
+    expect(provider.calls).toHaveLength(3);
+    expect(provider.calls[2].messages[0].content).toContain('本轮题型配额：single 4 道');
+    expect(provider.calls[2].messages[1].content).not.toContain('低分复习标签');
+    expect(out.questions).toHaveLength(6);
+    expect(out.questions.filter((q) => q.tag === '低分复习标签')).toHaveLength(2);
+    expect(out.questions.filter((q) => q.tag === '类囊体薄膜')).toHaveLength(2);
+    expect(out.questions.filter((q) => q.tag === 'NADPH')).toHaveLength(2);
+    expect(out.questions.some((q) => q.tag === '原模型伪造的新标签')).toBe(false);
+    expect(out.questions.every((q) => q.strategy === 'new')).toBe(true);
+    expect(out.typeShortfall).toMatchObject({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
+    expect(out.newTopicBeta).toMatchObject({
+      plannedNew: 6, keptOld: 0, seededNew: 2, discoveredNew: 4, generatedNew: 6,
+      droppedExistingNew: 1, accepted: 2, candidates: 2, shortfall: 0,
+    });
+    expect(out.newTopicBeta.seededNewTags).toEqual({ 低分复习标签: 2 });
+    expect(out.warnings.join('|')).toContain('已丢弃 1 道');
+    expect(out.usage.total_tokens).toBe(240);
+  });
+
+  it('多个已有新题标签合计也最多占一半，单标签最多2；超出部分硬裁后仍补足其他新题', async () => {
+    const raw = [
+      single('已有甲一。', '已有甲', 'new'), single('已有乙一。', '已有乙', 'new'), single('已有丙一。', '已有丙', 'new'),
+      single('已有甲二。', '已有甲', 'new'), single('已有乙二。', '已有乙', 'new'), single('已有丙二。', '已有丙', 'new'),
+    ];
+    const discovered = ['甲', '乙', '丙'].map((x, i) => ({
+      topicId: i < 2 ? 'C1' : 'C2', type: 'single', question: '其他新考点题' + x + '。',
+      options: ['甲', '乙', '丙', '丁'], answer: 0, explanation: '依据原始资料与获批候选。',
+    }));
+    const provider = fakeProvider([{ candidates: [A, B] }, verdictsBoth, discovered]);
+    const out = await finalizeNewTopicBeta(options(provider, {
+      rawQuestions: raw, newTarget: 6,
+      typeCounts: { single: 6, judge: 0, multi: 0, term: 0, short: 0 },
+      newTopicTags: ['已有甲', '已有乙', '已有丙'],
+    }));
+    const seeded = out.questions.filter((q) => ['已有甲', '已有乙', '已有丙'].includes(q.tag));
+    expect(seeded).toHaveLength(3);
+    expect(Math.max(...['已有甲', '已有乙', '已有丙'].map((t) => seeded.filter((q) => q.tag === t).length))).toBeLessThanOrEqual(2);
+    expect(out.questions.filter((q) => q.tag === '类囊体薄膜')).toHaveLength(2);
+    expect(out.questions.filter((q) => q.tag === 'NADPH')).toHaveLength(1);
+    expect(out.newTopicBeta).toMatchObject({ seededNew: 3, discoveredNew: 3, generatedNew: 6, droppedExistingNew: 3, shortfall: 0 });
+  });
+
+  it('只有1道新题且已有新题标签供题时可直接满足，不发起发现；自造标签仍不保留', async () => {
+    const raw = [
+      single('已有新题标签的题。', '已有新题', 'new'),
+      single('自造新题不能留。', '自造标签', 'new'),
+    ];
+    const provider = fakeProvider([]);
+    const out = await finalizeNewTopicBeta(options(provider, {
+      rawQuestions: raw, newTarget: 1, typeCounts: { single: 1, judge: 0, multi: 0, term: 0, short: 0 },
+      oldTags: [], newTopicTags: ['已有新题'],
+    }));
+    expect(provider.calls).toHaveLength(0);
+    expect(out.questions.map((q) => q.tag)).toEqual(['已有新题']);
+    expect(out.newTopicBeta).toMatchObject({ seededNew: 1, discoveredNew: 0, generatedNew: 1, accepted: 0, candidates: 0, shortfall: 0, trace: [] });
+    expect(out.newTopicBeta.warnings).toEqual([]);
+  });
+
+  it('种子题也占原分配题型名额，发现阶段只补剩余题型', async () => {
+    const raw = [single('已有新标签的单选题。', '已有新题', 'new')];
+    const provider = fakeProvider([{ candidates: [A, B] }, verdictsBoth, [
+      { topicId: 'C1', type: 'term', question: '请解释类囊体薄膜。', explanation: '光反应场所。' },
+    ]]);
+    const out = await finalizeNewTopicBeta(options(provider, {
+      rawQuestions: raw, newTarget: 2, typeCounts: { single: 1, judge: 0, multi: 0, term: 1, short: 0 },
+      oldTags: [], newTopicTags: ['已有新题'],
+    }));
+    expect(provider.calls[2].messages[0].content).toContain('本轮题型配额：term 1 道');
+    expect(out.questions.map((q) => q.type)).toEqual(expect.arrayContaining(['single', 'term']));
+    expect(out.newTopicBeta).toMatchObject({ seededNew: 1, discoveredNew: 1, generatedNew: 2, shortfall: 0 });
+    expect(out.typeShortfall).toMatchObject({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
+  });
+});
