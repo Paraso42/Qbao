@@ -11,6 +11,7 @@
 - 客户端 **48 个测试文件、486 项全过**；服务端 **75 个测试文件、505 项全过**；改动客户端文件 ESLint **0 error**。本次只改客户端与版本元数据，服务端仅有版本号变化。
 - `npm run build` 成功：`app/dist/index.html` **883,608 B**，SHA-256 `d8d81b76409eb8e9afb2efeb97de3b983919582151f7b29d28b615e3d622274c`；`app/dist/content-manifest.json` SHA-256 `9aa9c63f615550caf054ffbf7e17d51ae4833b6e3be0bdb04bea2f24c364a3a7`；清单 **3.45.2** / shell **3.43.0** / 67 文件，`contentVersion` `c1f491b08dac2ed7f1beed43c232e2f52d119ec07dc12834beefadb80bde44a6`，标题「低正确率复习标签直接归到新题标签」。本版为内容更新，不重建桌面壳或 Android 安装包。
 - **内测状态（2027-01-01 22:51）**：版本提交 `4c03014`，已部署 beta。数据库 27 个迁移全部已应用，健康检查、静态探测通过，只读冒烟 health/login/users/me/points/rules **4/4 PASS**；beta 的 `app/index.html`、`app/content-manifest.json`、`server/package.json` 均与本地 SHA-256 一致，公网 beta 清单为 `3.45.2` / shell `3.43.0` / 67 文件，页面包含本版更新标题。生产未部署、未推送，等待内测验收。
+- **正式上线（2027-01-01 22:54）**：用户确认内测通过后，先备份到 `/root/qbao-backups/20270101-v3452/`：数据库 dump `qbao-prod-pre-v3452.sql.gz` 14,120,958 B（SHA-256 `2dcacd1a3585c6427535c9588275bbf73a7eb33d7ebaffd2e324889ae5ba5d42`）与 `qbao-server-pre-v3452.tar.gz` 4,989,086 B（SHA-256 `e0bccfcbb8c765a5d15154205a8770266badc331983394c5e06a82b62c6560e4`），gzip 与 PostgreSQL dump 头校验通过，归档不含生产 `.env`。再执行 `stage.ps1 -Env prod -Mode all -SkipBuild`：数据库 25 个迁移已是最新，健康检查、静态探测通过，旧 app 保留为 `app.bak_20270101_225407`。正式目录的 `app/index.html`、`content-manifest.json`、`server/package.json` 与本地 SHA-256 一致；公网生产清单为 `3.45.2` / shell `3.43.0` / 67 文件，页面包含本版更新标题。生产只读冒烟 **4/4 PASS**。
 
 ## v3.45.1 出题题型顺序固定（2027-01-01）
 
