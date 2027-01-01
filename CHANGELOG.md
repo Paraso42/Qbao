@@ -9,6 +9,7 @@
 - 新增回归覆盖：模型原始乱序、补题追加、自检后乱序、新考点内测合并结果及缺少题型；同时锁定客户端和服务端的题型提示顺序。
 - 服务端 **75 个测试文件、505 项全过**；客户端 **47 个测试文件、479 项全过**；app/server lint 均 **0 error**。`vite build` 成功，`dist/index.html` **883,408 B**，SHA-256 `7f02098604871103efb965fbe09a7ac17c6fe45ec599f31cee45bcc4903663e7`；内容清单 **3.45.1**、壳兼容 **3.43.0**、`contentVersion` `8509b33d1978165f172e55193bf793127291d3f00c435236a9b212ab3176a072`、67 文件。
 - **内测状态（2027-01-01 21:30）**：版本提交 `8b441a8`，已部署 beta。迁移检查为 27 个迁移全部应用，健康检查、静态探测通过，只读冒烟 health/login/users/me/points/rules **4/4 PASS**。beta 的 `app/index.html`、`content-manifest.json` 及 4 个改动的服务端文件均与本地 SHA-256 一致；公网 beta 清单为 `3.45.1` / shell `3.43.0` / 67 文件，页面包含本版更新标题。生产未部署、未推送，等待内测验收。
+- **正式上线（2027-01-01 21:36）**：用户确认内测通过后，先备份到 `/root/qbao-backups/20270101-v3451/`：数据库 dump `qbao-prod-pre-v3451.sql.gz` 14,119,393 B（解压 56,900,406 B，SHA-256 `29f9f4d687bcf33d888562e25404a8866d624bd9dd0cc0c4891d66326fb003bb`）与 `qbao-server-pre-v3451.tar.gz` 4,987,039 B（SHA-256 `2f95a10557556b15d925fce862f832bf8aab02978b3776e0f9436f85c78985b2`），gzip 校验通过，备份归档不含生产 `.env`。再执行 `stage.ps1 -Env prod -Mode all -SkipBuild`：数据库 25 个迁移全部已应用，健康检查、静态探测通过，旧 app 保留为 `app.bak_20270101_213638`。正式目录的 `app/index.html`、`content-manifest.json` 与 4 个改动的服务端文件 SHA-256 均与本地一致；公网生产清单为 `3.45.1` / shell `3.43.0` / 67 文件，页面包含本版更新标题。生产只读冒烟 health/login/users/me/points/rules **4/4 PASS**。
 
 ## v3.45.0 新题探索与低正确率复习标签更新（2027-01-01）
 
