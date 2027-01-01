@@ -1,7 +1,9 @@
 'use strict';
 
 // 题型顺序与默认设置。新增题型时只改这里与各消费方的分支，避免再散落硬编码。
-const QUESTION_TYPE_ORDER = ['single', 'judge', 'multi', 'term', 'short'];
+// 顺序也是最终题面对答题者展示的顺序：单选 → 不定项 → 判断 → 名解 → 简答。
+// 未配置的题型在提示词和最终结果中直接跳过。
+const QUESTION_TYPE_ORDER = ['single', 'multi', 'judge', 'term', 'short'];
 
 const TYPE_LABELS = {
   single: '单选题',

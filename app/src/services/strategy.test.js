@@ -111,6 +111,24 @@ describe('generatePromptText 提示词 (round4.2)', () => {
     expect(generatePromptText(state, 'c1')).toBe('')
   })
 
+  it('题型声明和输出顺序固定为 选择→不定项→判断→名解→简答，缺少的题型跳过', () => {
+    const full = generatePromptText(stateWith({
+      typeCounts: { single: 1, multi: 2, judge: 3, term: 4, short: 5 },
+      errPct: 0, reviewPct: 0, newPct: 100,
+    }), 'c1')
+    expect(full).toContain('1 道单选题，2 道不定项选择题，3 道判断题，4 道名词解释题，5 道简答题')
+    expect(full).toContain('输出顺序：单选题→不定项选择题→判断题→名词解释→简答题')
+
+    const subset = generatePromptText(stateWith({
+      typeCounts: { single: 1, multi: 0, judge: 2, term: 0, short: 3 },
+      errPct: 0, reviewPct: 0, newPct: 100,
+    }), 'c1')
+    expect(subset).toContain('1 道单选题，2 道判断题，3 道简答题')
+    expect(subset).toContain('输出顺序：单选题→判断题→简答题')
+    expect(subset).not.toContain('不定项')
+    expect(subset).not.toContain('名词解释')
+  })
+
   it('有错题/复习标签：按比例分配且提示词含标签清单', () => {
     const state = stateWith({ errorTags: ['牛顿定律'], reviewTags: ['电场'], tagMeta: { '牛顿定律': { totalQ: 4, correct: 1 }, '电场': { totalQ: 2, correct: 2 } } })
     const text = generatePromptText(stateWith({ errorTags: ['牛顿定律'], reviewTags: ['电场'], tagMeta: { '牛顿定律': { totalQ: 4, correct: 1 }, '电场': { totalQ: 2, correct: 2 } } }), 'c1')

@@ -221,8 +221,8 @@ export function generatePromptText(state, chId) {
 
   const parts = []
   if (single > 0) parts.push(single + ' 道单选题')
-  if (judge > 0) parts.push(judge + ' 道判断题')
   if (multi > 0) parts.push(multi + ' 道不定项选择题')
+  if (judge > 0) parts.push(judge + ' 道判断题')
   if (term > 0) parts.push(term + ' 道名词解释题')
   if (short > 0) parts.push(short + ' 道简答题')
   const qStr = parts.join('，')
@@ -274,8 +274,8 @@ export function generatePromptText(state, chId) {
   base += '4. 格式要求：只输出纯文本的 JSON 数组。含有数学符号、上下标、分式、根号、积分、求和等内容的题目，必须使用 $...$ 包裹行内公式（如 $E=mc^2$、$x_1$），使用 $$...$$ 包裹独立公式块（如 $$\\sum_{i=1}^{n} x_i$$）。\n'
   const activeTypes = []
   if (single > 0) activeTypes.push('single')
-  if (judge > 0) activeTypes.push('judge')
   if (multi > 0) activeTypes.push('multi')
+  if (judge > 0) activeTypes.push('judge')
   if (term > 0) activeTypes.push('term')
   if (short > 0) activeTypes.push('short')
   base += '5. JSON 字段结构：所有题目必须包含 id, type("' + activeTypes.join('/') + '"), tag(知识点标签), question, explanation, strategy("error"/"review"/"new")' +

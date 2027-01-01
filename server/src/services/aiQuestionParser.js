@@ -3,7 +3,23 @@
 // AI 生成结果归一化与流式 JSON 提取（v3.27）
 // 从 ai.routes.js 中迁出，便于独立测试与后续替换为更严格的解析器。
 
-const VALID_TYPES = ['single', 'judge', 'multi', 'term', 'short'];
+const { QUESTION_TYPE_ORDER } = require('../lib/aiQuestionSettings');
+
+const VALID_TYPES = QUESTION_TYPE_ORDER.slice();
+
+// 最终题面顺序只由题型决定，不依赖模型是否遵守提示词。同一题型内保留模型
+// 原有顺序；未知题型（正常会被校验器剔除）排在后面，同样保持原有相对顺序。
+function orderQuestionsByType(questions) {
+  const rank = new Map(QUESTION_TYPE_ORDER.map((type, index) => [type, index]));
+  return (Array.isArray(questions) ? questions : [])
+    .map((question, index) => ({
+      question,
+      index,
+      rank: question && rank.has(question.type) ? rank.get(question.type) : QUESTION_TYPE_ORDER.length,
+    }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.question);
+}
 
 function normalizeTypeValue(rawType) {
   if (!rawType) return null;
@@ -286,6 +302,7 @@ function applyTypeQuota(questions, typeCounts) {
 
 module.exports = {
   normalizeQuestions,
+  orderQuestionsByType,
   repairJson,
   tryExtractCompletedObjects,
   applyTypeQuota,

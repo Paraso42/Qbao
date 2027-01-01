@@ -13,7 +13,7 @@ describe('chapterHistoryPrompt（round4.2 共享历史上下文）', () => {
     expect(out).toContain('力学: 出过8题，对5错3');
     expect(out).toContain('薄弱知识点（错题最多）：力学');
     expect(out).toContain('变式题');
-    expect(out).toContain('单选题(single) → 判断题(judge)');
+    expect(out).toContain('单选题(single) → 不定项选择题(multi) → 判断题(judge) → 名词解释(term) → 简答题(short)');
   });
 
   it('无 tagStats / 空对象 → 返回空串（不污染提示词）', () => {

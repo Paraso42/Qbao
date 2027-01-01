@@ -9,7 +9,7 @@
 // 5. 最终再次收口（自检可能改写题量；补题后确保不超配额）
 // 任何一步失败都不影响主流程，按降级策略返回原始可用题目。
 
-const { normalizeQuestions, applyTypeQuota } = require('./aiQuestionParser');
+const { normalizeQuestions, applyTypeQuota, orderQuestionsByType } = require('./aiQuestionParser');
 const { validateQuestionSet } = require('./aiQuestionValidator');
 const { runAiSelfCheck } = require('./aiSelfCheck');
 const { responseFormatFor } = require('../lib/aiResponseFormat');
@@ -236,7 +236,9 @@ async function finalizeAiQuestions({
   // 会停在补题前的数字，与实际返回的题目数量不一致）。
   questions = validateQuestionSet(questions, questionSettings).questions;
   finalQuota = applyTypeQuota(questions, typeCounts);
-  questions = finalQuota.questions;
+  // 补题会接在原结果末尾，自检也可能重排。所有写入题库的题都经过这里，
+  // 所以只在最后一步按固定题型顺序排；同题型内保留模型/自检给出的顺序。
+  questions = orderQuestionsByType(finalQuota.questions);
   const finalValidation = validateQuestionSet(questions, questionSettings);
 
   if (hasShortfall(finalQuota.shortfall)) {

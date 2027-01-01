@@ -11,10 +11,11 @@
 // 这是服务端任务路径的适配层；不读写数据库，不改变任务计费或落轮。
 
 const { runNewTopicDiscovery } = require('./newTopicDiscovery');
-const { normalizeQuestions, applyTypeQuota } = require('./aiQuestionParser');
+const { normalizeQuestions, applyTypeQuota, orderQuestionsByType } = require('./aiQuestionParser');
 const { validateQuestionSet } = require('./aiQuestionValidator');
+const { QUESTION_TYPE_ORDER } = require('../lib/aiQuestionSettings');
 
-const TYPE_ORDER = ['single', 'judge', 'multi', 'term', 'short'];
+const TYPE_ORDER = QUESTION_TYPE_ORDER;
 const EXISTING_NEW_TOPIC_MAX_PER_TAG = 2;
 
 // 与客户端提示词的分配规则一致：已有新题标签每标签至多 2 道，且新题目标为
@@ -189,7 +190,9 @@ async function finalizeNewTopicBeta(options) {
   // returning duplicate/malformed rows through the new pipeline.
   const finalValid = validateQuestionSet(normalizeQuestions(combined), questionSettings);
   const quota = applyTypeQuota(finalValid.questions, requested);
-  const finalValidation = validateQuestionSet(quota.questions, questionSettings);
+  // 内测把原题、已有标签种子和闭集新题分段拼接；最终仍按统一题型顺序展示。
+  const orderedQuestions = orderQuestionsByType(quota.questions);
+  const finalValidation = validateQuestionSet(orderedQuestions, questionSettings);
   const warnings = finalValid.warnings.slice();
   if (droppedExistingNew > 0) {
     warnings.push('已有新题标签的候选题超出本轮单标签/合计或题型名额，已丢弃 ' + droppedExistingNew + ' 道');
@@ -201,7 +204,7 @@ async function finalizeNewTopicBeta(options) {
   if (missingTypes > 0) warnings.push('本轮实际题量少于设定：内测新考点不会为凑数编造标签，可在设置中关闭内测后重试');
 
   return {
-    questions: quota.questions,
+    questions: orderedQuestions,
     warnings,
     baseValidation: finalValidation,
     validation: finalValidation,

@@ -48,6 +48,18 @@ describe('AI 出题共享上下文与请求层', () => {
     expect(noMulti).not.toContain('multi');
   })
 
+  it('提示词使用 选择→不定项→判断→名解→简答 的顺序，未出题的题型跳过', () => {
+    const all = buildDefaultSystemPrompt({ single: 1, judge: 1, multi: 1, term: 1, short: 1 });
+    expect(all).toContain('只生成以下题型，未列出的题型不要生成：single/multi/judge/term/short');
+    expect(all).toContain('输出顺序：单选题→不定项选择题→判断题→名词解释→简答题');
+
+    const subset = buildDefaultSystemPrompt({ single: 2, judge: 0, multi: 1, term: 0, short: 3 });
+    expect(subset).toContain('只生成以下题型，未列出的题型不要生成：single/multi/short');
+    expect(subset).toContain('输出顺序：单选题→不定项选择题→简答题');
+    expect(subset).not.toContain('判断题');
+    expect(subset).not.toContain('名词解释');
+  });
+
   it('只有图片没有文本时使用图片提示，并组装多模态 user content', async () => {
     const image = 'data:image/png;base64,AAAA';
     const ctx = await buildQuestionContext({
