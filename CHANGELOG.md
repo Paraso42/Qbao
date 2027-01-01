@@ -9,6 +9,7 @@
 - `server/test/files.routes.test.js` 补充同一参数类型一致性的回归断言，以及「解除最后一个章节关联后清空 chapter_id、回到文件池」用例；定向 10 项通过。修复前在 beta 用带章节关联的临时文件调用解除接口可复现 HTTP 500「数据库错误，请稍后重试」，修复后以同一调用路径复验。
 - 客户端 **48 个测试文件、486 项全过**；服务端 **75 个测试文件、506 项全过**；改动服务端文件 ESLint **0 error**。客户端与服务端版本元数据同步为 **3.45.3**，仍为内容更新，不重建桌面壳或 Android。
 - `npm run build` 成功：`app/dist/index.html` **884,179 B**，SHA-256 `8880cd7958af0864a60934f4307534d3c090a76c304c449b936e591071f51c5b`；`app/dist/content-manifest.json` SHA-256 `7d6a2aef3bf6e9bb01a9ba847f4bfc3cabea7664a0b9f7e39b415d0bdc9dd697`；清单 **3.45.3** / shell **3.43.0** / 67 文件，`contentVersion` `8f538de8840a9a53657f0e17672184ca9d72395e2784e10d1cf10f08d5c2f419`，标题「修复取消文件分发时保存失败」。
+- **内测状态（2027-01-02 00:05）**：版本提交 `0f285b9`，已部署 beta（旧 app 保留为 `app.bak_20270102_000421`，数据库 27 个迁移全部已应用）。健康检查、静态探测通过，只读冒烟 **4/4 PASS**；beta 的 `app/index.html`、`content-manifest.json`、`server/src/routes/files.routes.v2.js`、`server/package.json` 与本地 SHA-256 一致，公网 beta 清单为 `3.45.3` / shell `3.43.0` / 67 文件。用一次性临时文件走真实 beta API：上传并带章节 → 分配第二个章节 → 解除第一个章节（返回 200，只保留第二个）→ 解除最后一个（返回 200，`chapterIds=[]`、`chapterId=null`、仍在文件池且可列出）→ 永久删除（ok=true，列表消失），全部通过并清理测试文件。生产未动、未推送，等待内测验收。
 
 ## v3.45.2 低正确率标签直接归类（2027-01-01）
 
