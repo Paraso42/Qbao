@@ -149,6 +149,25 @@ describe('newTopicDiscovery 失败闭合与数量诚实', () => {
     expect(out.questions.every((q) => !Object.prototype.hasOwnProperty.call(q, '_topicId'))).toBe(true);
   });
 
+  it('接入一轮出题时可固定题型配额；不超额，不用别的题型或额外主题补齐', async () => {
+    const generated = [
+      { topicId: 'C1', type: 'term', question: '解释一', explanation: '要' },
+      { topicId: 'C1', type: 'term', question: '解释二', explanation: '要' },
+      { topicId: 'C2', type: 'judge', question: '判断三。', options: ['正确', '错误'], answer: 0, explanation: '要' },
+    ];
+    const provider = providerWith([{ candidates: [A, B] }, acceptBoth, generated]);
+    const out = await run(provider, {
+      targetCount: 2,
+      allowedTypes: ['term', 'short'],
+      typeCounts: { term: 1, short: 1 },
+    });
+    expect(out.questions.map((q) => q.type)).toEqual(['term']);
+    expect(out.questions[0].tag).toBe('类囊体薄膜');
+    expect(out.shortfall).toBe(1);
+    expect(out.typeShortfall).toMatchObject({ term: 0, short: 1 });
+    expect(out.warnings.join('|')).toContain('题型不在本次配额内或已额满');
+  });
+
   it('中间 JSON 坏一次可纠正重试并累计两次真实 usage', async () => {
     const provider = providerWith(['这不是 JSON', { candidates: [] }]);
     const out = await run(provider, { maxAttemptsPerStage: 2 });

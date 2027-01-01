@@ -19,6 +19,7 @@ const {
 const { ApiError } = require('../lib/errorHandler');
 const { upstreamMessage } = require('../lib/aiErrors');
 const { finalizeAiQuestions } = require('./aiQuestionFinalizer');
+const { finalizeNewTopicBeta } = require('./aiNewTopicBeta');
 const { buildQuestionContext } = require('./aiQuestionContext');
 const { responseFormatFor } = require('../lib/aiResponseFormat');
 const { requestNonStreamQuestions } = require('./aiQuestionRequest');
@@ -330,19 +331,52 @@ async function runTaskGeneration(task, secret, signal) {
     signal,
   });
 
-  const finalized = await finalizeAiQuestions({
-    selfCheck: body.selfCheck === true,
-    provider: target.provider,
-    apiKey: secret.apiKey,
-    model: target.model,
-    modelConfig: target.modelConfig,
-    sourceText: context.userText,
-    rawQuestions: generation.questions,
-    typeCounts: context.counts,
-    questionSettings: context.questionSettings,
-    reasoning: reasoningOpts,
-    images: imageUrls,
-  });
+  // 新考点内测是默认关闭的显式请求字段。只有用户开启开关后客户端才发送它，
+  // 且本轮确需 new 题并有可校验的正文时才走新流程。关闭/旧客户端完全沿用下方
+  // 原收口；图片-only 没有可回查正文，也回退原流程。
+  const betaMeta = body.newTopicBeta && Number(body.newTopicBeta.newTarget) > 0 ? body.newTopicBeta : null;
+  const useNewTopicBeta = !!(betaMeta && context.materialText);
+  let finalized;
+  let usage = generation.usage || null;
+  let betaInfo = null;
+  if (useNewTopicBeta) {
+    const oldTags = [];
+    for (const key of ['errorTags', 'reviewTags', 'newTopicTags']) {
+      if (Array.isArray(betaMeta[key])) oldTags.push(...betaMeta[key]);
+    }
+    finalized = await finalizeNewTopicBeta({
+      rawQuestions: generation.questions,
+      typeCounts: context.counts,
+      questionSettings: context.questionSettings,
+      newTarget: betaMeta.newTarget,
+      oldTags,
+      sourceText: context.materialText,
+      baseUsage: generation.usage || null,
+      provider: target.provider,
+      apiKey: secret.apiKey,
+      model: target.model,
+      modelConfig: target.modelConfig,
+      providerName: target.providerConfig.id,
+      reasoning: reasoningOpts,
+      signal,
+    });
+    usage = finalized.usage;
+    betaInfo = finalized.newTopicBeta;
+  } else {
+    finalized = await finalizeAiQuestions({
+      selfCheck: body.selfCheck === true,
+      provider: target.provider,
+      apiKey: secret.apiKey,
+      model: target.model,
+      modelConfig: target.modelConfig,
+      sourceText: context.userText,
+      rawQuestions: generation.questions,
+      typeCounts: context.counts,
+      questionSettings: context.questionSettings,
+      reasoning: reasoningOpts,
+      images: imageUrls,
+    });
+  }
 
   // 0 题不得记为"完成"：模型始终没吐出可用 JSON（纠正性重试也已用尽）时，
   // finalizeAiQuestions 会返回空数组 + 题型缺口，旧行为把这种任务标成 completed，
@@ -356,8 +390,9 @@ async function runTaskGeneration(task, secret, signal) {
     questions: finalized.questions,
     validation: finalized.validation || finalized.baseValidation,
     selfCheck: finalized.selfCheck,
-    usage: generation.usage || null,
+    usage,
     poolFilesStatus: context.poolFilesStatus,
+    ...(betaInfo ? { newTopicBeta: betaInfo } : {}),
   };
 }
 

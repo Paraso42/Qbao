@@ -43,6 +43,19 @@ describe('AI 设置跨设备合并', () => {
     expect(onPhone.systemPrompt).toBe('手机上改的新提示词')
   })
 
+  it('内测开关按账号字段同步：一台设备显式开启后另一台也读到，之后可以再关闭', () => {
+    const base = desktopCloud()
+    const phone = mergeAiConfig(phoneDefault(), base)
+    expect(phone.newTopicBeta).toBeUndefined()
+    phone.newTopicBeta = true
+    touchAiConfigSync(phone, ['newTopicBeta'], 1000)
+    const desktop = mergeAiConfig(base, phone)
+    expect(desktop.newTopicBeta).toBe(true)
+    desktop.newTopicBeta = false
+    touchAiConfigSync(desktop, ['newTopicBeta'], 2000)
+    expect(mergeAiConfig(phone, desktop).newTopicBeta).toBe(false)
+  })
+
   it('两台设备修改不同字段：逐字段取较新的值', () => {
     const cloud = { provider: 'ecnu', model: 'ecnu-max', systemPrompt: '旧提示词', thinking: false }
     const local = { provider: 'deepseek', model: 'deepseek-v4-pro', systemPrompt: '旧提示词', thinking: true }

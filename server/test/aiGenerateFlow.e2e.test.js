@@ -150,6 +150,14 @@ function sampleQuestions() {
   ];
 }
 
+function chatReply(content, usage = { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 }) {
+  return JSON.stringify({
+    id: 'chatcmpl-beta', object: 'chat.completion', model: 'ecnu-plus',
+    choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(content) }, finish_reason: 'stop' }],
+    usage,
+  });
+}
+
 describe('AI 出题全链路（任务队列）', () => {
   let token;
   let upstream;
@@ -474,5 +482,97 @@ describe('AI 出题全链路（任务队列）', () => {
     const task = await getAiTask(1, 1);
     expect(task.status).toBe('failed');
     expect(task.error).toContain('AI 未返回可用题目');
+  });
+
+  it('内测开关字段开启时：保留原错题/复习题，丢弃原 new，再由闭集流程补齐并落轮', async () => {
+    const material = '光合作用的光反应在类囊体薄膜上进行。光反应为暗反应提供ATP和NADPH。';
+    const oldError = { type: 'single', question: '下列关于旧错题的表述哪项正确？', options: ['甲', '乙', '丙', '丁'], answer: 0, tag: '旧错题标签', strategy: 'error', explanation: '原题。' };
+    const oldReview = { type: 'single', question: '下列关于旧复习的表述哪项正确？', options: ['甲', '乙', '丙', '丁'], answer: 0, tag: '旧复习标签', strategy: 'review', explanation: '原题。' };
+    const invented = { type: 'term', question: '原模型自造的新考点是什么？', tag: '原模型自造新标签', strategy: 'new', explanation: '不应进入最终轮。' };
+    const candidateA = { label: '类囊体薄膜', claim: '光反应在类囊体薄膜上进行。', evidence: '光反应在类囊体薄膜上进行', kind: '场所' };
+    const candidateB = { label: 'NADPH', claim: '光反应向暗反应提供ATP和NADPH。', evidence: '光反应为暗反应提供ATP和NADPH', kind: '物质' };
+    upstream = installUpstream({
+      scripts: [
+        { raw: chatReply([oldError, oldReview, invented]) },
+        { raw: chatReply({ candidates: [candidateA, candidateB] }) },
+        { raw: chatReply({ verdicts: [
+          { id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体场所' },
+          { id: 'C2', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体物质' },
+        ] }) },
+        { raw: chatReply([
+          { topicId: 'C1', type: 'term', question: '请解释类囊体薄膜。', explanation: '光反应场所。' },
+        ]) },
+      ],
+    });
+
+    const created = await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({
+        inlineText: true, textContent: material, chapterId: 'ch-test',
+        typeCounts: { single: 2, judge: 0, multi: 0, term: 1, short: 0 }, selfCheck: true,
+        prompt: '按原方式出题；其中新考点探索 (new) 1 道。',
+        newTopicBeta: { newTarget: 1, errorTags: ['旧错题标签'], reviewTags: ['旧复习标签'], newTopicTags: [] },
+      });
+    expect(created.status).toBe(202);
+    expect(created.body.task.request.body.newTopicBeta).toMatchObject({ newTarget: 1 });
+
+    await drainWorker(10);
+
+    expect(upstream.calls).toHaveLength(4);
+    expect(upstream.calls[0].body.messages[0].content).toContain('新考点探索');
+    expect(upstream.calls[1].body.messages[0].content).toContain('可考点候选抽取器');
+    expect(upstream.calls[2].body.messages[0].content).toContain('独立');
+    expect(upstream.calls[3].body.messages[0].content).toContain('只能选择输入给出的新考点');
+    expect(upstream.calls[3].body.response_format.json_schema.name).toBe('questions');
+
+    const task = await getAiTask(1, 1);
+    expect(task.status).toBe('completed');
+    expect(task.result.questionCount).toBe(3);
+    const generated = db.tasks[0].result_json.questions;
+    expect(generated.map((q) => q.tag)).toEqual(['旧错题标签', '旧复习标签', '类囊体薄膜']);
+    expect(generated.map((q) => q.strategy)).toEqual(['error', 'review', 'new']);
+    expect(generated.some((q) => q.tag === '原模型自造新标签')).toBe(false);
+    expect(db.tasks[0].result_json.newTopicBeta).toMatchObject({
+      used: true, keptOld: 2, generatedNew: 1, accepted: 2, shortfall: 0,
+    });
+    // 原有调用 + 三个新阶段共四次真实上游响应都计入用量；selfCheck 未再发额外调用。
+    expect(db.tasks[0].result_json.usage.total_tokens).toBe(560);
+    expect(db.tasks[0].result_json.selfCheck).toMatchObject({ performed: false, skippedReason: 'new-topic-beta' });
+    expect(task.result.usage.total_tokens).toBe(560);
+  });
+
+  it('内测在候选阶段失败时任务明确失败，不回退成原生成的新标签题，也不落半成品轮次', async () => {
+    const original = [
+      { type: 'single', question: '以下哪项是旧错题的正确表述？', options: ['甲', '乙', '丙', '丁'], answer: 0, tag: '旧错题标签', strategy: 'error', explanation: '保留原题。' },
+      { type: 'term', question: '原模型绕过内测写出的新题是什么？', tag: '原模型自造新标签', strategy: 'new', explanation: '不能回退保留。' },
+    ];
+    upstream = installUpstream({ scripts: [
+      { raw: chatReply(original) },
+      { raw: '这不是合法的候选 JSON。' },
+      { raw: '这仍然不是合法的候选 JSON。' },
+    ] });
+    await request(app)
+      .post('/api/v1/ai/tasks')
+      .set('Authorization', 'Bearer ' + token)
+      .set('x-ai-api-key', 'sk-test-key-0123456789')
+      .set('x-ai-provider', 'ecnu')
+      .set('x-ai-model', 'ecnu-plus')
+      .send({
+        inlineText: true, textContent: '牛顿第一定律又称惯性定律。物体在不受外力时保持静止或匀速直线运动。',
+        chapterId: 'ch-test', typeCounts: { single: 1, judge: 0, multi: 0, term: 1, short: 0 },
+        newTopicBeta: { newTarget: 1, errorTags: ['旧错题标签'], reviewTags: [], newTopicTags: [] },
+      });
+    await drainWorker(10);
+
+    expect(upstream.calls).toHaveLength(3); // 原生成一次，发现阶段按内测重试两次后停止
+    const task = await getAiTask(1, 1);
+    expect(task.status).toBe('failed');
+    expect(task.error).toContain('discover');
+    expect(task.resultRoundId).toBeNull();
+    expect(db.tasks[0].result_json).toBeNull();
   });
 });

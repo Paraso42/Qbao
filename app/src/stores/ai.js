@@ -12,7 +12,7 @@ import {
 } from '../services/aiApi'
 import { getAiApiKey, setAiApiKey, removeAiApiKey, hasAnyAiApiKey, normalizeAiApiKeyInput } from '../services/aiKeys'
 import { touchAiConfigSync } from '../services/aiConfigSync'
-import { generatePromptText } from '../services/strategy'
+import { computeStrategyTargets, generatePromptText } from '../services/strategy'
 import { buildQuestionSettingsPayload } from '../services/questionSettings'
 import { formatFileSize } from '../services/utils'
 // v3.32 (P2.1)：生成核心与历史统计拆分到独立服务模块，store 只保留编排
@@ -201,7 +201,7 @@ export const useAiStore = defineStore('ai', () => {
     }
   }
 
-  function saveAiConfig({ provider, model, apiKey, systemPrompt, selfCheck, useServerQueue, taskInterval, thinking, reasoningEffort }) {
+  function saveAiConfig({ provider, model, apiKey, systemPrompt, selfCheck, newTopicBeta, useServerQueue, taskInterval, thinking, reasoningEffort }) {
     const ac = data.state.aiConfig
     if (!ac) data.state.aiConfig = {}
     const cfg = data.state.aiConfig
@@ -219,6 +219,7 @@ export const useAiStore = defineStore('ai', () => {
     cfg.apiKeySet = hasAnyAiApiKey()
     if (typeof systemPrompt === 'string') { cfg.systemPrompt = systemPrompt; syncFields.push('systemPrompt') }
     if (typeof selfCheck === 'boolean') { cfg.selfCheck = selfCheck; syncFields.push('selfCheck') }
+    if (typeof newTopicBeta === 'boolean') { cfg.newTopicBeta = newTopicBeta; syncFields.push('newTopicBeta') }
     if (typeof useServerQueue === 'boolean') { cfg.useServerQueue = useServerQueue; syncFields.push('useServerQueue') }
     if (typeof taskInterval === 'number') { cfg.taskInterval = taskInterval; syncFields.push('taskInterval') }
     if (typeof thinking === 'boolean') { cfg.thinking = thinking; syncFields.push('thinking') }
@@ -256,7 +257,7 @@ export const useAiStore = defineStore('ai', () => {
   // 高级设置与配置文件导入共用：先算「相对服务端默认目录的最小覆盖」，再保存。
   function saveAdvancedAiConfig({
     provider, model, apiKey, baseUrl, protocol, models,
-    thinking, reasoningEffort, selfCheck, systemPrompt,
+    thinking, reasoningEffort, selfCheck, newTopicBeta, systemPrompt,
   }) {
     const baseProvider = getBaseProvider(provider)
     if (!baseProvider) throw new Error('未知 AI 供应商：' + provider)
@@ -268,6 +269,7 @@ export const useAiStore = defineStore('ai', () => {
       apiKey,
       systemPrompt,
       selfCheck,
+      newTopicBeta,
       useServerQueue: true,
       thinking,
       reasoningEffort: thinking ? reasoningEffort : '',
@@ -363,6 +365,19 @@ export const useAiStore = defineStore('ai', () => {
       promptText: generatePromptText(data.state, chapterId),
       strategySnapshot: strategy ? JSON.parse(JSON.stringify(strategy)) : null,
     }
+    // 内测开关默认关闭；只有显式开启且本轮确有 new 配额时，才在任务里带快照。
+    // 服务端见不到该字段就完全走原路径，旧客户端/旧任务无需迁移。
+    const betaAllocation = ac.newTopicBeta === true && strategy
+      ? computeStrategyTargets(totalQ, strategy.errPct || 0, strategy.reviewPct || 0, strategy.errorTags, strategy.reviewTags)
+      : null
+    const newTopicBeta = betaAllocation && betaAllocation.new > 0
+      ? {
+          newTarget: betaAllocation.new,
+          errorTags: (strategy.errorTags || []).slice(),
+          reviewTags: (strategy.reviewTags || []).slice(),
+          newTopicTags: (strategy.newTopicTags || []).slice(),
+        }
+      : undefined
     const bodyBase = {
       typeCounts: { ...counts },
       questionSettings: buildQuestionSettingsPayload(data.state.settings),
@@ -370,6 +385,7 @@ export const useAiStore = defineStore('ai', () => {
       chapterHistory: collectChapterHistory(data.state, chapterId),
       chapterId,
       selfCheck: ac.selfCheck === true,
+      ...(newTopicBeta ? { newTopicBeta } : {}),
       reasoning: buildReasoningOpts(),
       aiOverride: runtimeAiOverride(providerId, model),
       clientRequestId: newClientRequestId(),

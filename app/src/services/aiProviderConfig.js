@@ -23,6 +23,7 @@ const CONFIG_KEYS = new Set([
   'thinking',
   'reasoningEffort',
   'selfCheck',
+  'newTopicBeta',
 ])
 
 function asString(value, max, fallback = '') {
@@ -303,6 +304,7 @@ export function buildAiConfigFile({
   thinking,
   reasoningEffort,
   selfCheck,
+  newTopicBeta = false,
 }) {
   const normalizedBase = validateAiBaseUrlInput(baseUrl)
   if (!normalizedBase.ok) throw new Error(normalizedBase.error)
@@ -313,6 +315,7 @@ export function buildAiConfigFile({
   if (typeof thinking !== 'boolean' || typeof selfCheck !== 'boolean') {
     throw new Error('thinking 与 selfCheck 必须是布尔值')
   }
+  if (typeof newTopicBeta !== 'boolean') throw new Error('newTopicBeta 必须是布尔值')
   const effort = thinking ? String(reasoningEffort || '') : ''
   if (thinking && !effort) throw new Error('开启思考模式时必须指定 reasoningEffort')
   return {
@@ -325,6 +328,7 @@ export function buildAiConfigFile({
     thinking,
     reasoningEffort: effort,
     selfCheck,
+    newTopicBeta,
   }
 }
 
@@ -384,6 +388,10 @@ export function parseAiConfigFile(text, options = {}) {
   }
   if (typeof raw.thinking !== 'boolean') throw new Error('thinking 必须是布尔值')
   if (typeof raw.selfCheck !== 'boolean') throw new Error('selfCheck 必须是布尔值')
+  // 旧版导出的文件没有这个内测字段：按默认关闭读取，不因升级丢失旧配置。
+  if (raw.newTopicBeta !== undefined && typeof raw.newTopicBeta !== 'boolean') {
+    throw new Error('newTopicBeta 必须是布尔值')
+  }
 
   let effort = typeof raw.reasoningEffort === 'string' ? raw.reasoningEffort.trim() : ''
   if (raw.thinking) {
@@ -409,5 +417,6 @@ export function parseAiConfigFile(text, options = {}) {
     thinking: raw.thinking,
     reasoningEffort: effort,
     selfCheck: raw.selfCheck,
+    newTopicBeta: raw.newTopicBeta === true,
   }
 }

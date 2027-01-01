@@ -67,6 +67,17 @@ describe('AI 高级配置：覆盖与配置文件', () => {
       .toThrow(/ecnu-turbo 已不再支持/)
   })
 
+  it('新考点内测开关默认关闭，可随配置导出/导入，旧配置文件仍按关闭读取', () => {
+    expect(makeConfig().newTopicBeta).toBe(false)
+    const enabled = makeConfig({ newTopicBeta: true })
+    expect(parseAiConfigFile(JSON.stringify(enabled), { providerIds: ['deepseek'] }).newTopicBeta).toBe(true)
+    const oldFile = makeConfig()
+    delete oldFile.newTopicBeta
+    expect(parseAiConfigFile(JSON.stringify(oldFile), { providerIds: ['deepseek'] }).newTopicBeta).toBe(false)
+    expect(() => parseAiConfigFile(JSON.stringify({ ...enabled, newTopicBeta: 'yes' }), { providerIds: ['deepseek'] }))
+      .toThrow(/newTopicBeta 必须是布尔值/)
+  })
+
   it('模型上下文与并发上限随高级设置保存并往返', () => {
     const models = [
       { ...baseProvider.models[0], context: 524288, concurrency: 2 },

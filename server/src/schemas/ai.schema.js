@@ -150,6 +150,15 @@ const aiOverrideSchema = z.object({
   modelConfig: aiModelOverrideSchema.optional(),
 });
 
+// 内测「新考点独立出题」的开关快照。字段只在用户已开启开关时由新版客户端提交；
+// 缺省表示关闭。服务端只把它用于后台任务的新题部分，不改旧客户端的出题请求。
+const newTopicBetaSchema = z.object({
+  newTarget: z.number({ invalid_type_error: 'newTopicBeta.newTarget 必须是数字' }).int().min(0).max(200),
+  errorTags: z.array(z.string().trim().min(1).max(200)).max(300).optional().default([]),
+  reviewTags: z.array(z.string().trim().min(1).max(200)).max(300).optional().default([]),
+  newTopicTags: z.array(z.string().trim().min(1).max(200)).max(300).optional().default([]),
+}).strict();
+
 const aiGenerateBodySchema = z.object({
   textContent: z.string({ invalid_type_error: 'textContent 必须是字符串' })
     .max(2_000_000, 'textContent 过长')
@@ -169,6 +178,7 @@ const aiGenerateBodySchema = z.object({
   // 客户端每次点击生成的幂等标识；同键重试只会得到原任务。
   clientRequestId: z.string().trim().min(8, '提交标识过短').max(80, '提交标识过长').optional(),
   selfCheck: z.boolean({ invalid_type_error: 'selfCheck 必须是布尔值' }).optional().default(false),
+  newTopicBeta: newTopicBetaSchema.optional(),
   reasoning: reasoningSchema.optional(),
   aiOverride: aiOverrideSchema.optional(),
 });

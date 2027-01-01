@@ -297,6 +297,7 @@ async function runNewTopicDiscovery(options) {
     provider, apiKey, model, modelConfig = {}, providerName,
     sourceText, oldTags = [],
     targetCount = DEFAULT_TARGET,
+    typeCounts,
     maxPerTopic = DEFAULT_MAX_PER_TOPIC,
     allowedTypes = ['single', 'judge', 'term', 'short'],
     questionSettings,
@@ -310,10 +311,26 @@ async function runNewTopicDiscovery(options) {
   if (!provider || typeof provider.chatCompletions !== 'function') throw new TypeError('runNewTopicDiscovery requires provider.chatCompletions');
   if (!apiKey || !model) throw new TypeError('runNewTopicDiscovery requires apiKey and model');
   if (typeof sourceText !== 'string' || !sourceText.trim()) throw new TypeError('runNewTopicDiscovery requires non-empty sourceText');
-  if (!Number.isInteger(targetCount) || targetCount < 1 || targetCount > 30) throw new TypeError('targetCount must be an integer from 1 to 30');
+  if (!Number.isInteger(targetCount) || targetCount < 1 || targetCount > 200) throw new TypeError('targetCount must be an integer from 1 to 200');
   if (!Number.isInteger(maxPerTopic) || maxPerTopic < 1) throw new TypeError('maxPerTopic must be a positive integer');
   if (!Array.isArray(allowedTypes) || allowedTypes.length === 0 || allowedTypes.some((t) => !['single', 'judge', 'multi', 'term', 'short'].includes(t))) {
     throw new TypeError('allowedTypes contains an unsupported type');
+  }
+  let fixedQuotas = null;
+  if (typeCounts !== undefined) {
+    if (!typeCounts || typeof typeCounts !== 'object' || Array.isArray(typeCounts)) throw new TypeError('typeCounts must be an object');
+    fixedQuotas = {};
+    let total = 0;
+    for (const type of allowedTypes) {
+      const value = typeCounts[type] === undefined ? 0 : typeCounts[type];
+      if (!Number.isInteger(value) || value < 0) throw new TypeError('typeCounts.' + type + ' must be a non-negative integer');
+      fixedQuotas[type] = value;
+      total += value;
+    }
+    for (const key of Object.keys(typeCounts)) {
+      if (!allowedTypes.includes(key) && Number(typeCounts[key]) !== 0) throw new TypeError('typeCounts contains a type outside allowedTypes');
+    }
+    if (total !== targetCount) throw new TypeError('typeCounts total must equal targetCount');
   }
 
   const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -391,7 +408,8 @@ async function runNewTopicDiscovery(options) {
   if (accepted.length === 0 || targetCount === 0) {
     return {
       questions: [], accepted, candidates: reviewedCandidates,
-      shortfall: targetCount, usage, trace,
+      shortfall: targetCount, warnings: [],
+      ...(fixedQuotas ? { typeShortfall: { ...fixedQuotas } } : {}), usage, trace,
     };
   }
 
@@ -417,7 +435,9 @@ async function runNewTopicDiscovery(options) {
   let rejectedForShape = 0;
   let rejectedForId = 0;
   let rejectedForCap = 0;
+  let rejectedForType = 0;
   let duplicateQuestions = 0;
+  const typeShortfall = fixedQuotas ? { ...fixedQuotas } : null;
   const shaped = [];
   for (const raw of rawQuestions) {
     if (!raw || typeof raw !== 'object') { rejectedForShape++; continue; }
@@ -443,6 +463,8 @@ async function runNewTopicDiscovery(options) {
   const kept = [];
   for (const q of valid) {
     if (kept.length >= targetCount) break;
+    if (!allowed.includes(q.type)) { rejectedForType++; continue; }
+    if (typeShortfall && typeShortfall[q.type] <= 0) { rejectedForType++; continue; }
     const topicId = q._topicId;
     const used = perTopic.get(topicId) || 0;
     if (used >= maxPerTopic) { rejectedForCap++; continue; }
@@ -450,18 +472,21 @@ async function runNewTopicDiscovery(options) {
     if (seenStems.has(stem)) { duplicateQuestions++; continue; }
     seenStems.add(stem);
     perTopic.set(topicId, used + 1);
+    if (typeShortfall) typeShortfall[q.type] -= 1;
     delete q._topicId;
     kept.push(q);
   }
   if (rejectedForShape) warnings.push(rejectedForShape + ' 道输出不是对象，已丢弃');
   if (rejectedForId) warnings.push(rejectedForId + ' 道题引用了未获准 topicId，已丢弃');
   if (rejectedForCap) warnings.push(rejectedForCap + ' 道超过每主题上限，已丢弃');
+  if (rejectedForType) warnings.push(rejectedForType + ' 道题型不在本次配额内或已额满，已丢弃');
   if (duplicateQuestions) warnings.push(duplicateQuestions + ' 道题干重复，已丢弃');
   return {
     questions: kept,
     accepted,
     candidates: reviewedCandidates,
     shortfall: Math.max(0, targetCount - kept.length),
+    ...(typeShortfall ? { typeShortfall } : {}),
     warnings,
     usage,
     trace,

@@ -165,6 +165,14 @@
               <Toggle v-model="selfCheck" />
             </div>
 
+            <div class="ai-toggle-field">
+              <div class="ai-toggle-copy">
+                <span class="ai-field-label">新考点独立出题（内测）</span>
+                <span class="ai-toggle-desc">默认关闭。开启后，本轮的新考点题会先从资料找候选并审核，再只从通过的候选出题；可能少于设定题量，耗时和额度也更高。错题、复习题仍按原方式生成，仅对文字资料生效。</span>
+              </div>
+              <Toggle v-model="newTopicBeta" />
+            </div>
+
             <div class="ai-field">
               <label class="ai-field-label" for="ai-system-prompt">环境提示词</label>
               <p class="ai-field-hint">这段提示词将作为所有 AI 对话的基础上下文，用于稳定规范大模型行为；保存后会随账号同步到其他设备。<span>{{ systemPrompt.length }} 字</span></p>
@@ -240,6 +248,7 @@ const modelId = ref('')
 const apiKeyInput = ref('')
 const keyVisible = ref(false)
 const selfCheck = ref(false)
+const newTopicBeta = ref(false)
 const systemPrompt = ref('')
 const statusMsg = ref('')
 const statusType = ref('')
@@ -333,6 +342,7 @@ function loadForm() {
     apiKeyInput.value = ''
     keyVisible.value = false
     selfCheck.value = ac.selfCheck === true
+    newTopicBeta.value = ac.newTopicBeta === true
     systemPrompt.value = ac.systemPrompt || ''
     statusMsg.value = ''
     const canThink = !!(currentModel.value && currentModel.value.thinking)
@@ -505,6 +515,7 @@ function saveFormDraft(draft, apiKey, model) {
     models: draft.models,
     systemPrompt: systemPrompt.value,
     selfCheck: selfCheck.value,
+    newTopicBeta: newTopicBeta.value,
     ...reasoningPayload(selected),
   })
 }
@@ -570,6 +581,7 @@ function openConfigFile() {
       thinking: reasoning.thinking,
       reasoningEffort: reasoning.reasoningEffort,
       selfCheck: selfCheck.value,
+      newTopicBeta: newTopicBeta.value,
     })
     configText.value = JSON.stringify(file, null, 2) + '\n'
     configError.value = ''
@@ -597,6 +609,7 @@ async function applyConfigText(text) {
       thinking: parsed.thinking,
       reasoningEffort: parsed.reasoningEffort,
       selfCheck: parsed.selfCheck,
+      newTopicBeta: parsed.newTopicBeta,
       systemPrompt: systemPrompt.value,
     })
     configOpen.value = false

@@ -147,6 +147,9 @@ async function buildQuestionContext({
     );
   }
   if (!hasText) userText = '请根据以下图片资料出题。';
+  // 内测新考点流程只认能逐字回查的正文；图片/无文字资料不能拿这段占位文字
+  // 当证据，所以单独返回原始正文，不把随后拼接的历史提示词当课程资料。
+  const materialText = hasText ? userText : '';
   userText += buildChapterHistoryPrompt(chapterHistory, spec.counts);
 
   return {
@@ -155,6 +158,7 @@ async function buildQuestionContext({
     questionSettings: settings,
     systemPrompt,
     userText,
+    materialText,
     messages: buildAiMessages(systemPrompt, userText, images),
     poolFilesStatus: pool.poolFilesStatus,
     imageUrls: images,

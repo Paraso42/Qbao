@@ -3,7 +3,7 @@
 // 用自己的默认值覆盖云端，也允许两台设备分别修改不同字段。
 export const AI_CONFIG_SYNC_FIELDS = Object.freeze([
   'provider', 'model', 'modelByProvider', 'providerOverrides',
-  'systemPrompt', 'selfCheck', 'useServerQueue', 'taskInterval',
+  'systemPrompt', 'selfCheck', 'newTopicBeta', 'useServerQueue', 'taskInterval',
   'thinking', 'reasoningEffort',
 ])
 

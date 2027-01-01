@@ -345,8 +345,37 @@ describe('AI 出题只提交服务端任务', () => {
     expect(payload.body.typeCounts).toEqual({ single: 2, judge: 0, term: 0, short: 0 })
     expect(payload.body.clientRequestId).toMatch(/^ai-/)
     expect(payload.body.textContent).toBeUndefined()
+    expect(payload.body).not.toHaveProperty('newTopicBeta')
     expect(useDataStore().state.aiTaskQueue).toBeUndefined()
     expect(ai.isSubmitting('c1')).toBe(false)
+  })
+
+  it('新考点内测默认关闭；显式开启才随本轮提交标签/配额快照，关闭后请求恢复原样', async () => {
+    const { ai, data } = ready(useAiStore())
+    const strategy = data.state.chapters.c1.strategy
+    strategy.errPct = 20
+    strategy.reviewPct = 50
+    strategy.newPct = 30
+    strategy.errorTags = ['旧错题标签']
+    strategy.reviewTags = ['旧复习标签']
+    strategy.newTopicTags = ['已有新考点标签']
+    const counts = { single: 2, judge: 0, term: 0, short: 0 }
+
+    await ai.enqueueGenerate('c1', counts)
+    expect(createAiServerTask.mock.calls[0][0].body).not.toHaveProperty('newTopicBeta')
+
+    ai.saveAiConfig({ newTopicBeta: true })
+    await ai.enqueueGenerate('c1', counts)
+    expect(createAiServerTask.mock.calls[1][0].body.newTopicBeta).toEqual({
+      newTarget: 1,
+      errorTags: ['旧错题标签'],
+      reviewTags: ['旧复习标签'],
+      newTopicTags: ['已有新考点标签'],
+    })
+
+    ai.saveAiConfig({ newTopicBeta: false })
+    await ai.enqueueGenerate('c1', counts)
+    expect(createAiServerTask.mock.calls[2][0].body).not.toHaveProperty('newTopicBeta')
   })
 
   it('点击后立刻切换章节，任务仍按点击时的章节提交，提示/状态不归到新章节', async () => {
