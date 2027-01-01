@@ -1,6 +1,7 @@
 // 题目工具：id/忽略/统计/标签重分类（自 legacy quiz-engine/ai-workflow 抽取）
 import { isObjType, getCi, getAnswerResult } from './utils'
 import { getChStrategy } from './persistence'
+import { reconcileLowAccuracyTagCategories } from './tagClassification'
 
 export function simpleHash(str) {
   let h = 0
@@ -62,8 +63,9 @@ export function calcChapterStats(state, chapterId) {
   return result
 }
 
-// 基于本轮统计重新分类标签，同时保留不在本轮中的历史标签
-export function reclassifyTagsByRound(s) {
+// 基于本轮统计重新分类标签，同时保留不在本轮中的历史标签。
+// 阈值分类直接写回标签数组：低正确率标签只在新题池，不再借道复习池。
+export function reclassifyTagsByRound(s, thresholdValue) {
   const rts = s._roundTagStats || {}
   const keepError = (s.errorTags || []).filter((t) => !rts[t])
   const keepReview = (s.reviewTags || []).filter((t) => !rts[t])
@@ -95,13 +97,7 @@ export function reclassifyTagsByRound(s) {
 
   s.errorTags = Object.keys(errSet)
   s.reviewTags = Object.keys(revSet)
-
-  if (s.newTopicTags && s.newTopicTags.length > 0) {
-    s.newTopicTags = s.newTopicTags.filter(function (t) {
-      const m = s.tagMeta && s.tagMeta[t]
-      return !m || m.totalQ === 0
-    })
-  }
+  reconcileLowAccuracyTagCategories(s, thresholdValue)
 }
 
 
@@ -148,7 +144,7 @@ export function syncSingleAnswerToTagMeta(state, chapterId, question, answerVal)
   s.tagMeta[question.tag].totalQ++
   if (ci === true) s.tagMeta[question.tag].correct++
   s.tagMeta[question.tag].lastAnswer = Date.now()
-  reclassifyTagsByRound(s)
+  reclassifyTagsByRound(s, state.settings && state.settings.lowAccuracyReviewThreshold)
 }
 
 // 结算时覆盖未被单题函数处理的答案（如直接点"结束"跳过的题目）
@@ -186,7 +182,7 @@ export function autoUpdateChapterWeakTags(state, ch, as) {
     s.tagMeta[q.tag].lastAnswer = Date.now()
     tagSynced[qi] = true
   })
-  reclassifyTagsByRound(s)
+  reclassifyTagsByRound(s, state.settings && state.settings.lowAccuracyReviewThreshold)
   if (!s.newTopicTags) s.newTopicTags = []
 }
 

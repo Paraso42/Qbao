@@ -19,6 +19,7 @@ import { useDataStore } from './data'
 import { useUserStore } from './user'
 import { useUiStore } from './ui'
 import { getAiApiKey } from '../services/aiKeys'
+import { reconcileLowAccuracyTagCategories } from '../services/tagClassification'
 import { aiCheckEcnKey, aiTest, fetchProvidersList, createAiServerTask, listAiServerTasks } from '../services/aiApi'
 import { listFiles } from '../services/filesApi'
 
@@ -378,7 +379,7 @@ describe('AI 出题只提交服务端任务', () => {
     expect(createAiServerTask.mock.calls[2][0].body).not.toHaveProperty('newTopicBeta')
   })
 
-  it('点击时按阈值划拨低正确率复习标签：只把当轮有效分类发给服务端，0关闭且不改持久化标签', async () => {
+  it('按已落盘的低正确率分类提交内测快照，点击时不再临时改标签或附加划转说明', async () => {
     const { ai, data } = ready(useAiStore())
     const strategy = data.state.chapters.c1.strategy
     strategy.errPct = 0; strategy.reviewPct = 0; strategy.newPct = 100
@@ -387,6 +388,9 @@ describe('AI 出题只提交服务端任务', () => {
     strategy.newTopicTags = []
     strategy.tagMeta = { 低分复习: { totalQ: 5, correct: 2 }, 临界复习: { totalQ: 5, correct: 3 } }
     data.state.settings.lowAccuracyReviewThreshold = 60
+    reconcileLowAccuracyTagCategories(strategy, 60)
+    expect(strategy.reviewTags).toEqual(['临界复习'])
+    expect(strategy.newTopicTags).toEqual(['低分复习'])
     ai.saveAiConfig({ newTopicBeta: true })
     const counts = { single: 6, judge: 0, term: 0, short: 0 }
     await ai.enqueueGenerate('c1', counts)
@@ -394,16 +398,19 @@ describe('AI 出题只提交服务端任务', () => {
     expect(body.newTopicBeta).toEqual({ newTarget: 6, errorTags: [], reviewTags: ['临界复习'], newTopicTags: ['低分复习'] })
     expect(body.prompt).toContain('本轮合计最多使用 2 道')
     expect(body.prompt).toContain('其他全新考点：本轮至少 4 道')
-    expect(strategy.reviewTags).toEqual(['低分复习', '临界复习'])
-    expect(strategy.newTopicTags).toEqual([])
+    expect(body.prompt).not.toContain('自动划入')
+    expect(body.prompt).not.toContain('→新题')
+    expect(strategy.reviewTags).toEqual(['临界复习'])
+    expect(strategy.newTopicTags).toEqual(['低分复习'])
 
     data.state.settings.lowAccuracyReviewThreshold = 0
+    reconcileLowAccuracyTagCategories(strategy, 0)
     await ai.enqueueGenerate('c1', counts)
     body = createAiServerTask.mock.calls[1][0].body
-    expect(body.newTopicBeta).toEqual({ newTarget: 6, errorTags: [], reviewTags: ['低分复习', '临界复习'], newTopicTags: [] })
-    expect(body.prompt).toContain('功能已关闭（阈值 0%）')
+    expect(body.newTopicBeta).toEqual({ newTarget: 6, errorTags: [], reviewTags: ['临界复习', '低分复习'], newTopicTags: [] })
     expect(body.prompt).toContain('其他全新考点：本轮至少 6 道')
-    expect(body.prompt).not.toContain('低正确率自动划入新题')
+    expect(body.prompt).not.toContain('自动划入')
+    expect(body.prompt).not.toContain('→新题')
   })
 
   it('点击后立刻切换章节，任务仍按点击时的章节提交，提示/状态不归到新章节', async () => {

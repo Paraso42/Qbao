@@ -12,7 +12,7 @@ import {
 } from '../services/aiApi'
 import { getAiApiKey, setAiApiKey, removeAiApiKey, hasAnyAiApiKey, normalizeAiApiKeyInput } from '../services/aiKeys'
 import { touchAiConfigSync } from '../services/aiConfigSync'
-import { computeStrategyTargets, generatePromptText, resolveStrategyTagRouting } from '../services/strategy'
+import { computeStrategyTargets, generatePromptText } from '../services/strategy'
 import { buildQuestionSettingsPayload } from '../services/questionSettings'
 import { formatFileSize } from '../services/utils'
 // v3.32 (P2.1)：生成核心与历史统计拆分到独立服务模块，store 只保留编排
@@ -358,9 +358,6 @@ export const useAiStore = defineStore('ai', () => {
     const ac = aiConfig.value
     const model = effectiveModel()
     const envPrompt = ac.systemPrompt ? (ac.systemPrompt.trim() + '\n\n') : ''
-    const routedTags = strategy
-      ? resolveStrategyTagRouting(strategy, data.state.settings && data.state.settings.lowAccuracyReviewThreshold)
-      : null
     const taskSnapshot = {
       chapterId,
       chapterName: ch.name,
@@ -370,15 +367,15 @@ export const useAiStore = defineStore('ai', () => {
     }
     // 内测开关默认关闭；只有显式开启且本轮确有 new 配额时，才在任务里带快照。
     // 服务端见不到该字段就完全走原路径，旧客户端/旧任务无需迁移。
-    const betaAllocation = ac.newTopicBeta === true && routedTags
-      ? computeStrategyTargets(totalQ, strategy.errPct || 0, strategy.reviewPct || 0, routedTags.errorTags, routedTags.reviewTags)
+    const betaAllocation = ac.newTopicBeta === true && strategy
+      ? computeStrategyTargets(totalQ, strategy.errPct || 0, strategy.reviewPct || 0, strategy.errorTags || [], strategy.reviewTags || [])
       : null
     const newTopicBeta = betaAllocation && betaAllocation.new > 0
       ? {
           newTarget: betaAllocation.new,
-          errorTags: routedTags.errorTags.slice(),
-          reviewTags: routedTags.reviewTags.slice(),
-          newTopicTags: routedTags.newTopicTags.slice(),
+          errorTags: (strategy.errorTags || []).slice(),
+          reviewTags: (strategy.reviewTags || []).slice(),
+          newTopicTags: (strategy.newTopicTags || []).slice(),
         }
       : undefined
     const bodyBase = {

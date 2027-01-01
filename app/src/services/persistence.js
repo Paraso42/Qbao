@@ -5,6 +5,7 @@
 import { migrateLegacyAiKeysFromState, stripAiSecretsFromState, hasAnyAiApiKey } from './aiKeys'
 import { normalizeProviderOverrides } from './aiProviderConfig'
 import * as stateDb from './stateDb'
+import { reconcileAllChapterTagCategories } from './tagClassification'
 
 export const DEFAULT_STATE = {
   subjects: {},
@@ -630,6 +631,8 @@ export function migrateState(s) {
   s.settings.lowAccuracyReviewThreshold = rawLowAccThreshold === undefined || rawLowAccThreshold === null || rawLowAccThreshold === '' || !Number.isFinite(lowAccNum)
     ? 60
     : Math.max(0, Math.min(100, Math.round(lowAccNum)))
+  // 分类直接落盘：旧版本临时划入的低正确率标签在这里归位，之后设置变更也即时重排。
+  reconcileAllChapterTagCategories(s, s.settings.lowAccuracyReviewThreshold)
   // 不定项个性化设置：选项数 3~8，默认 4；默认全对才得分，允许单选/全选。
   const mc = (s.settings.multiChoice && typeof s.settings.multiChoice === 'object') ? s.settings.multiChoice : {}
   const optionCount = Number.isInteger(mc.optionCount)

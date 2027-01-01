@@ -566,7 +566,7 @@ describe('persistence.migrateState AI 配置默认值', () => {
     expect(m.migrateState({ settings: { keyboardShortcuts: false } }).settings.keyboardShortcuts).toBe(false)
   })
 
-  it('低正确率复习标签阈值默认60%；0保持关闭而不回落，越界归一化且不改写标签', async () => {
+  it('低正确率复习标签阈值默认60%；0保持关闭而不回落，越界归一化；关闭时标签留在复习', async () => {
     vi.resetModules()
     const m = await import('./persistence')
     expect(m.migrateState({}).settings.lowAccuracyReviewThreshold).toBe(60)
@@ -579,6 +579,35 @@ describe('persistence.migrateState AI 配置默认值', () => {
     expect(state.chapters.c1.strategy.reviewTags).toEqual(['低分'])
     expect(state.chapters.c1.strategy.newTopicTags).toEqual([])
     expect(state.chapters.c1.strategy.tagMeta['低分']).toEqual({ totalQ: 2, correct: 0 })
+  })
+
+  it('加载旧数据时按阈值直接归类：低正确率复习转入新题、恰等与未练习不动，0关闭时回复习', async () => {
+    vi.resetModules()
+    const m = await import('./persistence')
+    const state = m.migrateState({
+      chapters: { c1: { strategy: {
+        errorTags: ['错题'], reviewTags: ['低分', '临界', '未做'], newTopicTags: ['全新'],
+        tagMeta: {
+          低分: { totalQ: 5, correct: 2 }, 临界: { totalQ: 5, correct: 3 },
+          未做: { totalQ: 0, correct: 0 }, 全新: { totalQ: 0, correct: 0 },
+        },
+      } } },
+    })
+    const s = state.chapters.c1.strategy
+    expect(s.errorTags).toEqual(['错题'])
+    expect(s.reviewTags).toEqual(['临界', '未做'])
+    expect(s.newTopicTags).toEqual(['全新', '低分'])
+    expect(s.tagMeta.低分).toEqual({ totalQ: 5, correct: 2 })
+    // 再次加载幂等，不重复追加，也不在复习里留下副本。
+    m.migrateState(state)
+    expect(s.reviewTags).toEqual(['临界', '未做'])
+    expect(s.newTopicTags).toEqual(['全新', '低分'])
+    // 关闭阈值后已练习的低分标签回到复习；从未练习的新标签仍然是新标签。
+    state.settings.lowAccuracyReviewThreshold = 0
+    m.migrateState(state)
+    expect(s.reviewTags).toEqual(['临界', '未做', '低分'])
+    expect(s.newTopicTags).toEqual(['全新'])
+    expect(s.errorTags).toEqual(['错题'])
   })
 
   it('迁移只会执行一次：之后用户主动关闭思考会被保留', async () => {

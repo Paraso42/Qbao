@@ -70,8 +70,8 @@
                 <span class="low-acc-suffix">%</span>
               </div>
               <p class="row-desc low-acc-help">
-                仅影响之后出题时的分类：按实际作对数比例判断（不按四舍五入后的显示值），正确率严格小于阈值（不是小于等于）的复习标签，会作为已有新题标签使用；恰好等于阈值仍留在复习标签。默认 60%，填入 0 即关闭。
-                每个已有新题标签在一轮中最多出 {{ EXISTING_NEW_TOPIC_MAX_PER_TAG }} 道，本轮新题至少留一半给其他未覆盖的新考点，不会只围着已有新题标签出题。不改写历史标签或答题统计。
+                按实际作对数比例判断（不按四舍五入后的显示值），正确率严格低于阈值（不是小于等于）的复习标签会直接移到「新题标签」，不再留在「复习标签」里；恰好等于阈值仍留在复习标签。默认 60%，填入 0 即关闭。
+                已有新题标签本轮有错仍进入错题标签；全对时若累计正确率仍低于阈值，就继续留在新题标签，达到阈值才进入复习标签。只调整标签分类，不改写题目、答案或答题统计。每个已有新题标签在一轮中最多出 {{ EXISTING_NEW_TOPIC_MAX_PER_TAG }} 道，本轮新题至少留一半给其他未覆盖的新考点。
               </p>
             </div>
             <div class="settings-section">
@@ -442,7 +442,7 @@ import { IS_DESKTOP, desktopBridge, API_BASE } from '../../../core/env'
 import { fetchDesktopManifest, fetchDesktopStats, fetchAppsManifest, fetchAppsStats, appsDownloadUrl, parseReleases, formatSize, formatDate } from '../../../services/desktopRelease'
 import { applyFontSizes, getQuizOptionFontSize } from '../../../core/fontSizes'
 import { DEFAULT_MULTI_SETTINGS, normalizeMultiSettings } from '../../../services/questionSettings'
-import { EXISTING_NEW_TOPIC_MAX_PER_TAG, normalizeLowAccuracyReviewThreshold } from '../../../services/strategy'
+import { EXISTING_NEW_TOPIC_MAX_PER_TAG, normalizeLowAccuracyReviewThreshold, reconcileAllChapterTagCategories } from '../../../services/strategy'
 import { UPDATE_HISTORY, UPDATE_TYPE_LABEL } from '../../../data/updateHistory'
 import pkg from '../../../../package.json'
 import Modal from '../../ui/Modal.vue'
@@ -480,6 +480,7 @@ function onLowAccuracyReviewThresholdChange(e) {
   const normalized = normalizeLowAccuracyReviewThreshold(e.target.value)
   settings.value.lowAccuracyReviewThreshold = normalized
   e.target.value = String(normalized)
+  reconcileAllChapterTagCategories(data.state, normalized)
   saveSettings()
 }
 function ensureMultiChoice() {
@@ -516,6 +517,7 @@ async function resetDefaults() {
   const ok = await ui.openConfirm('恢复默认设置', '字体大小、外观、提醒、低正确率复习标签阈值与不定项设置将恢复为默认值，AI 配置不受影响。确定继续？', '恢复')
   if (!ok) return
   data.state.settings = { quizFontSize: 17, sidebarFontSize: 13, topbarFontSize: 14, mainFontSize: 17, darkMode: false, showNoticeBar: true, keyboardShortcuts: true, lowAccuracyReviewThreshold: 60, multiChoice: { ...DEFAULT_MULTI_SETTINGS } }
+  reconcileAllChapterTagCategories(data.state, settings.value.lowAccuracyReviewThreshold)
   saveSettings()
   ui.toast('已恢复默认设置', 'ok')
 }
