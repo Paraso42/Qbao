@@ -10,6 +10,7 @@
 - 新增低正确率分类测试及回归：严格边界、直接移列不留副本、新题全对但仍低时留新题、达标进复习、新题有错进错题、单题作答即时归类、旧数据加载幂等、关闭后已练习标签回复习；同步更新普通提示词、内测发送快照和旧测试断言。
 - 客户端 **48 个测试文件、486 项全过**；服务端 **75 个测试文件、505 项全过**；改动客户端文件 ESLint **0 error**。本次只改客户端与版本元数据，服务端仅有版本号变化。
 - `npm run build` 成功：`app/dist/index.html` **883,608 B**，SHA-256 `d8d81b76409eb8e9afb2efeb97de3b983919582151f7b29d28b615e3d622274c`；`app/dist/content-manifest.json` SHA-256 `9aa9c63f615550caf054ffbf7e17d51ae4833b6e3be0bdb04bea2f24c364a3a7`；清单 **3.45.2** / shell **3.43.0** / 67 文件，`contentVersion` `c1f491b08dac2ed7f1beed43c232e2f52d119ec07dc12834beefadb80bde44a6`，标题「低正确率复习标签直接归到新题标签」。本版为内容更新，不重建桌面壳或 Android 安装包。
+- **内测状态（2027-01-01 22:51）**：版本提交 `4c03014`，已部署 beta。数据库 27 个迁移全部已应用，健康检查、静态探测通过，只读冒烟 health/login/users/me/points/rules **4/4 PASS**；beta 的 `app/index.html`、`app/content-manifest.json`、`server/package.json` 均与本地 SHA-256 一致，公网 beta 清单为 `3.45.2` / shell `3.43.0` / 67 文件，页面包含本版更新标题。生产未部署、未推送，等待内测验收。
 
 ## v3.45.1 出题题型顺序固定（2027-01-01）
 
