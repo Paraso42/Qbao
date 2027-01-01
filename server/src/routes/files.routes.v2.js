@@ -286,10 +286,13 @@ module.exports = function (app) {
       );
       const chapterIds = links.rows.map((x) => x.chapter_id);
       const latest = chapterIds.length ? chapterIds[chapterIds.length - 1] : null;
+      // chapter_id 是 VARCHAR(64)。同一参数两处使用时必须统一类型：
+      // 一处按列类型推断为 varchar、另一处 ::text 会让 PostgreSQL 报 42P08，
+      // 导致取消章节分发 / 保存分发时整笔事务回滚（文件看似删不掉）。
       const result = await client.query(
         `UPDATE user_files
-         SET chapter_id = $1,
-             in_pool = CASE WHEN $1::text IS NULL THEN true ELSE in_pool END
+         SET chapter_id = $1::varchar(64),
+             in_pool = CASE WHEN $1::varchar(64) IS NULL THEN true ELSE in_pool END
          WHERE id = $2 AND user_id = $3 RETURNING *`,
         [latest, req.params.id, req.userId]
       );

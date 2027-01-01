@@ -62,17 +62,21 @@ describe('files 路由参数校验', () => {
   });
 
   it('只解除一个章节关联，其他关联保留', async () => {
+    let updateSql = '';
     installFakePool([
       [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
       [/SELECT id FROM user_files WHERE id = \$1 AND user_id = \$2 FOR UPDATE/, async () => ({ rows: [{ id: 5 }] })],
       [/DELETE FROM user_files_chapters/, async () => ({ rows: [{ id: 1 }] })],
       [/SELECT chapter_id FROM user_files_chapters/, async () => ({ rows: [{ chapter_id: 'ch2' }] })],
-      [/UPDATE user_files/, async () => ({
-        rows: [{
-          id: 5, original_name: 'a.pdf', stored_name: 'x.pdf', file_size: 10, mime_type: 'application/pdf',
-          chapter_id: 'ch2', in_pool: false, pool_expires_at: null, points_extended: 0, created_at: null,
-        }],
-      })],
+      [/UPDATE user_files/, async (sql) => {
+        updateSql = sql;
+        return {
+          rows: [{
+            id: 5, original_name: 'a.pdf', stored_name: 'x.pdf', file_size: 10, mime_type: 'application/pdf',
+            chapter_id: 'ch2', in_pool: false, pool_expires_at: null, points_extended: 0, created_at: null,
+          }],
+        };
+      }],
     ]);
     const res = await request(app)
       .delete('/api/v1/files/5/chapters/ch1')
@@ -80,6 +84,36 @@ describe('files 路由参数校验', () => {
     expect(res.status).toBe(200);
     expect(res.body.file.chapterIds).toEqual(['ch2']);
     expect(res.body.file.chapterId).toBe('ch2');
+    // 回归：列是 VARCHAR(64)，同一 $1 一处 varchar、一处 text 会让真实 PostgreSQL 报 42P08。
+    expect(updateSql).not.toMatch(/\$1::text/)
+    expect(updateSql.match(/\$1::varchar\(64\)/g)).toHaveLength(2)
+  });
+
+  it('解除最后一个章节关联时清空 chapter_id 并回到文件池（参数类型一致）', async () => {
+    let updateParams;
+    installFakePool([
+      [/SELECT is_banned FROM users/, async () => ({ rows: [] })],
+      [/SELECT id FROM user_files WHERE id = \$1 AND user_id = \$2 FOR UPDATE/, async () => ({ rows: [{ id: 5 }] })],
+      [/DELETE FROM user_files_chapters/, async () => ({ rows: [{ id: 1 }] })],
+      [/SELECT chapter_id FROM user_files_chapters/, async () => ({ rows: [] })],
+      [/UPDATE user_files/, async (_sql, params) => {
+        updateParams = params;
+        return {
+          rows: [{
+            id: 5, original_name: 'a.pdf', stored_name: 'x.pdf', file_size: 10, mime_type: 'application/pdf',
+            chapter_id: null, in_pool: true, pool_expires_at: null, points_extended: 0, created_at: null,
+          }],
+        };
+      }],
+    ]);
+    const res = await request(app)
+      .delete('/api/v1/files/5/chapters/ch1')
+      .set('Authorization', 'Bearer ' + token);
+    expect(res.status).toBe(200);
+    expect(updateParams).toEqual([null, 5, 1]);
+    expect(res.body.file.chapterIds).toEqual([]);
+    expect(res.body.file.chapterId).toBeNull();
+    expect(res.body.file.inPool).toBe(true);
   });
 
   it('章节与文件没有关联 → 404，不修改文件', async () => {

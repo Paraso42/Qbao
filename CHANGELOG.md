@@ -1,3 +1,15 @@
+## v3.45.3 修复取消文件分发失败（2027-01-02）
+
+### 问题与修复
+- 用户反馈文件上传后列表里有了，但删除/取消分发失败。生产 PostgreSQL 日志在 2027-01-01 23:50:25 记录了 `42P08 inconsistent types deduced for parameter $1`（`text versus character varying`），对应 `DELETE /api/v1/files/:id/chapters/:chapterId` 保存「管理分发」时解除章节关联的 `UPDATE user_files`。`user_files.chapter_id` 是 `VARCHAR(64)`，同一 `$1` 在 `SET chapter_id = $1` 被推断为 `varchar`，下一行却写成 `$1::text`，真实 PostgreSQL 拒绝执行，事务回滚，所以章节关联和界面看起来都没变化。
+- `server/src/routes/files.routes.v2.js` 将该参数的两处使用统一为 `$1::varchar(64)`。取消一个/最后一个章节关联都能正常提交：移除对应 `user_files_chapters` 行；还有关联时保留其他章节，确认是最后一个关联时清空 `chapter_id` 并把 `in_pool` 置为 `true`。这只修复解除章节分发；文件条目上的「删除」仍是原来的永久删除入口。
+- 服务端无表结构、迁移、上传大小/类型限制或接口契约变化。上传接口本身正常；Piccolo 的 23:33 上传记录、文件内容和稍后的章节使用均已由只读查询核实。未发现账号空间不足（约 1MB / 500MB）或磁盘不足（约 18GB 可用）。
+
+### 测试与验证
+- `server/test/files.routes.test.js` 补充同一参数类型一致性的回归断言，以及「解除最后一个章节关联后清空 chapter_id、回到文件池」用例；定向 10 项通过。修复前在 beta 用带章节关联的临时文件调用解除接口可复现 HTTP 500「数据库错误，请稍后重试」，修复后以同一调用路径复验。
+- 客户端 **48 个测试文件、486 项全过**；服务端 **75 个测试文件、506 项全过**；改动服务端文件 ESLint **0 error**。客户端与服务端版本元数据同步为 **3.45.3**，仍为内容更新，不重建桌面壳或 Android。
+- `npm run build` 成功：`app/dist/index.html` **884,179 B**，SHA-256 `8880cd7958af0864a60934f4307534d3c090a76c304c449b936e591071f51c5b`；`app/dist/content-manifest.json` SHA-256 `7d6a2aef3bf6e9bb01a9ba847f4bfc3cabea7664a0b9f7e39b415d0bdc9dd697`；清单 **3.45.3** / shell **3.43.0** / 67 文件，`contentVersion` `8f538de8840a9a53657f0e17672184ca9d72395e2784e10d1cf10f08d5c2f419`，标题「修复取消文件分发时保存失败」。
+
 ## v3.45.2 低正确率标签直接归类（2027-01-01）
 
 ### 归类直接生效，不再临时划拨
