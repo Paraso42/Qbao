@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   adjustStrategyPct, applyDualSlider, computeStrategyTargets, generatePromptText,
-  normalizeLowAccuracyReviewThreshold, resolveStrategyTagRouting, existingNewTopicSlots,
+  normalizeLowAccuracyReviewThreshold, resolveStrategyTagRouting, existingNewTopicSlots, orderTagsByFewestQuestions,
 } from './strategy'
 import { getChStrategy } from './persistence'
 
@@ -222,5 +222,44 @@ describe('低正确率复习标签出题时自动划入新题', () => {
     expect(merged).toContain('当前没有复习标签')
     expect(merged).toContain('新考点探索 (new)：5 道')
     expect(merged).not.toContain('滚动复习 (review)：')
+  })
+})
+
+describe('出题时优先历史题量较少的标签', () => {
+  it('按totalQ从少到多稳定排序，不改输入；缺记录按0，非法值不参与制造优先或落后', () => {
+    const tags = ['题多', '无记录', '题少', '同题量甲', '坏数据', '同题量乙', '负数']
+    const meta = { 题多: { totalQ: 30 }, 题少: { totalQ: 2 }, 同题量甲: { totalQ: 5 }, 同题量乙: { totalQ: 5 }, 坏数据: { totalQ: 'bad' }, 负数: { totalQ: -3 } }
+    const before = JSON.stringify({ tags, meta })
+    expect(orderTagsByFewestQuestions(tags, meta)).toEqual(['无记录', '坏数据', '负数', '题少', '同题量甲', '同题量乙', '题多'])
+    expect(orderTagsByFewestQuestions([], meta)).toEqual([])
+    expect(JSON.stringify({ tags, meta })).toBe(before)
+  })
+
+  it('提示词把三类已有标签都按题量排序，并明确要求先出题量较少的标签，仍保留新题名额规则', () => {
+    const state = {
+      settings: { lowAccuracyReviewThreshold: 60 },
+      chapters: { c1: { id: 'c1', strategy: {
+        typeCounts: { single: 10, judge: 0, multi: 0, term: 0, short: 0 }, errPct: 50, reviewPct: 20, newPct: 30,
+        errorTags: ['错题多', '错题少', '错题中'], reviewTags: ['复习多', '复习少'], newTopicTags: ['新题多', '新题少'],
+        tagMeta: { 错题多: { totalQ: 28, correct: 10 }, 错题少: { totalQ: 2, correct: 1 }, 错题中: { totalQ: 9, correct: 5 }, 复习多: { totalQ: 16, correct: 12 }, 复习少: { totalQ: 3, correct: 2 }, 新题多: { totalQ: 6, correct: 2 }, 新题少: { totalQ: 0, correct: 0 } },
+      } } },
+    }
+    const before = JSON.stringify(state)
+    const text = generatePromptText(state, 'c1')
+    expect(text).toContain('【按题量优先】以上三类已有标签均按“共N题”的历史题量从少到多排列')
+    expect(text).toContain('优先使用题量较少的标签')
+    const categoryLine = (prefix) => text.split('\n').find((line) => line.startsWith(prefix))
+    const errLine = categoryLine('- 错题标签：')
+    expect(errLine.indexOf('错题少')).toBeLessThan(errLine.indexOf('错题中'))
+    expect(errLine.indexOf('错题中')).toBeLessThan(errLine.indexOf('错题多'))
+    const reviewLine = categoryLine('- 复习标签：')
+    expect(reviewLine.indexOf('复习少')).toBeLessThan(reviewLine.indexOf('复习多'))
+    const newLine = categoryLine('- 新知识点标签：')
+    expect(newLine.indexOf('新题少')).toBeLessThan(newLine.indexOf('新题多'))
+    expect(text).toContain('其中题量较少的标签排在前面、优先考虑')
+    expect(text).toContain('本轮合计最多使用 1 道，每个标签最多 2 道')
+    expect(text).toContain('其他全新考点：本轮至少 2 道')
+    expect(text).toContain('如果 A 类没有用满上限，未用满的名额也必须由 B 类补足')
+    expect(JSON.stringify(state)).toBe(before)
   })
 })

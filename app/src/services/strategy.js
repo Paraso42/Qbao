@@ -58,6 +58,20 @@ export function existingNewTopicSlots(newTarget, existingCount) {
   return Math.min(count * EXISTING_NEW_TOPIC_MAX_PER_TAG, budget)
 }
 
+// 已有标签按历史题量从少到多排给模型的“优先顺序”；不改标签列表或统计。
+// 没有记录、无有效题量按 0 题处理；题量相同保持用户原来的顺序，结果稳定。
+export function orderTagsByFewestQuestions(tags, tagMeta) {
+  const meta = tagMeta && typeof tagMeta === 'object' ? tagMeta : {}
+  const countOf = (tag) => {
+    const n = Number(meta[tag] && meta[tag].totalQ)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  }
+  return (Array.isArray(tags) ? tags : [])
+    .map((tag, index) => ({ tag, index, count: countOf(tag) }))
+    .sort((a, b) => a.count - b.count || a.index - b.index)
+    .map((item) => item.tag)
+}
+
 export function tagArr(s, cat) {
   return cat === 'new' ? (s.newTopicTags || []) : (s[cat + 'Tags'] || [])
 }
@@ -229,9 +243,13 @@ export function generatePromptText(state, chId) {
     const rate = m.totalQ > 0 ? Math.round(m.correct / m.totalQ * 100) : 0
     return t + '(共' + m.totalQ + '题 正确率' + rate + '%)'
   }
-  const errStr = errorTags.length > 0 ? errorTags.map(tagWithRate).join('、') : '暂无'
-  const revStr = reviewTags.length > 0 ? reviewTags.map(tagWithRate).join('、') : '暂无'
-  const newStr = newTopicTags.length > 0 ? newTopicTags.map((t) => tagWithRate(t) + (routedSet.has(t) ? '（低正确率自动划入新题）' : '')).join('、') : '暂无'
+  // 错题、复习和已有新题标签都用同一优先顺序：先练历史题量较少的标签。
+  const orderedErrorTags = orderTagsByFewestQuestions(errorTags, meta)
+  const orderedReviewTags = orderTagsByFewestQuestions(reviewTags, meta)
+  const orderedNewTopicTags = orderTagsByFewestQuestions(newTopicTags, meta)
+  const errStr = orderedErrorTags.length > 0 ? orderedErrorTags.map(tagWithRate).join('、') : '暂无'
+  const revStr = orderedReviewTags.length > 0 ? orderedReviewTags.map(tagWithRate).join('、') : '暂无'
+  const newStr = orderedNewTopicTags.length > 0 ? orderedNewTopicTags.map((t) => tagWithRate(t) + (routedSet.has(t) ? '（低正确率自动划入新题）' : '')).join('、') : '暂无'
   const existingSlots = existingNewTopicSlots(newTarget, newTopicTags.length)
   const freshSlots = Math.max(0, newTarget - existingSlots)
 
@@ -241,6 +259,7 @@ export function generatePromptText(state, chId) {
   base += '- 错题标签：' + errStr + '\n'
   base += '- 复习标签：' + revStr + '\n'
   base += '- 新知识点标签：' + newStr + '\n'
+  base += '【按题量优先】以上三类已有标签均按“共N题”的历史题量从少到多排列；题量相同保持原顺序，没有题量记录的按0题。请先优先给题量较少的标签出题，不要总集中到题量较多的标签；错题/复习仍须符合对应策略，已有新题仍受下面的名额和上限约束。\n'
   if (routed.threshold > 0 && routed.routedReviewTags.length > 0) {
     base += '注意：正确率严格低于 ' + routed.threshold + '% 的复习标签，本次已自动列入上面的“新知识点标签”供新题使用，不再同时放入复习标签。此划分只影响本轮出题，不改写历史分类；正确率达到阈值后仍按复习标签使用。\n\n'
   } else if (routed.threshold > 0) {
@@ -292,10 +311,10 @@ export function generatePromptText(state, chId) {
     base += '   - 当前没有复习标签 → 滚动复习的配额已并入下方"新考点探索"，无需再出 strategy="review" 的题。\n'
   }
   if (errTarget > 0) {
-    base += '   - 错题回顾 (error)：' + errTarget + ' 道 — 从错题标签范围出变式题，tag 使用对应错题标签\n'
+    base += '   - 错题回顾 (error)：' + errTarget + ' 道 — 从错题标签范围出变式题，tag 使用对应错题标签；优先使用题量较少的标签\n'
   }
   if (reviewTarget > 0) {
-    base += '   - 滚动复习 (review)：' + reviewTarget + ' 道 — 从复习标签范围出巩固题，tag 使用对应复习标签\n'
+    base += '   - 滚动复习 (review)：' + reviewTarget + ' 道 — 从复习标签范围出巩固题，tag 使用对应复习标签；优先使用题量较少的标签\n'
   }
   if (newTarget > 0) {
     base += '   - 新考点探索 (new)：' + newTarget + ' 道 — 从资料中挖掘尚未被以上标签覆盖的全新知识点\n'
@@ -304,7 +323,7 @@ export function generatePromptText(state, chId) {
   if (newTarget > 0) {
     base += '   【新题配额的使用顺序】本轮新题总数为 ' + newTarget + ' 道，其中分两类，strategy 都必须是 "new"：\n'
     base += '   A. 已有新题标签（含自动划入的低正确率复习标签）：本轮合计最多使用 ' + existingSlots + ' 道，每个标签最多 ' + EXISTING_NEW_TOPIC_MAX_PER_TAG + ' 道。' +
-      (newTopicTags.length > 0 ? '请先优先从这些已有新题标签中出题，到合计或单标签上限即停止。' : '当前没有已有新题标签，本类为 0 道。') + '\n'
+      (newTopicTags.length > 0 ? '请先优先从这些已有新题标签中出题，其中题量较少的标签排在前面、优先考虑，到合计或单标签上限即停止。' : '当前没有已有新题标签，本类为 0 道。') + '\n'
     base += '   B. 其他全新考点：本轮至少 ' + freshSlots + ' 道，必须自行从资料中挖掘尚未被错题标签、复习标签和以上已有新题标签覆盖的知识点，并自由命名新的 tag。' +
       (freshSlots > 0 ? '即使已有新题标签列表非空，也不得把所有新题都写成这些已有标签；它们到上限后，剩余名额必须用于这类其他新考点，不得换个说法重复同名旧考点来凑数。' : '') +
       (freshSlots > 0 && existingSlots > 0 ? '如果 A 类没有用满上限，未用满的名额也必须由 B 类补足，使两类合计达到本轮新题总数。' : '') + '\n'
