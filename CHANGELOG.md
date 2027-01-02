@@ -12,6 +12,7 @@
 ### 测试与验证
 - 服务端 **75 个测试文件、511 项全过**（新增 5 项）；客户端 **48 个测试文件、486 项全过**。新增覆盖：首轮获批主题不足以支撑目标时仅对新候选再找一轮、跨轮原样重名不进裁决、带此前候选给裁决、合并获批池只出一次题、足够时不追加、三轮/两次都封顶时仍如实留缺口、出题漏题型后按剩余名额补出、追加调用失败时保留已有结果且不再追加。模型响应用测试桩回放，不证明真实模型每轮都照做。
 - 改动服务端文件 ESLint **0 error**；版本元数据 app/server 同步为 **3.45.4**，仍为内容更新，不重建桌面壳或 Android。`npm run build` 成功：`app/dist/index.html` **885,053 B**，SHA-256 `4aa609db5e7c5f016af05186f2e9ba46a798183466686da2fcfd10da4e2d2556`；`app/dist/content-manifest.json` SHA-256 `205cb0a814ded30826718a8bb82a38acc09a7a059652edc2fbdfa50144aa51ce`；清单 **3.45.4** / shell **3.43.0** / 67 文件，`contentVersion` `1f5942392d6450e3bcfba358c80887fd0d7f5ad67109a8a10a212784b46b97be`，标题「新考点题量不足时会自动补找、补出」。
+- **内测状态（2027-01-02 18:36）**：版本提交 `590253c`，已部署 beta，旧 app 保留为 `app.bak_20270102_183625`，数据库 27 个迁移全部已应用。健康检查、静态探测通过，只读冒烟 **4/4 PASS**；beta 的 `app/index.html`、`content-manifest.json`、`server/src/services/newTopicDiscovery.js`、`server/src/services/aiNewTopicBeta.js`、`server/package.json` 与本地 SHA-256 一致，公网 beta 清单为 `3.45.4` / shell `3.43.0` / 67 文件且标题为「新考点题量不足时会自动补找、补出」。追加补量的真实模型效果和耗时仍待开关用户验证；本地完整回归和构建通过不替代真机结果。生产未动、未推送，等待内测验收。
 
 ## v3.45.3 修复取消文件分发失败（2027-01-02）
 
