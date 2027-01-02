@@ -5,11 +5,20 @@ const { finalizeNewTopicBeta } = require('../src/services/aiNewTopicBeta');
 const MATERIAL = '光合作用的光反应在类囊体薄膜上进行。光反应为暗反应提供ATP和NADPH。';
 const A = { label: '类囊体薄膜', claim: '光反应在类囊体薄膜上进行。', evidence: '光反应在类囊体薄膜上进行', kind: '场所' };
 const B = { label: 'NADPH', claim: '光反应向暗反应提供ATP和NADPH。', evidence: '光反应为暗反应提供ATP和NADPH', kind: '物质' };
+const C = { label: '光反应', claim: '光反应为暗反应提供ATP和NADPH。', evidence: '光反应为暗反应提供ATP和NADPH', kind: '过程' };
+const D = { label: 'ATP', claim: '光反应为暗反应提供ATP和NADPH。', evidence: '光反应为暗反应提供ATP和NADPH', kind: '物质' };
 
 function single(stem, tag, strategy) {
   return {
     type: 'single', question: stem, options: ['甲', '乙', '丙', '丁'], answer: 0,
     tag, strategy, explanation: '用于测试的原出题结果。',
+  };
+}
+
+function generatedSingle(topicId, stem) {
+  return {
+    topicId, type: 'single', question: stem, options: ['甲', '乙', '丙', '丁'], answer: 0,
+    explanation: '依据获批新考点和原始资料。',
   };
 }
 
@@ -102,23 +111,20 @@ describe('新考点内测：只替换 new，保留原错题/复习题', () => {
     expect(provider.calls[3].messages[1].content).not.toContain('伪造新标签');
   });
 
-  it('已获批候选补出后仍不够时如实少给，不让原模型自造的新标签回填', async () => {
+  it('已获批候选补出后仍不够时明确失败，不保存少题结果，也不让原模型自造的新标签回填', async () => {
     const provider = fakeProvider([{ candidates: [A] }, { verdicts: [
       { id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体场所' },
     ] }, [
       { topicId: 'C1', type: 'term', question: '请解释类囊体薄膜。', explanation: '光反应场所。' },
-    ], []]);
-    const out = await finalizeNewTopicBeta(options(provider, {
+    ], [], []]);
+    const pending = finalizeNewTopicBeta(options(provider, {
       rawQuestions: [single('原模型生成的新题。', '伪造新标签', 'new')], newTarget: 2,
       typeCounts: { single: 1, judge: 0, multi: 0, term: 1, short: 0 },
     }));
 
-    expect(provider.calls).toHaveLength(4);
-    expect(out.questions).toHaveLength(1);
-    expect(out.questions[0]).toMatchObject({ tag: '类囊体薄膜', strategy: 'new', type: 'term' });
-    expect(out.typeShortfall).toMatchObject({ single: 1, term: 0 });
-    expect(out.warnings.join('|')).toContain('本轮实际题量仍少于设定');
-    expect(out.newTopicBeta).toMatchObject({ plannedNew: 2, generatedNew: 1, shortfall: 1, generationRounds: 2 });
+    await expect(pending).rejects.toThrow(/自动补出后仍缺 1 道题.*本次不会保存少题结果/);
+    expect(provider.calls).toHaveLength(5);
+    expect(provider.calls.every((call) => !JSON.stringify(call.messages).includes('伪造新标签'))).toBe(true);
   });
 
   it('错题/复习题已填满全部题型配额时不调用新流程，也不退而保留原生成的新标签题', async () => {
@@ -136,18 +142,119 @@ describe('新考点内测：只替换 new，保留原错题/复习题', () => {
     expect(out.newTopicBeta).toMatchObject({ generatedNew: 0, keptOld: 2, shortfall: 0 });
   });
 
-  it('首轮没有获批候选会再找一轮；新候选仍为空时停止，返回空题与完整缺口，不调用出题模型凑题', async () => {
+  it('首轮没有获批候选会再找一轮；新候选仍为空时明确失败，不调用出题模型凑题或保存空题', async () => {
     const rejected = { verdicts: [
       { id: 'C1', decision: 'reject', code: 'SAME_SCOPE', matchedOld: '旧考点', reason: '同范围换名' },
       { id: 'C2', decision: 'reject', code: 'SAME_SCOPE', matchedOld: '旧考点', reason: '同范围换名' },
     ] };
     const provider = fakeProvider([{ candidates: [A, B] }, rejected, { candidates: [] }]);
-    const out = await finalizeNewTopicBeta(options(provider));
+    await expect(finalizeNewTopicBeta(options(provider))).rejects.toThrow(
+      /严格审核后可用于出题的新考点仍不足：0 个主题最多可出 0 道，本轮需要 1 道.*本次不会保存少题结果/
+    );
     expect(provider.calls).toHaveLength(3);
-    expect(out.questions).toEqual([]);
-    expect(out.typeShortfall).toMatchObject({ single: 2, term: 1 });
-    expect(out.newTopicBeta).toMatchObject({ accepted: 0, generatedNew: 0, shortfall: 3, discoveryRounds: 2, generationRounds: 0 });
-    expect(out.newTopicBeta.warnings).toEqual([]);
+  });
+
+  it('代码按每一轮的剩余配额驱动补出，单次只返回一道也会继续到设定题量', async () => {
+    const accepts = { verdicts: ['C1', 'C2', 'C3'].map((id) => ({
+      id, decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体新考点',
+    })) };
+    const provider = fakeProvider([
+      { candidates: [A, B, C] }, accepts,
+      [generatedSingle('C1', '光反应产能题一。')],
+      [generatedSingle('C1', '光反应产能题二。')],
+      [generatedSingle('C2', 'NADPH供氢题一。')],
+      [generatedSingle('C2', 'NADPH供氢题二。')],
+      [generatedSingle('C3', '光反应过程题。')],
+    ]);
+    const out = await finalizeNewTopicBeta(options(provider, {
+      newTarget: 5, typeCounts: { single: 5, judge: 0, multi: 0, term: 0, short: 0 },
+    }));
+
+    expect(provider.calls).toHaveLength(7);
+    expect(out.questions).toHaveLength(5);
+    expect(out.questions.map((q) => q.tag)).toEqual([A.label, A.label, B.label, B.label, C.label]);
+    expect(out.typeShortfall).toMatchObject({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
+    expect(out.newTopicBeta).toMatchObject({
+      plannedNew: 5, generatedNew: 5, shortfall: 0, accepted: 3, discoveryRounds: 1, generationRounds: 5,
+    });
+    // 第 2、3、4、5 次补出时只剩尚未满的名额，不会重问已出满的题型或超出单主题 2 道。
+    expect(provider.calls[2].messages[0].content).toContain('本轮题型配额：single 5 道');
+    expect(provider.calls[3].messages[0].content).toContain('本轮题型配额：single 4 道');
+    expect(provider.calls[6].messages[0].content).toContain('本轮题型配额：single 1 道');
+    expect(provider.calls[6].messages[1].content).toContain('"remaining":2');
+  });
+
+  it('获批主题尚未达到目标容量时持续补找，超过前三轮仍新增就继续，直到容量足够', async () => {
+    const accepted = (id) => ({ verdicts: [{ id, decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体新考点' }] });
+    const provider = fakeProvider([
+      { candidates: [A] }, accepted('C1'),
+      { candidates: [B] }, accepted('R2C1'),
+      { candidates: [C] }, accepted('R3C1'),
+      { candidates: [D] }, accepted('R4C1'),
+      [
+        generatedSingle('C1', '类囊体题一。'), generatedSingle('C1', '类囊体题二。'),
+        generatedSingle('R2C1', 'NADPH题一。'), generatedSingle('R2C1', 'NADPH题二。'),
+        generatedSingle('R3C1', '光反应题一。'), generatedSingle('R3C1', '光反应题二。'),
+        generatedSingle('R4C1', 'ATP题。'),
+      ],
+    ]);
+    const out = await finalizeNewTopicBeta(options(provider, {
+      newTarget: 7, typeCounts: { single: 7, judge: 0, multi: 0, term: 0, short: 0 },
+    }));
+
+    expect(provider.calls).toHaveLength(9);
+    expect(out.questions).toHaveLength(7);
+    expect(out.questions.map((q) => q.tag)).toEqual([
+      A.label, A.label, B.label, B.label, C.label, C.label, D.label,
+    ]);
+    expect(out.newTopicBeta).toMatchObject({
+      plannedNew: 7, generatedNew: 7, shortfall: 0, accepted: 4, discoveryRounds: 4, generationRounds: 1,
+    });
+  });
+
+  it('跨轮补入的题按固定题型槽位回填，题型顺序不随返回先后改变，同题型内保持前后顺序', async () => {
+    const accepts = { verdicts: ['C1', 'C2', 'C3'].map((id) => ({
+      id, decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体新考点',
+    })) };
+    const provider = fakeProvider([
+      { candidates: [A, B, C] }, accepts,
+      [
+        { topicId: 'C1', type: 'term', question: '名词题。', explanation: '解释光反应。' },
+        generatedSingle('C2', '单题一。'),
+        generatedSingle('C3', '单题二。'),
+      ],
+      [
+        { topicId: 'C1', type: 'judge', question: '判断题。', options: ['正确', '错误'], answer: 0, explanation: '光反应在类囊体薄膜上进行。' },
+        { topicId: 'C2', type: 'multi', question: '多选题。', options: ['甲', '乙', '丙', '丁'], answer: [0, 2], explanation: '光反应提供ATP和NADPH。' },
+        generatedSingle('C3', '单题三。'),
+      ],
+    ]);
+    const out = await finalizeNewTopicBeta(options(provider, {
+      newTarget: 6, typeCounts: { single: 3, judge: 1, multi: 1, term: 1, short: 0 },
+    }));
+
+    expect(provider.calls).toHaveLength(4);
+    expect(out.questions.map((q) => q.type)).toEqual(['single', 'single', 'single', 'multi', 'judge', 'term']);
+    expect(out.questions.map((q) => q.question)).toEqual(['单题一。', '单题二。', '单题三。', '多选题。', '判断题。', '名词题。']);
+    expect(out.typeShortfall).toMatchObject({ single: 0, multi: 0, judge: 0, term: 0, short: 0 });
+    expect(out.newTopicBeta).toMatchObject({ generatedNew: 6, shortfall: 0, generationRounds: 2 });
+  });
+
+  it('新考点补满但原错题/复习题仍有题型缺额时，总收口也不保存不完整题集', async () => {
+    const provider = fakeProvider([
+      { candidates: [A] },
+      { verdicts: [{ id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体新考点' }] },
+      [{
+        topicId: 'C1', type: 'judge', question: '光反应发生在类囊体薄膜上。', options: ['正确', '错误'], answer: 0,
+        explanation: '依据获批新考点和原始资料。',
+      }],
+    ]);
+    const pending = finalizeNewTopicBeta(options(provider, {
+      rawQuestions: [single('唯一保留的旧错题。', '旧错题标签', 'error')], newTarget: 1,
+      typeCounts: { single: 1, judge: 1, multi: 0, term: 1, short: 0 },
+    }));
+    await expect(pending).rejects.toThrow(/本轮题量仍未补齐（缺少 term 1 道）.*本次不会保存少题结果/);
+    expect(provider.calls).toHaveLength(3);
   });
 
   it('newTarget 非正数不进入内测流程', async () => {

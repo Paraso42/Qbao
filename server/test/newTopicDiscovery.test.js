@@ -59,7 +59,8 @@ describe('newTopicDiscovery 可行的闭集边界', () => {
 
     expect(provider.calls).toHaveLength(3);
     expect(out.questions).toHaveLength(3);
-    expect(out.questions.map((q) => q.tag)).toEqual(['类囊体薄膜', '类囊体薄膜', 'NADPH']);
+    expect(out.questions.map((q) => q.type)).toEqual(['single', 'term', 'short']);
+    expect(out.questions.map((q) => q.tag)).toEqual(['NADPH', '类囊体薄膜', '类囊体薄膜']);
     expect(out.questions.every((q) => q.strategy === 'new')).toBe(true);
     expect(out.questions.some((q) => q.tag === '伪造的旧标签' || q.tag === '另一个伪造标签')).toBe(false);
     expect(out.shortfall).toBe(0);
@@ -140,8 +141,9 @@ describe('newTopicDiscovery 失败闭合与数量诚实', () => {
     ];
     const provider = providerWith([{ candidates: [A, B] }, acceptBoth, generated]);
     const out = await run(provider, { targetCount: 5, maxPerTopic: 2 });
-    expect(out.questions.map((q) => q.tag)).toEqual(['类囊体薄膜', '类囊体薄膜', 'NADPH']);
-    expect(out.questions.map((q) => q.question)).toEqual(['解释一', '解释二', '解释四']);
+    expect(out.questions.map((q) => q.type)).toEqual(['term', 'term', 'short']);
+    expect(out.questions.map((q) => q.tag)).toEqual(['类囊体薄膜', 'NADPH', '类囊体薄膜']);
+    expect(out.questions.map((q) => q.question)).toEqual(['解释一', '解释四', '解释二']);
     expect(out.shortfall).toBe(2);
     expect(out.warnings.join('|')).toContain('未获准 topicId');
     expect(out.warnings.join('|')).toContain('超过每主题上限');
@@ -214,7 +216,8 @@ describe('严格准入后的有上限补量', () => {
     ]);
     const out = await run(provider, { targetCount: 3, maxDiscoveryRounds: 3 });
 
-    expect(out.questions.map((q) => q.tag)).toEqual(['类囊体薄膜', '类囊体薄膜', 'ATP']);
+    expect(out.questions.map((q) => q.type)).toEqual(['term', 'term', 'short']);
+    expect(out.questions.map((q) => q.tag)).toEqual(['类囊体薄膜', 'ATP', '类囊体薄膜']);
     expect(out.accepted.map((c) => c.id)).toEqual(['C1', 'R2C2']);
     expect(out.candidates.map((c) => [c.id, c.code])).toEqual([
       ['C1', 'ACCEPT'], ['C2', 'COMPOUND'], ['R2C1', 'DUPLICATE_CANDIDATE_LABEL'], ['R2C2', 'ACCEPT'],

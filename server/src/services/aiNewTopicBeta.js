@@ -17,10 +17,11 @@ const { QUESTION_TYPE_ORDER } = require('../lib/aiQuestionSettings');
 
 const TYPE_ORDER = QUESTION_TYPE_ORDER;
 const EXISTING_NEW_TOPIC_MAX_PER_TAG = 2;
-// 只有严格流程实际出现缺口才追加调用。发现最多分 3 轮，出题最多补出 1 次；
-// 每轮仍然要过原文引句、旧标签、独立裁决和闭集出题，不因补量降低准入口径。
-const NEW_TOPIC_DISCOVERY_ROUNDS = 3;
-const NEW_TOPIC_GENERATION_ROUNDS = 2;
+// 缺口由代码按类型动态计算，调用方不押注一次模型回复就写全。只有前面仍缺
+// 合格主题或题型名额时才继续追加；连续两轮没有新增即停止空转。安全上限只
+// 防失控，不把常见的“补一次仍少”当成最终结果：补不齐会抛错，不保存少题。
+const NEW_TOPIC_DISCOVERY_SAFETY_LIMIT = 30;
+const NEW_TOPIC_GENERATION_SAFETY_LIMIT = 205;
 
 // 与客户端提示词的分配规则一致：已有新题标签每标签至多 2 道，且新题目标为
 // 2 道及以上时最多用一半名额，至少留一半继续探索其他新考点。
@@ -57,7 +58,8 @@ function countTypes(questions) {
 
 // Allocate the planned number of new questions across type slots left by the old
 // questions. Largest-remainder keeps the result deterministic and never exceeds a
-// slot. The pipeline may still return fewer than these targets.
+// slot. Whether a short result may be returned is decided by the finalizer;
+// the beta finalizer requires every requested slot to be filled.
 function allocateTypeQuotas(capacities, target) {
   const quotas = countTypes([]);
   if (!Number.isInteger(target) || target <= 0) return quotas;
@@ -177,8 +179,9 @@ async function finalizeNewTopicBeta(options) {
         generateReasoning: reasoning,
         signal,
         maxAttemptsPerStage,
-        maxDiscoveryRounds: NEW_TOPIC_DISCOVERY_ROUNDS,
-        maxGenerationRounds: NEW_TOPIC_GENERATION_ROUNDS,
+        maxDiscoveryRounds: NEW_TOPIC_DISCOVERY_SAFETY_LIMIT,
+        maxGenerationRounds: NEW_TOPIC_GENERATION_SAFETY_LIMIT,
+        requireComplete: true,
       });
     } catch (error) {
       const wrapped = new Error('内测新考点流程失败：' + (error && error.message ? error.message
@@ -207,7 +210,13 @@ async function finalizeNewTopicBeta(options) {
     for (const warning of discovery.warnings || []) warnings.push('内测新考点：' + warning);
   }
   const missingTypes = TYPE_ORDER.reduce((n, type) => n + (quota.shortfall[type] || 0), 0);
-  if (missingTypes > 0) warnings.push('本轮实际题量仍少于设定：内测新考点自动补找后仍无足够合格考点，不会为凑数编造标签，可在设置中关闭内测后重试');
+  if (missingTypes > 0) {
+    const missing = TYPE_ORDER.filter((type) => quota.shortfall[type] > 0)
+      .map((type) => type + ' ' + quota.shortfall[type] + ' 道').join('、');
+    const error = new Error('本轮题量仍未补齐（缺少 ' + missing + '）：自动补找、补出后仍不足。本次不会保存少题结果；可稍后重试，或在设置中关闭「新考点独立出题（内测）」后按原方式出题。');
+    error.code = 'INCOMPLETE_QUESTION_SET';
+    throw error;
+  }
 
   return {
     questions: orderedQuestions,

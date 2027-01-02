@@ -8,12 +8,14 @@
 //   1. 不看旧标签，从资料提取单概念候选和原文引句；
 //   2. 代码逐字核对引句、拦完全相同的旧标签，再让独立裁决提示词判语义；
 //   3. 只把获批候选的 id/label/claim 交给出题调用，未知 id 一律丢弃；
-//   4. 每主题最多 maxPerTopic 题，不足 targetCount 就报告缺口，绝不补造标签。
+//   4. 每主题最多 maxPerTopic 题；代码按剩余题型配额反复调用补出，直到
+//      targetCount 填满。requireComplete 时补不齐就抛错，不把少题当成功；
+//      最后仅按固定题型顺序排列，补出的题回到所属题型槽位，绝不补造标签。
 //
 // 本模块不写数据库、不发请求、不改现有 AI 出题路径。调用方决定是否展示这些
 // 候选、是否把一个新标签纳入长期掌握统计。
 
-const { normalizeQuestions } = require('./aiQuestionParser');
+const { normalizeQuestions, orderQuestionsByType } = require('./aiQuestionParser');
 const { validateQuestionSet } = require('./aiQuestionValidator');
 const { responseFormatFor } = require('../lib/aiResponseFormat');
 
@@ -320,6 +322,7 @@ async function runNewTopicDiscovery(options) {
     signal, maxAttemptsPerStage = 1,
     maxDiscoveryRounds = DEFAULT_MAX_DISCOVERY_ROUNDS,
     maxGenerationRounds = DEFAULT_MAX_GENERATION_ROUNDS,
+    requireComplete = false,
     temperature = 0.7, judgeTemperature = temperature, generateTemperature = temperature,
     maxTokens, judgeMaxTokens = maxTokens, generateMaxTokens = maxTokens,
   } = opts;
@@ -329,11 +332,11 @@ async function runNewTopicDiscovery(options) {
   if (typeof sourceText !== 'string' || !sourceText.trim()) throw new TypeError('runNewTopicDiscovery requires non-empty sourceText');
   if (!Number.isInteger(targetCount) || targetCount < 1 || targetCount > 200) throw new TypeError('targetCount must be an integer from 1 to 200');
   if (!Number.isInteger(maxPerTopic) || maxPerTopic < 1) throw new TypeError('maxPerTopic must be a positive integer');
-  if (!Number.isInteger(maxDiscoveryRounds) || maxDiscoveryRounds < 1 || maxDiscoveryRounds > 5) {
-    throw new TypeError('maxDiscoveryRounds must be an integer from 1 to 5');
+  if (!Number.isInteger(maxDiscoveryRounds) || maxDiscoveryRounds < 1 || maxDiscoveryRounds > 1000) {
+    throw new TypeError('maxDiscoveryRounds must be an integer from 1 to 1000');
   }
-  if (!Number.isInteger(maxGenerationRounds) || maxGenerationRounds < 1 || maxGenerationRounds > 5) {
-    throw new TypeError('maxGenerationRounds must be an integer from 1 to 5');
+  if (!Number.isInteger(maxGenerationRounds) || maxGenerationRounds < 1 || maxGenerationRounds > 1000) {
+    throw new TypeError('maxGenerationRounds must be an integer from 1 to 1000');
   }
   if (!Array.isArray(allowedTypes) || allowedTypes.length === 0 || allowedTypes.some((t) => !['single', 'judge', 'multi', 'term', 'short'].includes(t))) {
     throw new TypeError('allowedTypes contains an unsupported type');
@@ -372,6 +375,7 @@ async function runNewTopicDiscovery(options) {
   const accepted = [];
   const discoveryStats = [];
   const warnings = [];
+  let stalledDiscoveryRounds = 0;
 
   // A shortfall caused by strict adjudication is not evidence that the material
   // has no more usable points. Spend a bounded number of additional discovery
@@ -452,19 +456,32 @@ async function runNewTopicDiscovery(options) {
       reviewedCandidates.push(...reviewed);
       accepted.push(...roundAccepted);
       discoveryStats.push({ round, candidates: candidates.length, accepted: roundAccepted.length });
+      stalledDiscoveryRounds = roundAccepted.length === 0 ? stalledDiscoveryRounds + 1 : 0;
       for (const c of candidates) {
         if (!previousLabels.includes(c.label)) previousLabels.push(c.label);
       }
       // Retrying an identical empty reply cannot add information or exclusions.
-      if (candidates.length === 0) break;
+      // Two consecutive rounds with no newly approved topic mean continuing is
+      // no longer making progress; do not burn the entire safety budget.
+      if (candidates.length === 0 || stalledDiscoveryRounds >= 2) break;
     } catch (error) {
       // The first pass keeps the existing fail-closed contract. Optional
       // replenishment must not throw away accepted topics already secured.
       if (!(error instanceof NewTopicDiscoveryError)) throw error;
       if (round === 1 || (error && error.code === 'ABORTED') || (signal && signal.aborted)) throw error;
-      warnings.push('补充寻找新考点时模型调用失败，已停止补找并保留此前的结果');
+      warnings.push('补充寻找新考点时模型调用失败，已停止补找');
       break;
     }
+  }
+
+  if (requireComplete && accepted.length * maxPerTopic < targetCount) {
+    const detail = warnings.length > 0 ? '（' + warnings.join('；') + '）' : '';
+    throw compactError(
+      'discover',
+      'INSUFFICIENT_APPROVED_TOPICS',
+      '严格审核后可用于出题的新考点仍不足：' + accepted.length + ' 个主题最多可出 ' +
+        (accepted.length * maxPerTopic) + ' 道，本轮需要 ' + targetCount + ' 道' + detail + '。本次不会保存少题结果'
+    );
   }
 
   if (accepted.length === 0) {
@@ -477,9 +494,10 @@ async function runNewTopicDiscovery(options) {
   }
 
   // Generation sees neither the source nor old labels; only frozen accepted cards.
-  // If the first closed-set output underfills a type quota, retry once with the
-  // same approved cards' remaining per-topic capacity. No new topic, tag, old
-  // top-up or self-check is introduced by this retry.
+  // The code recomputes each type's remaining quota after every reply. Until the
+  // target is full (or two successive replies make no progress), it calls again
+  // with only the missing types and each approved card's remaining capacity.
+  // No new topic, tag, old top-up or self-check is introduced by these calls.
   const byId = new Map(accepted.map((c) => [c.id, c]));
   const rejected = { shape: 0, id: 0, cap: 0, type: 0, duplicate: 0 };
   const typeShortfall = fixedQuotas ? { ...fixedQuotas } : null;
@@ -487,6 +505,7 @@ async function runNewTopicDiscovery(options) {
   const seenStems = new Set();
   const kept = [];
   let generationRounds = 0;
+  let stalledGenerationRounds = 0;
 
   while (generationRounds < maxGenerationRounds && kept.length < targetCount) {
     const remainingCount = typeShortfall
@@ -496,6 +515,7 @@ async function runNewTopicDiscovery(options) {
     const activeAllowed = allowed.filter((type) => !typeShortfall || typeShortfall[type] > 0);
     if (remainingCount <= 0 || eligible.length === 0 || activeAllowed.length === 0) break;
 
+    const keptBefore = kept.length;
     generationRounds++;
     let generation;
     try {
@@ -513,7 +533,7 @@ async function runNewTopicDiscovery(options) {
       if (!(error instanceof NewTopicDiscoveryError)) throw error;
       if (generationRounds === 1 || (error && error.code === 'ABORTED') || (signal && signal.aborted)) throw error;
       generationRounds--;
-      warnings.push('补充出题时模型调用失败，已停止补出并保留此前的结果');
+      warnings.push('补充出题时模型调用失败，已停止补出');
       break;
     }
     const rawQuestions = Array.isArray(generation.parsed)
@@ -522,7 +542,7 @@ async function runNewTopicDiscovery(options) {
     if (!rawQuestions) {
       if (generationRounds === 1) throw compactError('generate', 'INVALID_SHAPE', '出题结果不符合约定结构');
       generationRounds--;
-      warnings.push('补充出题时模型没有返回约定的结构，已停止补出并保留此前的结果');
+      warnings.push('补充出题时模型没有返回约定的结构，已停止补出');
       break;
     }
 
@@ -561,6 +581,8 @@ async function runNewTopicDiscovery(options) {
       delete q._topicId;
       kept.push(q);
     }
+    stalledGenerationRounds = kept.length === keptBefore ? stalledGenerationRounds + 1 : 0;
+    if (stalledGenerationRounds >= 2) break;
   }
 
   if (rejected.shape) warnings.push(rejected.shape + ' 道输出不是对象，已丢弃');
@@ -568,11 +590,20 @@ async function runNewTopicDiscovery(options) {
   if (rejected.cap) warnings.push(rejected.cap + ' 道超过每主题上限，已丢弃');
   if (rejected.type) warnings.push(rejected.type + ' 道题型不在本次配额内或已额满，已丢弃');
   if (rejected.duplicate) warnings.push(rejected.duplicate + ' 道题干重复，已丢弃');
+  const finalShortfall = Math.max(0, targetCount - kept.length);
+  if (requireComplete && finalShortfall > 0) {
+    const detail = warnings.length > 0 ? '（' + warnings.join('；') + '）' : '';
+    throw compactError(
+      'generate',
+      'INCOMPLETE_GENERATION',
+      '自动补出后仍缺 ' + finalShortfall + ' 道题，未达到本轮的 ' + targetCount + ' 道新题目标' + detail + '。本次不会保存少题结果'
+    );
+  }
   return {
-    questions: kept,
+    questions: orderQuestionsByType(kept),
     accepted,
     candidates: reviewedCandidates,
-    shortfall: Math.max(0, targetCount - kept.length),
+    shortfall: finalShortfall,
     ...(typeShortfall ? { typeShortfall } : {}),
     warnings,
     usage,
