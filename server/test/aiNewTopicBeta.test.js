@@ -73,7 +73,7 @@ describe('新考点内测：只替换 new，保留原错题/复习题', () => {
     expect(provider.calls[2].messages[0].content).toContain('按该分布出满 1 道');
   });
 
-  it('候选不足时如实少给；不用原模型自造的新标签补数，也不调用旧补题', async () => {
+  it('出题漏掉题型时，用已获批候选的剩余名额补出；不用原模型自造的新标签，也不调用旧补题', async () => {
     const raw = [
       single('原模型生成的新题一。', '伪造新标签甲', 'new'),
       { type: 'term', question: '原模型生成的新题二。', tag: '伪造新标签乙', strategy: 'new', explanation: '丢弃。' },
@@ -82,15 +82,43 @@ describe('新考点内测：只替换 new，保留原错题/复习题', () => {
       { id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体场所' },
     ] }, [
       { topicId: 'C1', type: 'term', question: '请解释类囊体薄膜。', explanation: '光反应场所。' },
+    ], [
+      { topicId: 'C1', type: 'single', question: '光反应在哪个结构上进行？', options: ['类囊体薄膜', '线粒体基质', '核糖体', '细胞壁'], answer: 0, explanation: '资料说明光反应在类囊体薄膜上进行。' },
     ]]);
-    const out = await finalizeNewTopicBeta(options(provider, { rawQuestions: raw, newTarget: 2 }));
+    const out = await finalizeNewTopicBeta(options(provider, {
+      rawQuestions: raw, newTarget: 2, typeCounts: { single: 1, judge: 0, multi: 0, term: 1, short: 0 },
+    }));
 
-    expect(provider.calls).toHaveLength(3); // 发现、裁决、一次闭集出题；没有旧 top-up 或 selfCheck
+    expect(provider.calls).toHaveLength(4); // 发现、裁决、闭集出题、只补缺少的题型
+    expect(out.questions).toHaveLength(2);
+    expect(out.questions.map((q) => q.type)).toEqual(['single', 'term']);
+    expect(out.questions.every((q) => q.tag === '类囊体薄膜' && q.strategy === 'new')).toBe(true);
+    expect(out.typeShortfall).toMatchObject({ single: 0, judge: 0, multi: 0, term: 0, short: 0 });
+    expect(out.warnings.join('|')).not.toContain('本轮实际题量仍少于设定');
+    expect(out.newTopicBeta).toMatchObject({ plannedNew: 2, keptOld: 0, generatedNew: 2, shortfall: 0, generationRounds: 2 });
+    // 补出时只能看见获批卡片和每个主题尚未用完的名额。
+    expect(provider.calls[3].messages[0].content).toContain('本轮题型配额：single 1 道');
+    expect(provider.calls[3].messages[1].content).toContain('"remaining":1');
+    expect(provider.calls[3].messages[1].content).not.toContain('伪造新标签');
+  });
+
+  it('已获批候选补出后仍不够时如实少给，不让原模型自造的新标签回填', async () => {
+    const provider = fakeProvider([{ candidates: [A] }, { verdicts: [
+      { id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体场所' },
+    ] }, [
+      { topicId: 'C1', type: 'term', question: '请解释类囊体薄膜。', explanation: '光反应场所。' },
+    ], []]);
+    const out = await finalizeNewTopicBeta(options(provider, {
+      rawQuestions: [single('原模型生成的新题。', '伪造新标签', 'new')], newTarget: 2,
+      typeCounts: { single: 1, judge: 0, multi: 0, term: 1, short: 0 },
+    }));
+
+    expect(provider.calls).toHaveLength(4);
     expect(out.questions).toHaveLength(1);
     expect(out.questions[0]).toMatchObject({ tag: '类囊体薄膜', strategy: 'new', type: 'term' });
-    expect(out.typeShortfall).toMatchObject({ single: 2, judge: 0, multi: 0, term: 0, short: 0 });
-    expect(out.warnings.join('|')).toContain('本轮实际题量少于设定');
-    expect(out.newTopicBeta).toMatchObject({ plannedNew: 2, keptOld: 0, generatedNew: 1, shortfall: 2 });
+    expect(out.typeShortfall).toMatchObject({ single: 1, term: 0 });
+    expect(out.warnings.join('|')).toContain('本轮实际题量仍少于设定');
+    expect(out.newTopicBeta).toMatchObject({ plannedNew: 2, generatedNew: 1, shortfall: 1, generationRounds: 2 });
   });
 
   it('错题/复习题已填满全部题型配额时不调用新流程，也不退而保留原生成的新标签题', async () => {
@@ -108,17 +136,17 @@ describe('新考点内测：只替换 new，保留原错题/复习题', () => {
     expect(out.newTopicBeta).toMatchObject({ generatedNew: 0, keptOld: 2, shortfall: 0 });
   });
 
-  it('没有获批候选时停止在裁决后，返回空题与完整缺口，不调用出题模型凑题', async () => {
+  it('首轮没有获批候选会再找一轮；新候选仍为空时停止，返回空题与完整缺口，不调用出题模型凑题', async () => {
     const rejected = { verdicts: [
       { id: 'C1', decision: 'reject', code: 'SAME_SCOPE', matchedOld: '旧考点', reason: '同范围换名' },
       { id: 'C2', decision: 'reject', code: 'SAME_SCOPE', matchedOld: '旧考点', reason: '同范围换名' },
     ] };
-    const provider = fakeProvider([{ candidates: [A, B] }, rejected]);
+    const provider = fakeProvider([{ candidates: [A, B] }, rejected, { candidates: [] }]);
     const out = await finalizeNewTopicBeta(options(provider));
-    expect(provider.calls).toHaveLength(2);
+    expect(provider.calls).toHaveLength(3);
     expect(out.questions).toEqual([]);
     expect(out.typeShortfall).toMatchObject({ single: 2, term: 1 });
-    expect(out.newTopicBeta).toMatchObject({ accepted: 0, generatedNew: 0, shortfall: 3 });
+    expect(out.newTopicBeta).toMatchObject({ accepted: 0, generatedNew: 0, shortfall: 3, discoveryRounds: 2, generationRounds: 0 });
     expect(out.newTopicBeta.warnings).toEqual([]);
   });
 

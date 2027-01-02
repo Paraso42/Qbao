@@ -168,7 +168,7 @@
             <div class="ai-toggle-field">
               <div class="ai-toggle-copy">
                 <span class="ai-field-label">新考点独立出题（内测）</span>
-                <span class="ai-toggle-desc">默认关闭。开启后，本轮的新考点题会先从资料找候选并审核，再只从通过的候选出题；可能少于设定题量，耗时和额度也更高。错题、复习题仍按原方式生成，仅对文字资料生效。</span>
+                <span class="ai-toggle-desc">默认关闭。开启后，本轮的新考点题会先从资料找候选并审核，再只从通过的候选出题；题量不够时会自动补找、用已通过的考点补出，仍可能少于设定题量，耗时和额度也更高。错题、复习题仍按原方式生成，仅对文字资料生效。</span>
               </div>
               <Toggle v-model="newTopicBeta" />
             </div>

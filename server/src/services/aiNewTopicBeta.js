@@ -17,6 +17,10 @@ const { QUESTION_TYPE_ORDER } = require('../lib/aiQuestionSettings');
 
 const TYPE_ORDER = QUESTION_TYPE_ORDER;
 const EXISTING_NEW_TOPIC_MAX_PER_TAG = 2;
+// 只有严格流程实际出现缺口才追加调用。发现最多分 3 轮，出题最多补出 1 次；
+// 每轮仍然要过原文引句、旧标签、独立裁决和闭集出题，不因补量降低准入口径。
+const NEW_TOPIC_DISCOVERY_ROUNDS = 3;
+const NEW_TOPIC_GENERATION_ROUNDS = 2;
 
 // 与客户端提示词的分配规则一致：已有新题标签每标签至多 2 道，且新题目标为
 // 2 道及以上时最多用一半名额，至少留一半继续探索其他新考点。
@@ -173,6 +177,8 @@ async function finalizeNewTopicBeta(options) {
         generateReasoning: reasoning,
         signal,
         maxAttemptsPerStage,
+        maxDiscoveryRounds: NEW_TOPIC_DISCOVERY_ROUNDS,
+        maxGenerationRounds: NEW_TOPIC_GENERATION_ROUNDS,
       });
     } catch (error) {
       const wrapped = new Error('内测新考点流程失败：' + (error && error.message ? error.message
@@ -201,7 +207,7 @@ async function finalizeNewTopicBeta(options) {
     for (const warning of discovery.warnings || []) warnings.push('内测新考点：' + warning);
   }
   const missingTypes = TYPE_ORDER.reduce((n, type) => n + (quota.shortfall[type] || 0), 0);
-  if (missingTypes > 0) warnings.push('本轮实际题量少于设定：内测新考点不会为凑数编造标签，可在设置中关闭内测后重试');
+  if (missingTypes > 0) warnings.push('本轮实际题量仍少于设定：内测新考点自动补找后仍无足够合格考点，不会为凑数编造标签，可在设置中关闭内测后重试');
 
   return {
     questions: orderedQuestions,
@@ -227,6 +233,8 @@ async function finalizeNewTopicBeta(options) {
       accepted: discovery ? discovery.accepted.length : 0,
       candidates: discovery ? discovery.candidates.length : 0,
       evidenceExact: discovery ? discovery.candidates.filter((c) => c.evidenceExact).length : 0,
+      discoveryRounds: discovery ? discovery.discoveryRounds : 0,
+      generationRounds: discovery ? discovery.generationRounds : 0,
       shortfall: Math.max(0, requestedTotal - quota.questions.length),
       warnings: discovery ? (discovery.warnings || []).slice() : [],
       trace: discovery ? discovery.trace : [],

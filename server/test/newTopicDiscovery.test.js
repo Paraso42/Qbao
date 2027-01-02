@@ -188,3 +188,126 @@ describe('newTopicDiscovery 失败闭合与数量诚实', () => {
     expect(parseJsonContent('not json at all')).toBeNull();
   });
 });
+
+describe('严格准入后的有上限补量', () => {
+  it('获批考点不够时，只对未提出的候选再发现一轮，并合并获批主题后一次出题', async () => {
+    const C = { label: 'ATP', claim: '光反应为暗反应提供ATP。', evidence: '光反应为暗反应提供ATP和NADPH', kind: '物质' };
+    const firstVerdicts = { verdicts: [
+      { id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体场所' },
+      { id: 'C2', decision: 'reject', code: 'COMPOUND', matchedOld: '', reason: '仅用于构造首轮获批不足' },
+    ] };
+    const secondVerdicts = { verdicts: [
+      { id: 'R2C2', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体物质' },
+    ] };
+    const generated = [
+      { topicId: 'C1', type: 'term', question: '请解释类囊体薄膜的作用。', explanation: '光反应的场所。' },
+      { topicId: 'C1', type: 'short', question: '光反应发生在哪里？', explanation: '类囊体薄膜。' },
+      { topicId: 'R2C2', type: 'term', question: '请解释ATP在光反应中的作用。', explanation: '为暗反应提供能量。' },
+    ];
+    const provider = providerWith([
+      { candidates: [A, B] },
+      firstVerdicts,
+      // 本轮再次提出 A 必须被代码挡住；只有真正不同的 C 进入第二轮裁决。
+      { candidates: [A, C] },
+      secondVerdicts,
+      generated,
+    ]);
+    const out = await run(provider, { targetCount: 3, maxDiscoveryRounds: 3 });
+
+    expect(out.questions.map((q) => q.tag)).toEqual(['类囊体薄膜', '类囊体薄膜', 'ATP']);
+    expect(out.accepted.map((c) => c.id)).toEqual(['C1', 'R2C2']);
+    expect(out.candidates.map((c) => [c.id, c.code])).toEqual([
+      ['C1', 'ACCEPT'], ['C2', 'COMPOUND'], ['R2C1', 'DUPLICATE_CANDIDATE_LABEL'], ['R2C2', 'ACCEPT'],
+    ]);
+    expect(out.shortfall).toBe(0);
+    expect(out.discoveryRounds).toBe(2);
+    expect(out.generationRounds).toBe(1);
+    expect(out.trace.map((t) => t.stage)).toEqual(['discover', 'adjudicate', 'discover', 'adjudicate', 'generate']);
+    expect(out.usage.total_tokens).toBe(150);
+
+    // 第一轮仍看不到旧标签；不足时才告诉发现模型上一轮提出过什么，避免原样重来。
+    expect(provider.calls[0].messages[0].content).toContain('预计还需要约 2 个');
+    expect(provider.calls[0].messages[0].content).not.toContain(OLD[0]);
+    expect(provider.calls[2].messages[0].content).toContain('预计还需要约 1 个');
+    expect(provider.calls[2].messages[1].content).toContain('类囊体薄膜');
+    expect(provider.calls[2].messages[1].content).toContain('NADPH');
+    expect(provider.calls[2].messages[1].content).not.toContain(OLD[0]);
+    const secondJudgeInput = JSON.parse(provider.calls[3].messages[1].content);
+    expect(secondJudgeInput.previouslyProposed).toEqual(['类囊体薄膜', 'NADPH']);
+    expect(secondJudgeInput.candidates.map((c) => c.id)).toEqual(['R2C2']);
+    // 只出一次题；获批卡片只含 id/label/claim/剩余名额，不把被拒卡、正文或旧标签带入。
+    expect(provider.calls[4].messages[1].content).toContain('"id":"C1"');
+    expect(provider.calls[4].messages[1].content).toContain('"id":"R2C2"');
+    expect(provider.calls[4].messages[1].content).not.toContain('"id":"C2"');
+    expect(provider.calls[4].messages[1].content).not.toContain(OLD[0]);
+  });
+
+  it('发现和用剩余名额补出都有硬上限；仍不足就如实报告，不新增未获批主题', async () => {
+    const C = { label: 'ATP', claim: '光反应为暗反应提供ATP。', evidence: '光反应为暗反应提供ATP和NADPH', kind: '物质' };
+    const provider = providerWith([
+      { candidates: [A] },
+      { verdicts: [{ id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体场所' }] },
+      { candidates: [C] },
+      { verdicts: [{ id: 'R2C1', decision: 'reject', code: 'SAME_SCOPE_AS_OLD', matchedOld: OLD[0], reason: '用于耗尽补找轮次' }] },
+      [{ topicId: 'C1', type: 'term', question: '请解释类囊体薄膜。', explanation: '光反应场所。' }],
+      [{ topicId: 'C1', type: 'short', question: '光反应在哪里进行？', explanation: '类囊体薄膜。' }],
+    ]);
+    const out = await run(provider, {
+      targetCount: 5, maxDiscoveryRounds: 2, maxGenerationRounds: 2,
+    });
+
+    expect(provider.calls).toHaveLength(6);
+    expect(out.questions).toHaveLength(2);
+    expect(out.questions.every((q) => q.tag === '类囊体薄膜' && q.strategy === 'new')).toBe(true);
+    expect(out.accepted.map((c) => c.id)).toEqual(['C1']);
+    expect(out.shortfall).toBe(3);
+    expect(out.discoveryRounds).toBe(2);
+    expect(out.generationRounds).toBe(2);
+    expect(out.trace.map((t) => t.stage)).toEqual([
+      'discover', 'adjudicate', 'discover', 'adjudicate', 'generate', 'generate',
+    ]);
+    // 第一次已经用了每主题 1 道，补出只能拿到剩余的 1 个名额。
+    expect(JSON.parse(provider.calls[5].messages[1].content).accepted).toEqual([
+      expect.objectContaining({ id: 'C1', remaining: 1 }),
+    ]);
+  });
+
+  it('后续补找失败时保留首轮已获批主题并继续出题，不因追加调用丢掉已有结果', async () => {
+    const provider = providerWith([
+      { candidates: [A] },
+      { verdicts: [{ id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体场所' }] },
+      new Error('补找调用暂时失败'),
+      [
+        { topicId: 'C1', type: 'term', question: '请解释类囊体薄膜。', explanation: '光反应场所。' },
+        { topicId: 'C1', type: 'short', question: '光反应在哪里进行？', explanation: '类囊体薄膜。' },
+      ],
+    ]);
+    const out = await run(provider, { targetCount: 3, maxDiscoveryRounds: 3 });
+
+    expect(provider.calls).toHaveLength(4);
+    expect(out.questions).toHaveLength(2);
+    expect(out.questions.every((q) => q.tag === '类囊体薄膜')).toBe(true);
+    expect(out.shortfall).toBe(1);
+    expect(out.accepted.map((c) => c.id)).toEqual(['C1']);
+    expect(out.discoveryRounds).toBe(1);
+    expect(out.generationRounds).toBe(1);
+    expect(out.warnings.join('|')).toContain('补充寻找新考点时模型调用失败');
+  });
+
+  it('补出调用失败时保留首轮已出的题，不再追加调用', async () => {
+    const provider = providerWith([
+      { candidates: [A] },
+      { verdicts: [{ id: 'C1', decision: 'accept', code: 'ACCEPT', matchedOld: '', reason: '具体场所' }] },
+      [{ topicId: 'C1', type: 'term', question: '请解释类囊体薄膜。', explanation: '光反应场所。' }],
+      new Error('补出调用暂时失败'),
+    ]);
+    const out = await run(provider, { targetCount: 3, maxGenerationRounds: 2 });
+
+    expect(provider.calls).toHaveLength(4);
+    expect(out.questions).toHaveLength(1);
+    expect(out.questions[0].type).toBe('term');
+    expect(out.shortfall).toBe(2);
+    expect(out.generationRounds).toBe(1);
+    expect(out.warnings.join('|')).toContain('补充出题时模型调用失败');
+  });
+});
